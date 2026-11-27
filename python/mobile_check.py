@@ -85,9 +85,40 @@ class MobileCheck:
                     assert e['hit'], (label, w, h, 'covered', e)
             if e['control'] and not e.get('disabled'):
                 assert e['w'] >= 43 and e['h'] >= 43, (label, 'touch target', e)
-        self.measurements.append({'phase': label, 'width': w, 'height': h, 'elements': result})
+        trick = self.trick(d, label, w, h)
+        self.measurements.append({'phase': label, 'width': w, 'height': h, 'elements': result, 'trick': trick})
         if (w, h) in [(390, 844), (844, 390), (1400, 900)]:
             self.capture(d, f'{label}-{w}')
+
+    def trick(self, d, label, w, h):
+        """The trick is a diamond: partner's place (2) above yours (0), left (1)
+        and right (3) centred halfway between them, beside and clear of them.
+        Trump, the seat names and the turn line touch none of the places."""
+        g = d.execute_script('''
+          const b = e => { if (!e || !e.getClientRects().length) return null;
+            const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, right: r.right, bottom: r.bottom}; };
+          const slots = {};
+          for (let i = 0; i < 4; i++) slots[i] = b(document.querySelector(`#seat-${i} :is(img, .empty-card)`));
+          return {slots, trump: b(document.getElementById('trump-chip')), turn: b(document.getElementById('turn-line')),
+            seats: [...document.querySelectorAll('.seat-chip')].map(b).filter(Boolean)};
+        ''')
+        s = {int(k): v for k, v in g['slots'].items()}
+        if not all(s.values()):
+            return g
+        cx = {k: (v['x'] + v['right']) / 2 for k, v in s.items()}
+        cy = {k: (v['y'] + v['bottom']) / 2 for k, v in s.items()}
+        mid = (cy[0] + cy[2]) / 2
+        assert s[2]['bottom'] <= s[0]['y'] and abs(cx[2] - cx[0]) <= 1, (label, w, h, 'partner over you', s)
+        for side in (1, 3):
+            assert abs(cy[side] - mid) <= 2, (label, w, h, 'side card off the middle', side, cy)
+        assert s[1]['right'] < s[2]['x'] and s[3]['x'] > s[2]['right'], (label, w, h, 'side cards beside', s)
+
+        def overlap(a, b):
+            return a['x'] < b['right'] and b['x'] < a['right'] and a['y'] < b['bottom'] and b['y'] < a['bottom']
+        for k, slot in s.items():
+            for other, name in [(g['trump'], 'trump'), (g['turn'], 'turn line')] + [(c, 'seat name') for c in g['seats']]:
+                assert not (other and overlap(slot, other)), (label, w, h, name, 'on card place', k, other, slot)
+        return g
 
     def matrix(self, d, phase):
         for w, h in SIZES:

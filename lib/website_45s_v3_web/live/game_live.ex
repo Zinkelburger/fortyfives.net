@@ -1290,9 +1290,10 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
-  # Where the trick is played: the three others' cards under their names,
-  # yours below. The places are set out from the keep on, so the first card
-  # lands on a table that is already there.
+  # Where the trick is played, as the seats sit: your partner's card at the
+  # top, yours at the bottom, left and right between them. Trump keeps the
+  # top-left corner. The places are set out from the keep on, so the first
+  # card lands on a table that is already there.
   defp render_trick(assigns) do
     played = Map.new(assigns.game_state.played_cards, &{&1.player_id, &1.card})
 

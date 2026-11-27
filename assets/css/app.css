@@ -1063,6 +1063,37 @@ input[type='checkbox'], input[type='radio'] {
 .game-score .score-divider { color: #7f9db1; }
 .score-button { min-height: 44px; min-width: 44px; border: 1px solid #49677b; border-radius: 9px; padding: 6px 10px; color: #d2e8f9; background: #102c40; font-size: .875rem; cursor: pointer; }
 .score-button:hover { background: #1b3d54; }
+/* While a hand is played the score is that hand's: in the accent, with the
+   high trump beside it, and tagged where the bar has room for the word.
+   The score takes whatever the buttons leave (a container), so the
+   buttons never move and the bar never wraps. */
+.game-live .game-score { container: score / inline-size; min-width: 0; }
+.game-score .score-tag { display: none; flex: none; padding: 0 5px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: .625rem; font-weight: 700; line-height: 1.4; }
+.game-score.score-hand { gap: 6px; }
+.game-score.score-hand strong { color: var(--accent); }
+.game-score.score-hand .score-divider { display: none; }
+.game-score .score-high strong { font-size: 1.125rem; line-height: 1.3; color: #f0f7fc; }
+.game-score .score-high strong.suit-red { color: var(--red-suit); }
+@container score (min-width: 136px) { .game-score.score-hand .score-tag { display: block; } }
+/* Pause keeps one width with either word, so nothing beside it moves;
+   while paused, Resume is the one thing to press. A narrow bar shows the
+   pause and play symbols instead of the words. */
+.pause-button { min-width: 4.9em; padding-inline: 6px; }
+.pause-button.pause-on { border-color: #0069d9; background: #0069d9; color: #fff; font-weight: 700; }
+.pause-button.pause-on:hover { background: #0854a4; }
+.pause-icon { display: none; width: 22px; height: 22px; margin: auto; fill: currentColor; }
+@media (max-width: 424px) {
+  .pause-button { min-width: 44px; padding: 0; }
+  .pause-icon { display: block; }
+  .pause-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* A 320px phone fits a three-figure total, or this hand and its high trump,
+   beside all four buttons. */
+@media (max-width: 359px) {
+  .game-header:has(.pause-button) { gap: 4px; }
+  .game-header:has(.pause-button) .game-score { gap: 4px; font-size: .6875rem; }
+  .game-header:has(.pause-button) #open-scores { padding-inline: 6px; }
+}
 
 /* The next action first, then the facts of the hand. The phase title is
    shown only between hands; during one the table says which phase it is. */
@@ -1197,6 +1228,11 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 /* Overlapping cards are dimmed without becoming see-through. */
 .game-live .grayed-out { opacity: 1; filter: brightness(.45) saturate(.6); }
 
+/* Paused: the time left before the game ends beside "Paused", and the
+   table held still and greyed, cards out of reach. */
+.pause-clock { flex: none; min-width: 4em; padding: 1px 8px; border: 1px solid #49677b; border-radius: 999px; color: #d2e8f9; font-size: .8125rem; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
+.game-live[data-paused="true"] .game-play-area { filter: saturate(.35) brightness(.8); }
+.game-live[data-paused="true"] .card-button { cursor: default; }
 /* A bot has the seat: gold status line, dimmed hand, ringed panel. */
 .game-live[data-auto-playing="true"] .turn-text { color: var(--won); }
 .game-live .hand-panel[data-auto-playing="true"] { outline: 2px solid var(--won); outline-offset: -2px; }
@@ -1206,10 +1242,9 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .turn-edge { position: absolute; top: -2px; left: 14px; right: 14px; height: 3px; border-radius: 2px; background: var(--accent); transform-origin: left; transition: transform .25s linear; pointer-events: none; }
 .turn-edge:not([data-ms-left]) { display: none; }
 @media (forced-colors: active) { .turn-edge { background: CanvasText; } }
-/* Your own seat: what the others see under your name, and the tricks so far. */
+/* Your own seat: what the others see under your name. */
 .hand-seat { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 22px; padding: 0 3px; font-size: .8125rem; line-height: 1.4; color: var(--muted); }
 .hand-seat-me { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.hand-tricks { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hand-placeholder { flex: none; width: var(--fan-card); aspect-ratio: 160 / 245; visibility: hidden; }
 .selection-summary { min-height: 20px; text-align: center; font-size: .875rem; color: var(--muted); overflow-wrap: anywhere; }
 .hand-action { width: 100%; }
@@ -1335,6 +1370,9 @@ dialog.score-overlay::backdrop { background: transparent; }
   .game-score { flex-direction: row; gap: 20px; }
   .game-score span { flex-direction: row; gap: 8px; font-size: 1rem; }
   .game-score strong { font-size: 1.5rem; }
+  .game-score.score-hand { gap: 16px; }
+  .game-score .score-tag { font-size: .8125rem; padding-inline: 8px; }
+  .game-score .score-high strong { font-size: 1.375rem; }
   .game .phase-title { font-size: 2.5rem; }
   .turn-text { font-size: 1.5rem; }
   .game-facts, .seat-name, .player-name { font-size: .9375rem; }

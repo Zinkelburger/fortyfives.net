@@ -667,13 +667,14 @@ defmodule Website45sV3Web.GameLiveTest do
 
       send(pid, {:confirm_discard, ben, keep})
       wait_until(fn -> ben in GameController.get_game_state(pid).received_discards_from end)
-      assert render(view) =~ ~r/id="seat-chip-2".*Ben.*Ready.*id="seat-chip-3"/s
+      # A seat shows how many cards it kept from its keep on.
+      assert render(view) =~ ~r/id="seat-chip-2".*Ben.*Kept 5.*id="seat-chip-3"/s
 
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert html =~ ~r/id="seat-chip-1".*Ann.*20.*♠.*id="seat-chip-2"/s
-      refute html =~ "Ready"
+      assert html =~ ~r/id="seat-chip-1".*Ann.*20.*♠.*Kept 5.*id="seat-chip-2"/s
+      assert html =~ ~r/id="seat-chip-2".*Ben.*Kept 5.*id="seat-chip-3"/s
     end
 
     test "your own bid shows above your hand", %{conn: conn} do
@@ -685,7 +686,9 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_playing(pid)
 
       {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      assert html =~ ~r/class="hand-seat".*You.*25.*♦.*Tricks: You 0 · Them 0/s
+      assert html =~ ~r/class="hand-seat".*You.*25.*♦.*Kept 5/s
+      # The top bar has this hand's points; the hand panel does not repeat them.
+      refute html =~ "Tricks:"
     end
 
     test "the hand keeps its height after the last card is played", %{conn: conn} do
@@ -808,7 +811,8 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ "Ann won the trick"
       assert html =~ "trick-done"
       assert html =~ ~r/id="seat-1"[^>]*trick-winner/
-      assert html =~ "Tricks: You 0 · Them 1"
+      # Ann's 5 of hearts is the high trump: her trick and the high card.
+      assert html =~ "This hand: your team 0, opponents 10. High card 5 of Hearts, theirs"
     end
 
     test "a private table left waiting sends its players to one shared lobby", %{conn: conn} do
@@ -1391,6 +1395,292 @@ defmodule Website45sV3Web.GameLiveTest do
       html = push_state(view, pid, user)
       assert html =~ "Opponents win"
       assert scoring_panel(html) =~ ~s(data-game-result="lost")
+      refute html =~ "data-celebrate"
+    end
+  end
+
+  describe "top bar, kept cards and pausing" do
+    # The bots of a solo table wait for the test to move them.
+    defp hold_bots do
+      previous = Application.get_env(:website_45s_v3, :game_timings, [])
+
+      Application.put_env(
+        :website_45s_v3,
+        :game_timings,
+        Keyword.merge(previous, bot_move_delay: 60_000)
+      )
+
+      on_exit(fn -> Application.put_env(:website_45s_v3, :game_timings, previous) end)
+    end
+
+    # `user_id` first, then `humans` more people, the rest bots.
+    defp start_solo_game(user_id, humans \\ 0) do
+      hold_bots()
+      n = System.unique_integer([:positive])
+      game_name = "glt_solo_#{n}"
+
+      others =
+        for {name, i} <- Enum.with_index(["Ann", "Ben", "Cat"]) do
+          {name, if(i < humans, do: "glt_#{n}_#{i}", else: "bot_#{n}_#{i}")}
+        end
+
+      {:ok, pid} = GameSupervisor.start_game(game_name, [{"Me", user_id} | others])
+      on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+      {game_name, pid}
+    end
+
+    defp score_bar(html), do: hd(Regex.run(~r/<div[^>]*id="game-score".*?<\/div>/s, html))
+
+    defp seat_chip(html, position) do
+      hd(Regex.run(~r/id="seat-chip-#{position}".*?<\/div>/s, html))
+    end
+
+    defp paused?(html), do: html =~ ~s(data-paused="true")
+
+    test "the top bar has the totals outside play and this hand's points during it",
+         %{conn: conn} do
+      user = unique("bar_user_")
+      {game_name, pid} = start_game(user)
+      [_me, ann, ben, _cat] = GameController.get_game_state(pid).player_ids
+      :sys.replace_state(pid, &%{&1 | team_scores: %{team1: 35, team2: 40}})
+
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      bar = score_bar(html)
+      assert bar =~ ~s(aria-label="Game: your team 35, opponents 40")
+      assert bar =~ ~r/You <strong>35<\/strong>.*Them <strong>40<\/strong>/s
+      refute bar =~ "score-hand"
+      refute bar =~ "High"
+
+      # Bidding and the keep still show the totals.
+      drive_to_discard(pid)
+      assert push_state(view, pid, user) |> score_bar() =~ "Game: your team 35"
+
+      # In play, before any trump: this hand's points, no high card.
+      drive_to_playing(pid)
+      bar = view |> push_state(pid, user) |> score_bar()
+      assert bar =~ ~s(aria-label="This hand: your team 0, opponents 0")
+      assert bar =~ ~s(class="game-score score-hand")
+      assert bar =~ ~r/class="score-tag"[^>]*>Hand</
+      assert bar =~ ~r/You <strong>0<\/strong>.*Them <strong>0<\/strong>/s
+      refute bar =~ "High"
+
+      # Trump is hearts. Ben (partner) took a trick with a club; Ann has
+      # the high trump on the table: 5 each.
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | trump: :hearts,
+            trick_winning_cards: [%{player_id: ben, card: Card.new(13, :clubs)}],
+            played_cards: [%{player_id: ann, card: Card.new(2, :hearts)}]
+        }
+      end)
+
+      bar = view |> push_state(pid, user) |> score_bar()
+      assert bar =~ "This hand: your team 5, opponents 5. High card 2 of Hearts, theirs"
+      assert bar =~ ~r/You <strong>5<\/strong>.*Them <strong>5<\/strong>/s
+      assert bar =~ ~r/id="high-card"[^>]*>\s*High\s*<strong class="suit-red">\s*2♥\s*</
+
+      # The jack beats it, and the 5 goes to this side as it lands.
+      :sys.replace_state(pid, fn state ->
+        played = state.played_cards ++ [%{player_id: user, card: Card.new(11, :hearts)}]
+        %{state | played_cards: played}
+      end)
+
+      bar = view |> push_state(pid, user) |> score_bar()
+      assert bar =~ "your team 10, opponents 0. High card Jack of Hearts, yours"
+      assert bar =~ ~r/<strong class="suit-red">\s*J♥\s*</
+
+      # A black trump is not red.
+      :sys.replace_state(pid, fn state ->
+        %{state | trump: :spades, played_cards: [%{player_id: ann, card: Card.new(10, :spades)}]}
+      end)
+
+      bar = view |> push_state(pid, user) |> score_bar()
+      assert bar =~ ~r/<strong[^>]*>\s*10♠\s*</
+      refute bar =~ "suit-red"
+
+      # Scores keeps the totals.
+      html = view |> element("#open-scores") |> render_click()
+      assert html =~ ~r/Your team<\/span><strong>35</
+
+      # The hand's results: the totals again.
+      end_hand(pid, :scoring, 1, 20, ["40 +5"], ["60 +20"], %{team1: 40, team2: 60})
+      bar = view |> push_state(pid, user) |> score_bar()
+      assert bar =~ ~s(aria-label="Game: your team 40, opponents 60")
+      refute bar =~ "High"
+    end
+
+    test "each seat shows how many cards it kept, from its keep to the end of the hand",
+         %{conn: conn} do
+      user = unique("kept_user_")
+      {game_name, pid} = start_game(user)
+      [_me, ann, _ben, _cat] = GameController.get_game_state(pid).player_ids
+
+      :sys.replace_state(pid, fn state -> %{state | current_player_id: ann} end)
+      send(pid, {:player_bid, ann, "20", :spades})
+      drive_to_discard(pid)
+
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      # Before the keep: the bidder's bid, a dash for the others.
+      assert seat_chip(html, 1) =~ "20"
+      assert seat_chip(html, 2) =~ ~s(aria-label="Not yet")
+      refute html =~ "Kept"
+
+      keep = GameController.get_game_state(pid).hands[ann] |> Enum.take(2)
+      send(pid, {:confirm_discard, ann, Enum.map(keep, &Card.encode/1)})
+      wait_until(fn -> ann in GameController.get_game_state(pid).received_discards_from end)
+      html = render(view)
+      # One line: the bid, then the count.
+      assert seat_chip(html, 1) =~ ~r/class="seat-line">.*20.*♠.*Kept 2.*<\/p>/s
+      assert seat_chip(html, 2) =~ ~s(aria-label="Not yet")
+
+      mine = GameController.get_game_state(pid).hands[user] |> Enum.take(3)
+      render_hook(view, "confirm_discard", %{"cards" => Enum.map(mine, &Card.encode/1)})
+      html = render_hook(view, "refresh_hand", %{})
+      assert html =~ ~r/class="hand-seat".*You.*Kept 3/s
+
+      # It stays through the tricks.
+      drive_to_playing(pid)
+      html = render(view)
+      assert html =~ ~s(data-phase="Playing")
+      assert seat_chip(html, 1) =~ "Kept 2"
+      assert seat_chip(html, 2) =~ "Kept 5"
+      assert html =~ ~r/class="hand-seat".*You.*Kept 3/s
+    end
+
+    test "only the player alone with bots gets the pause control", %{conn: conn} do
+      user = unique("pause_user_")
+      {game_name, _pid} = start_solo_game(user)
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert has_element?(view, ~s(#pause-button[phx-click="pause"]), "Pause")
+      refute paused?(html)
+
+      # With another person at the table there is no trace of it.
+      for start <- [&start_solo_game(&1, 1), &start_game/1] do
+        user = unique("pause_user_")
+        {game_name, pid} = start.(user)
+        {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+        refute has_element?(view, "#pause-button")
+        refute html =~ ~r/\bPause\b/
+        refute html =~ ~r/\bResume\b/
+
+        # A pause sent anyway changes nothing and says nothing.
+        html = render_hook(view, "pause", %{})
+        refute paused?(html)
+        refute GameController.get_game_state(pid).pause
+        refute html =~ ~s(id="flash-error")
+      end
+    end
+
+    test "pausing holds the table and Resume lets it go on", %{conn: conn} do
+      user = unique("pause_user_")
+      {game_name, pid} = start_solo_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert turn_line(html) =~ ~s(data-your-turn="true")
+      view |> element(~s(button[phx-value-bid-number="20"])) |> render_click()
+
+      view |> element("#pause-button") |> render_click()
+      html = render(view)
+      assert GameController.get_game_state(pid).pause
+      assert paused?(html)
+      assert has_element?(view, ~s(#pause-button[phx-click="unpause"]), "Resume")
+      assert html =~ ~r/<p class="turn-text"[^>]*>\s*Paused\s*<\/p>/
+      # No turn: no bar, no title, no draining edge, no bid keys.
+      assert turn_line(html) =~ ~s(data-your-turn="false")
+      refute hd(Regex.run(~r/<span[^>]*id="turn-edge"[^>]*>/, html)) =~ "data-ms-left"
+      refute hd(Regex.run(~r/<span[^>]*id="turn-clock"[^>]*>/, html)) =~ "data-ms-left"
+      assert has_element?(view, ~s(button[phx-value-bid-number="25"][disabled]))
+      assert has_element?(view, "#pass-bid-button[disabled]")
+      assert has_element?(view, "#confirm-bid-button[disabled]")
+
+      # The time left before the game ends, ticking from the server's reading.
+      [ms] =
+        Regex.run(~r/id="pause-clock"[^>]*data-ms-left="(\d+)"/, html, capture: :all_but_first)
+
+      timeout = GameController.timing(:pause_timeout)
+      assert String.to_integer(ms) in (timeout - 5_000)..timeout
+      assert html =~ ~r/id="pause-clock"[^>]*>(30:00|29:5\d)</
+
+      # A second pause, or a move, changes nothing.
+      render_hook(view, "pause", %{})
+      render_click(view, "confirm_bid")
+      assert GameController.get_game_state(pid).bids == %{}
+      assert paused?(render(view))
+
+      view |> element("#pause-button") |> render_click()
+      html = render(view)
+      refute GameController.get_game_state(pid).pause
+      refute paused?(html)
+      refute html =~ "pause-clock"
+      assert has_element?(view, ~s(#pause-button[phx-click="pause"]), "Pause")
+      assert turn_line(html) =~ ~s(data-your-turn="true")
+      assert hd(Regex.run(~r/<span[^>]*id="turn-edge"[^>]*>/, html)) =~ "data-ms-left"
+
+      # Unpausing a running game is refused quietly too.
+      refute render_hook(view, "unpause", %{}) |> paused?()
+    end
+
+    test "a paused hand's cards are out of reach and a selection is dropped", %{conn: conn} do
+      user = unique("pause_user_")
+      {game_name, pid} = start_solo_game(user)
+      drive_to_playing(pid)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      [version] = Regex.run(~r/data-selection-version="([^"]+)"/, html, capture: :all_but_first)
+      assert html =~ ~r/id="player-hand"[^>]*data-locked="false"/
+
+      view |> element("#pause-button") |> render_click()
+      html = render(view)
+      assert html =~ ~r/id="player-hand"[^>]*data-locked="true"/
+      refute html =~ ~r/class="card-button"[^>]*aria-disabled="false"/
+      [paused] = Regex.run(~r/data-selection-version="([^"]+)"/, html, capture: :all_but_first)
+      assert paused != version
+    end
+
+    test "a page opened onto a paused game shows it paused", %{conn: conn} do
+      user = unique("pause_user_")
+      {game_name, pid} = start_solo_game(user)
+      drive_to_discard(pid)
+      assert GameController.pause(game_name, user) == :ok
+
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert paused?(html)
+      assert has_element?(view, "#pause-button", "Resume")
+      assert html =~ ~r/<p class="turn-text"[^>]*>\s*Paused\s*<\/p>/
+      assert html =~ ~s(id="pause-clock")
+      assert html =~ ~r/id="player-hand"[^>]*data-locked="true"/
+    end
+
+    test "a pause on the hand's results holds their countdown; the win is celebrated once",
+         %{conn: conn} do
+      user = unique("pause_user_")
+      {game_name, pid} = start_solo_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      end_hand(pid, :scoring, 0, 20, ["35 +35"], ["-5 -5"])
+      html = push_state(view, pid, user)
+      assert scoring_panel(html) =~ ~s(data-celebrate="hand")
+      assert html =~ ~r/id="scoring-countdown"[^>]*data-paused="false"/
+
+      view |> element("#pause-button") |> render_click()
+      html = render(view)
+      assert html =~ ~r/id="scoring-countdown"[^>]*data-paused="true"/
+      assert html =~ ~r/<p class="turn-text"[^>]*>\s*Paused\s*<\/p>/
+      # The same scores the view saw arrive: the browser has played it
+      # already (the hook keys it to the hand), and nothing re-arms it.
+      assert scoring_panel(html) =~ ~s(data-celebrate="hand")
+      assert scoring_panel(html) =~ ~s(data-hand="1")
+
+      view |> element("#pause-button") |> render_click()
+      html = render(view)
+      assert html =~ ~r/id="scoring-countdown"[^>]*data-paused="false"/
+      assert scoring_panel(html) =~ ~s(data-celebrate="hand")
+
+      # Coming back to the paused scores later is not a fresh win.
+      assert GameController.pause(game_name, user) == :ok
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert paused?(html)
       refute html =~ "data-celebrate"
     end
   end

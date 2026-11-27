@@ -66,10 +66,12 @@ export function createSessionRecorder(record) {
       const card = target.closest("[data-card-value], [data-card]")
       const phase = this.el.dataset.phase
       const auto = this.el.dataset.autoPlaying === "true"
-      // Cards only respond while discarding or playing and no bot has the
-      // seat (see CardSelection.locked); a click on one at any other
-      // time is a dead click even though the card is a button.
-      const cardsLocked = auto || !["Discard", "Playing"].includes(phase)
+      const paused = this.el.dataset.paused === "true"
+      // Cards only respond while discarding or playing, no bot has the
+      // seat and the game is not paused (see CardSelection.locked); a click
+      // on one at any other time is a dead click even though the card is a
+      // button.
+      const cardsLocked = auto || paused || !["Discard", "Playing"].includes(phase)
       const click = {
         // What was clicked, as a short selector-ish label.
         el: el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") +
@@ -84,6 +86,7 @@ export function createSessionRecorder(record) {
         phase,
         turn: this.el.dataset.currentTurn === "true",
         auto,
+        paused,
       }
       // In the recording for the player, and with the batch for the timeline.
       record.addCustomEvent("click", click)

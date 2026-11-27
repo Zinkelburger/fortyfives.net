@@ -150,6 +150,13 @@ defmodule Website45sV3.Analytics.Timeline do
   defp describe(%{"e" => other}, _names), do: other
   defp describe(_event, _names), do: nil
 
+  # What a click's flags say about when it was made, in this order.
+  @click_circumstances [
+    {"turn", "on their turn"},
+    {"auto", "while a bot was playing for them"},
+    {"paused", "while the game was paused"}
+  ]
+
   defp describe_click(name, click) do
     parts =
       [
@@ -158,10 +165,9 @@ defmodule Website45sV3.Analytics.Timeline do
         click["card"] && "(card #{click["card"]})",
         click["text"] && click["text"] != "" && ~s("#{click["text"]}"),
         click["dead"] && "DEAD CLICK",
-        click["phase"] && "during #{click["phase"]}",
-        click["turn"] && "on their turn",
-        click["auto"] && "while a bot was playing for them"
+        click["phase"] && "during #{click["phase"]}"
       ]
+      |> Enum.concat(for {flag, words} <- @click_circumstances, click[flag], do: words)
       |> Enum.filter(&is_binary/1)
 
     Enum.join(parts, " ")

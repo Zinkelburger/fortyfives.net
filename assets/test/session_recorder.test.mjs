@@ -99,3 +99,34 @@ test("disabled recording stays off; navigation flushes an enabled recording once
   assert.equal(sent.length, 2)
   assert.equal(sent[1].seq, 1)
 })
+
+// A tap on a card button, as far as logClick looks at it.
+function logged(t, dataset) {
+  class Element {}
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Element")
+  Object.defineProperty(globalThis, "Element", {value: Element, configurable: true})
+  t.after(() => descriptor ? Object.defineProperty(globalThis, "Element", descriptor) : delete globalThis.Element)
+  const record = () => () => {}
+  record.addCustomEvent = () => {}
+  const hook = {...createSessionRecorder(record), el: {dataset}, clicks: []}
+  const card = Object.assign(Object.create(Element.prototype), {
+    tagName: "BUTTON", id: "card-button-5_hearts", className: "card-button",
+    dataset: {card: "5_hearts"}, textContent: "", getAttribute: () => null,
+  })
+  card.closest = () => card
+  hook.logClick({target: card})
+  return hook.clicks[0]
+}
+
+test("a card tapped while the game is paused is a dead click, and says so", t => {
+  const click = logged(t, {phase: "Playing", currentTurn: "true", autoPlaying: "false", paused: "true"})
+  assert.equal(click.dead, true)
+  assert.equal(click.paused, true)
+  assert.equal(click.card, "5_hearts")
+})
+
+test("the same tap on a running game is live", t => {
+  const click = logged(t, {phase: "Playing", currentTurn: "true", autoPlaying: "false", paused: "false"})
+  assert.equal(click.dead, false)
+  assert.equal(click.paused, false)
+})

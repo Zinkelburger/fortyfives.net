@@ -194,6 +194,7 @@ defmodule Website45sV3.AnalyticsTest do
               "el" => String.duplicate("x", 500),
               "phx" => "confirm_bid",
               "dead" => true,
+              "paused" => true,
               "turn" => "yes",
               "phase" => 7,
               "evil" => "<script>"
@@ -203,7 +204,7 @@ defmodule Website45sV3.AnalyticsTest do
           0
         )
 
-      assert Map.keys(data) == ["dead", "el", "phx"]
+      assert Map.keys(data) == ["dead", "el", "paused", "phx"]
       assert String.length(data["el"]) == 120
 
       many = for i <- 1..1_000, do: %{"ts" => i}
@@ -341,6 +342,13 @@ defmodule Website45sV3.AnalyticsTest do
                "00:01.0  Ann paused the game during Playing",
                "01:01.0  [+60.0s] Ann unpaused the game"
              ]
+
+      click = %{"el" => "button#card-button-5_hearts", "card" => "5_hearts", "dead" => true}
+      click = Map.merge(click, %{"phase" => "Playing", "turn" => true, "paused" => true})
+
+      assert Timeline.lines(document, [{"Ann", click, 30_000}]) |> Enum.at(1) ==
+               "00:30.0  [+29.0s] Ann clicked button#card-button-5_hearts (card 5_hearts) " <>
+                 "DEAD CLICK during Playing on their turn while the game was paused"
     end
   end
 

@@ -31,6 +31,8 @@ defmodule Website45sV3Web.GameLive do
     {"spades", "♠", "black"}
   ]
   @symbols %{hearts: "♥", diamonds: "♦", clubs: "♣", spades: "♠"}
+  # A card's rank where room is short (the high card in the top bar).
+  @rank_letters %{1 => "A", 11 => "J", 12 => "Q", 13 => "K"}
 
   # Hands are shown trump first, then the other suits alternating colour.
   @suit_display_order %{
@@ -125,7 +127,10 @@ defmodule Website45sV3Web.GameLive do
       # the first tap must reach the buttons.
       auto_playing: game_state.auto_playing and game_state.phase != :final_scoring,
       dealer: game_state.dealing_player_id == user_id,
-      turn_ms_left: turn_ms_left(game_state)
+      turn_ms_left: turn_ms_left(game_state),
+      paused: game_state[:paused] == true,
+      can_pause: game_state[:can_pause] == true,
+      pause_ms_left: pause_ms_left(game_state)
     )
     |> forget_stale_bid()
   end
@@ -156,6 +161,12 @@ defmodule Website45sV3Web.GameLive do
     do: max(deadline - System.system_time(:millisecond), 0)
 
   defp turn_ms_left(_state), do: nil
+
+  # Time left before a paused game ends, for the clock beside "Paused".
+  defp pause_ms_left(%{paused: true, pause_deadline: deadline}) when is_integer(deadline),
+    do: max(deadline - System.system_time(:millisecond), 0)
+
+  defp pause_ms_left(_state), do: nil
 
   # The whole of that clock, so the hand's edge can show how much is gone.
   defp turn_ms_total(:discard), do: GameController.timing(:discard_timeout)
@@ -348,6 +359,19 @@ defmodule Website45sV3Web.GameLive do
     {:noreply, dispatch_game(socket, {:resume_control, socket.assigns.user_id})}
   end
 
+  # The game broadcasts the paused (or running) table to every view. A
+  # refusal (no longer the only player, already paused, game gone) changes
+  # nothing here: the next state to arrive is what the table shows.
+  def handle_event("pause", _params, socket) do
+    _ = GameController.pause(socket.assigns.game_id, socket.assigns.user_id)
+    {:noreply, socket}
+  end
+
+  def handle_event("unpause", _params, socket) do
+    _ = GameController.unpause(socket.assigns.game_id, socket.assigns.user_id)
+    {:noreply, socket}
+  end
+
   # A batch of rrweb events from the SessionRecorder hook. `data` is the
   # JSON array as a string so it is stored without being decoded here; the
   # clicks in it come separately (`clicks`, `now`) for the admin timeline.
@@ -521,6 +545,7 @@ defmodule Website45sV3Web.GameLive do
     assigns =
       assigns
       |> assign(:teams, team_summary(assigns))
+      |> then(&assign(&1, :score, header_score(&1)))
       |> assign(:in_hand, assigns.game_state.phase in [:bidding, :discard, :playing])
       |> assign(:partners, assigns.partners_visible && next_seats(assigns))
 
@@ -537,6 +562,7 @@ defmodule Website45sV3Web.GameLive do
       data-trump={optional_atom_to_string(@game_state.trump)}
       data-suit-led={optional_atom_to_string(@game_state.suit_led)}
       data-auto-playing={to_string(@auto_playing)}
+      data-paused={to_string(@paused)}
       data-confirm-discard-clicked={to_string(@confirm_discard_clicked)}
       data-dealer={to_string(@dealer)}
     >
@@ -544,14 +570,23 @@ defmodule Website45sV3Web.GameLive do
         <a href="/play" class="game-brand" aria-label="Back to lobby (you can rejoin)">
           <img src={~p"/images/logo-mark.png"} alt="Forty Fives" width="44" height="40" />
         </a>
-        <div
-          class="game-score"
-          aria-label={"Your team #{@teams.you.score}, opponents #{@teams.them.score}"}
+        <.top_score score={@score} />
+        <button
+          :if={@can_pause}
+          id="pause-button"
+          type="button"
+          class={["score-button", "pause-button", @paused && "pause-on"]}
+          phx-click={if @paused, do: "unpause", else: "pause"}
         >
-          <span>You <strong>{@teams.you.score}</strong></span>
-          <span class="score-divider" aria-hidden="true">/</span>
-          <span>Them <strong>{@teams.them.score}</strong></span>
-        </div>
+          <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              :if={@paused}
+              d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.4-6.8a.8.8 0 0 0 0-1.4L9.2 4.5a.8.8 0 0 0-1.2.7z"
+            />
+            <path :if={!@paused} d="M7 5h3.2v14H7zM13.8 5H17v14h-3.2z" />
+          </svg>
+          <span class="pause-label">{if @paused, do: "Resume", else: "Pause"}</span>
+        </button>
         <button id="open-scores" type="button" class="score-button" phx-click="toggle_score_overlay">Scores</button>
         <button
           id="open-rules"
@@ -582,6 +617,14 @@ defmodule Website45sV3Web.GameLive do
           <p class="turn-text" aria-live="polite" title={turn_message(assigns)}>
             {turn_message(assigns)}
           </p>
+          <span
+            :if={@pause_ms_left}
+            id="pause-clock"
+            class="pause-clock"
+            phx-hook="PauseClock"
+            data-ms-left={@pause_ms_left}
+            role="timer"
+          >{clock_text(@pause_ms_left)}</span>
           <span
             id="turn-clock"
             class="turn-clock"
@@ -685,6 +728,77 @@ defmodule Website45sV3Web.GameLive do
       </dialog>
     <% end %>
     """
+  end
+
+  # The top bar: the game's totals, except while a hand is played, when it
+  # is that hand's points so far (the high trump's 5 included) and the high
+  # trump itself once one has been played. Scores keeps the totals.
+  defp header_score(%{game_state: %{phase: :playing} = state, teams: teams}) do
+    points = state[:hand_points] || %{}
+
+    high =
+      case state[:high_trump] do
+        %{card: %Card{} = card, player_id: id} -> %{card: card, ours: id in teams.you.players}
+        _ -> nil
+      end
+
+    %{
+      hand: true,
+      you: Map.get(points, teams.you.team, 0),
+      them: Map.get(points, teams.them.team, 0),
+      high: high
+    }
+  end
+
+  defp header_score(%{teams: teams}),
+    do: %{hand: false, you: teams.you.score, them: teams.them.score, high: nil}
+
+  attr :score, :map, required: true
+
+  defp top_score(assigns) do
+    ~H"""
+    <div
+      id="game-score"
+      class={["game-score", @score.hand && "score-hand"]}
+      role="group"
+      aria-label={score_label(@score)}
+    >
+      <span :if={@score.hand} class="score-tag" aria-hidden="true">Hand</span>
+      <span class="score-side" aria-hidden="true">You <strong>{@score.you}</strong></span>
+      <span class="score-divider" aria-hidden="true">/</span>
+      <span class="score-side" aria-hidden="true">Them <strong>{@score.them}</strong></span>
+      <span :if={@score.high} id="high-card" class="score-high" aria-hidden="true">
+        High
+        <strong class={if @score.high.card.suit in [:hearts, :diamonds], do: "suit-red"}>
+          {card_text(@score.high.card)}
+        </strong>
+      </span>
+    </div>
+    """
+  end
+
+  defp score_label(%{hand: false} = score),
+    do: "Game: your team #{score.you}, opponents #{score.them}"
+
+  defp score_label(%{high: nil} = score),
+    do: "This hand: your team #{score.you}, opponents #{score.them}"
+
+  defp score_label(%{high: high} = score) do
+    holder = if high.ours, do: "yours", else: "theirs"
+
+    "This hand: your team #{score.you}, opponents #{score.them}. " <>
+      "High card #{Card.to_string(high.card)}, #{holder}"
+  end
+
+  # "5♠", "A♥", "10♦".
+  defp card_text(%Card{value: value, suit: suit}),
+    do: Map.get(@rank_letters, value, Integer.to_string(value)) <> @symbols[suit]
+
+  # m:ss, as the pause clock starts out before its hook takes over.
+  defp clock_text(ms) do
+    seconds = div(ms + 999, 1000)
+
+    "#{div(seconds, 60)}:#{seconds |> rem(60) |> Integer.to_string() |> String.pad_leading(2, "0")}"
   end
 
   defp dialog_title(%{rules_visible: true}), do: "Quick rules"
@@ -813,18 +927,12 @@ defmodule Website45sV3Web.GameLive do
     if player_id == assigns.user_id, do: "You", else: assigns.game_state.player_map[player_id]
   end
 
-  defp team_tricks(assigns) do
-    tricks = assigns.game_state.tricks_won
-    teams = team_summary(assigns)
-    count = fn team -> Enum.sum(Enum.map(team.players, &Map.get(tricks, &1, 0))) end
-    %{you: count.(teams.you), them: count.(teams.them)}
-  end
-
   defp phase_title(:discard), do: "Discarding"
   defp phase_title(:scoring), do: "Hand results"
   defp phase_title(:final_scoring), do: "Game over"
   defp phase_title(phase), do: Phase.label(phase)
 
+  defp turn_message(%{paused: true}), do: "Paused"
   defp turn_message(%{auto_playing: true}), do: "Bot playing · Tap to resume"
 
   defp turn_message(%{game_state: %{phase: :discard}, confirm_discard_clicked: true}),
@@ -863,7 +971,8 @@ defmodule Website45sV3Web.GameLive do
   end
 
   # The seat is the viewer's to act on (their bid, their keep or their
-  # card) and no bot is holding it.
+  # card), no bot is holding it and the game is not paused.
+  defp your_turn?(%{paused: true}), do: false
   defp your_turn?(%{auto_playing: true}), do: false
 
   defp your_turn?(%{game_state: %{phase: :discard}} = assigns),
@@ -944,7 +1053,8 @@ defmodule Website45sV3Web.GameLive do
 
   # What sits under a player's name. While bidding: their bid or pass, or
   # that they deal (the dealer bids last and may hold). After it, only the
-  # bid that won stays, with whether the player has kept their cards.
+  # bid that won stays, and from a player's keep to the end of the hand how
+  # many cards they kept.
   defp seat_status(%{phase: :bidding} = state, id) do
     {_high, bidder, _suit} = state.winning_bid
 
@@ -963,15 +1073,10 @@ defmodule Website45sV3Web.GameLive do
         _ -> []
       end
 
-    case state.phase do
-      :discard when bid == [] ->
-        if id in state.received_discards_from, do: [:ready], else: [:waiting]
-
-      :discard ->
-        if id in state.received_discards_from, do: bid ++ [:ready], else: bid
-
-      _ ->
-        bid
+    case {state.phase, Map.get(state[:kept] || %{}, id)} do
+      {_phase, kept} when is_integer(kept) -> bid ++ [{:kept, kept}]
+      {:discard, nil} when bid == [] -> [:waiting]
+      _ -> bid
     end
   end
 
@@ -988,8 +1093,8 @@ defmodule Website45sV3Web.GameLive do
             <span>Pass</span>
           <% :dealer -> %>
             <span class="seat-note">Dealer</span>
-          <% :ready -> %>
-            <span class="seat-note">Ready</span>
+          <% {:kept, kept} -> %>
+            <span class="seat-note">Kept {kept}</span>
           <% :waiting -> %>
             <span class="seat-waiting" aria-label="Not yet">–</span>
         <% end %>
@@ -1033,7 +1138,10 @@ defmodule Website45sV3Web.GameLive do
     assigns =
       assigns
       |> assign(:current_bid, current_bid)
-      |> assign(:can_control, is_current_player and not assigns.auto_playing)
+      |> assign(
+        :can_control,
+        is_current_player and not assigns.auto_playing and not assigns.paused
+      )
       |> assign(:bid_values, @bid_values)
       |> assign(:suit_symbols, @suit_symbols)
       |> then(fn a ->
@@ -1145,11 +1253,12 @@ defmodule Website45sV3Web.GameLive do
   end
 
   # Whether the hand's cards are out of reach: someone else's turn, a bot
-  # in the seat, cards already kept, or the bidding (cards are not chosen).
+  # in the seat, cards already kept, the bidding (cards are not chosen) or
+  # a paused game.
   defp hand_locked?(assigns, my_turn) do
     state = assigns.game_state
 
-    assigns.auto_playing or assigns.confirm_discard_clicked or
+    assigns.paused or assigns.auto_playing or assigns.confirm_discard_clicked or
       state.phase == :bidding or (state.phase == :playing and not my_turn)
   end
 
@@ -1163,7 +1272,7 @@ defmodule Website45sV3Web.GameLive do
   defp render_player_hand(assigns) do
     state = assigns.game_state
     my_turn = state.current_player_id == assigns.user_id
-    in_control = my_turn and not assigns.auto_playing
+    in_control = my_turn and not assigns.auto_playing and not assigns.paused
     locked = hand_locked?(assigns, my_turn)
 
     assigns =
@@ -1173,7 +1282,6 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:can_bid, in_control)
       # Your own line has no "not yet" dash: the turn line says it is on you.
       |> assign(:my_status, seat_status(state, assigns.user_id) -- [:waiting])
-      |> assign(:tricks, team_tricks(assigns))
       |> assign(:selection_version, hand_selection_version(assigns))
       |> bagged_bid(my_turn)
 
@@ -1201,9 +1309,6 @@ defmodule Website45sV3Web.GameLive do
         <span class="hand-seat-me">
           <span class="seat-name-text">You</span>
           <.seat_status_line status={@my_status} />
-        </span>
-        <span :if={@game_state.phase == :playing} class="hand-tricks">
-          Tricks: You {@tricks.you} · Them {@tricks.them}
         </span>
       </p>
       <div
@@ -1449,7 +1554,12 @@ defmodule Website45sV3Web.GameLive do
       >Copy table link</button>
       <p :if={@seconds} class="game-hint">
         {if @game_state.phase == :final_scoring, do: "Leaving in", else: "Next hand in"}
-        <span id="scoring-countdown" phx-hook="ScoringCountdown" data-seconds={@seconds}>{@seconds}</span>s
+        <span
+          id="scoring-countdown"
+          phx-hook="ScoringCountdown"
+          data-seconds={@seconds}
+          data-paused={to_string(@paused)}
+        >{@seconds}</span>s
       </p>
       <div :if={@game_state.phase == :final_scoring and not @in_dialog} class="final-actions">
         <button
@@ -1568,7 +1678,9 @@ defmodule Website45sV3Web.GameLive do
         assigns.game_state.current_player_id || "none",
         hand_signature,
         to_string(assigns.confirm_discard_clicked),
-        to_string(assigns.auto_playing)
+        to_string(assigns.auto_playing),
+        # A pause drops a selection rather than leaving it on locked cards.
+        to_string(assigns.paused)
       ],
       "|"
     )

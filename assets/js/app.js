@@ -12,6 +12,8 @@ import {record} from "../vendor/rrweb-record"
 import {CardSelection} from "./card_selection.mjs"
 import {CardMotion, cardMotionPatches} from "./card_motion.mjs"
 import {TurnClock} from "./turn_clock.mjs"
+import {PauseClock} from "./pause_clock.mjs"
+import {ScoringCountdown} from "./scoring_countdown.mjs"
 import {ResumeAnywhere} from "./resume_anywhere.mjs"
 import {TurnAttention} from "./turn_attention.mjs"
 import {Celebrate} from "./confetti.mjs"
@@ -113,23 +115,8 @@ Hooks.AutoDismissFlash = {
   }
 };
 
-Hooks.ScoringCountdown = {
-  mounted() {
-    this.seconds = parseInt(this.el.dataset.seconds || "0")
-    this.el.innerText = this.seconds
-    this.interval = setInterval(() => {
-      this.seconds--
-      if (this.seconds >= 0) {
-        this.el.innerText = this.seconds
-      } else {
-        clearInterval(this.interval)
-      }
-    }, 1000)
-  },
-  destroyed() {
-    if (this.interval) clearInterval(this.interval)
-  }
-}
+Hooks.ScoringCountdown = ScoringCountdown
+Hooks.PauseClock = PauseClock
 
 Hooks.GameDialog = {
   mounted() {

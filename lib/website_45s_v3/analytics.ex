@@ -55,7 +55,7 @@ defmodule Website45sV3.Analytics do
   # What a reported click may carry (see SessionRecorder.logClick in
   # assets/js/app.js); anything else is dropped, strings are cut short.
   @click_strings ~w(el phx card text phase)
-  @click_flags ~w(dead turn auto)
+  @click_flags ~w(dead turn auto paused)
   @click_string_max 120
 
   @defaults [

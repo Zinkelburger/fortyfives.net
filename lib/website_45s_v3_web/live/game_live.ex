@@ -424,8 +424,13 @@ defmodule Website45sV3Web.GameLive do
     redirect(socket, to: path)
   end
 
+  # A player who left the table (a page of theirs is still open on it) is
+  # not one of those gathering again: opening the lobby would put an empty
+  # one under a table that plays on.
   defp after_game_path(socket) do
-    (socket.assigns.game_state.phase == :final_scoring && rematch_path(socket)) || ~p"/play"
+    state = socket.assigns.game_state
+    gathering = state.phase == :final_scoring and not state.abandoned
+    (gathering && rematch_path(socket)) || ~p"/play"
   end
 
   # The lobby is opened on demand by whichever player gets there first. A

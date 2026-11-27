@@ -32,8 +32,13 @@ export const PULSE = {
   timing: {duration: 900, easing: EASE_OUT},
 }
 
+// The table whose hook owns the tab title. After Next game the new table's
+// hook can be mounted before the old one is destroyed.
+let owner = null
+
 export const TurnAttention = {
   mounted() {
+    owner = this
     this.doc = this.el.ownerDocument
     this.win = this.doc.defaultView
     this.still = this.win.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -64,6 +69,7 @@ export const TurnAttention = {
     this.animations?.forEach(a => a.cancel())
     this.onTurn = false
     this.syncTitle()
+    if (owner === this) owner = null
   },
   refresh() {
     const onTurn = this.el.dataset.yourTurn === 'true'
@@ -76,7 +82,10 @@ export const TurnAttention = {
     }
     this.syncTitle()
   },
+  // Only the current table's hook writes the title: two of them, one on
+  // turn and one not, would each undo the other's write for ever.
   syncTitle() {
+    if (owner !== this) return
     const current = this.doc.title
     if (current !== YOUR_TURN_TITLE) this.base = current
     const wanted = titleFor(this.onTurn, this.base)

@@ -299,10 +299,14 @@ export const CardMotion = {
     this.quiet = false
   },
   destroyed() {
-    if (active === this) active = null
+    // After Next game the new table's hook can be mounted before this one
+    // is destroyed (LiveView waits for the old view's leave): what it set
+    // is then not this one's to clear.
+    const current = active === this
+    if (current) active = null
     this.stop()
     window.removeEventListener('resize', this.settle)
-    document.documentElement.removeAttribute('data-card-motion')
+    if (current) document.documentElement.removeAttribute('data-card-motion')
     this.layer?.remove()
     this.layer = null
   },

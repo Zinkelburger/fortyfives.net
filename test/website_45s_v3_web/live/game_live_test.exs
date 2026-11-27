@@ -848,6 +848,29 @@ defmodule Website45sV3Web.GameLiveTest do
       assert PrivateQueueManager.queue_exists?(rematch_id)
     end
 
+    test "a player who left the table is not sent to the lobby its players gather in",
+         %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      rematch_id = Ecto.UUID.generate()
+      send(pid, {:private_table, rematch_id, "abcd1234"})
+
+      :sys.replace_state(
+        pid,
+        &%{&1 | phase: :final_scoring, team_scores: %{team1: 125, team2: 40}}
+      )
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      # They abandoned from another page; this one is still open.
+      {:ok, state} = GameController.get_player_view(pid, user)
+      send(view.pid, {:update_state, %{state | abandoned: true}})
+      send(view.pid, {:game_end, game_name})
+
+      assert_redirect(view, "/play")
+      refute PrivateQueueManager.queue_exists?(rematch_id)
+    end
+
     test "a private table plays its next game with the same seats", %{conn: conn} do
       user = unique("table_user_")
       {game_name, pid} = start_game(user)

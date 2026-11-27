@@ -119,3 +119,18 @@ test('leaving the table restores the title and lets go of the document', t => {
   assert.equal(f.observers.length, 0)
   assert.equal(f.listeners.size, 0)
 })
+
+test('an old table destroyed after the next one mounted leaves its title alone', t => {
+  const f = fixture(t)
+  const el = {dataset: {yourTurn: 'true'}, ownerDocument: f.doc, animate: () => ({cancel() {}})}
+  const next = {...TurnAttention, el}
+  next.mounted()
+  assert.equal(f.doc.title, YOUR_TURN_TITLE)
+
+  f.hook.destroyed()
+  assert.equal(f.doc.title, YOUR_TURN_TITLE)
+
+  next.destroyed()
+  assert.equal(f.doc.title, 'Playing 45s | Forty Fives')
+  assert.equal(f.observers.length, 0)
+})

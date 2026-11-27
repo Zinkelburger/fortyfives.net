@@ -6,13 +6,17 @@ defmodule Website45sV3.Game.QueueStarter do
   The process that adds a player (their lobby LiveView, or a bot) holds the
   place; once every such process has released it or exited, the player is
   out (see `QueueHolders`). So closing or navigating away from the lobby
-  always leaves the queue, even when the LiveView is killed without running
-  `terminate/2`. The bots a player added leave with them.
+  leaves the queue, even when the LiveView is killed without running
+  `terminate/2`, unless another lobby page of the player is open: every
+  such page holds the place (`hold_if_queued/2`) and shows it. `remove_player/1`
+  (a tap on Leave) takes the player out whoever holds it. The bots a player
+  added leave with them.
 
   Every change to who is waiting is broadcast on `topic/0` as
-  `{:queue_players, version, players}`, in join order. `version` counts the
-  changes, so a page can tell a broadcast it has already read past from a
-  new one.
+  `{:queue_players, version, players}`, in join order. `version` rises
+  with each change, so a page can tell a broadcast it has already read past
+  from a new one. It starts from the clock, so it also rises across a
+  restart of this process.
   """
   use GenServer
   require Logger
@@ -30,7 +34,13 @@ defmodule Website45sV3.Game.QueueStarter do
   def start_link(_args) do
     GenServer.start_link(
       __MODULE__,
-      %{players: [], version: 0, holders: QueueHolders.new(), requesters: %{}, retry: nil},
+      %{
+        players: [],
+        version: System.system_time(:millisecond),
+        holders: QueueHolders.new(),
+        requesters: %{},
+        retry: nil
+      },
       name: __MODULE__
     )
   end

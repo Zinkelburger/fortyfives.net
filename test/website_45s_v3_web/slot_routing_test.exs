@@ -192,6 +192,23 @@ defmodule Website45sV3Web.SlotRoutingTest do
       assert Enum.any?(PrivateQueueManager.queue_players(lobby), &(elem(&1, 1) == user))
     end
 
+    test "a second tab arriving with the same token does not bring the bots again",
+         %{conn: conn} do
+      user = unique("anon_")
+      lobby = Ecto.UUID.generate()
+      token = Slot.handoff_token(%{user: user, lobby: lobby, join: true, bots: 1})
+      path = ~p"/play/private/#{lobby}?#{[h: token]}"
+
+      {:ok, _first, _html} = live(anon_conn(conn, user), path)
+      wait_until(fn -> length(PrivateQueueManager.queue_players(lobby)) == 2 end)
+
+      {:ok, second, _html} = live(anon_conn(conn, user), path)
+      assert has_element?(second, "#leave-queue-button")
+      Process.sleep(150)
+
+      assert length(PrivateQueueManager.queue_players(lobby)) == 2
+    end
+
     test "seats the player and their bots where they sat", %{conn: conn} do
       user = unique("anon_")
       lobby = Ecto.UUID.generate()

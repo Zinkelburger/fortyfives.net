@@ -69,5 +69,11 @@ defmodule Website45sV3Web.HomeLiveTest do
     assert html =~ "You have a game in progress"
     assert has_element?(view, ~s(#rejoin-game-button[href="/game/#{game_name}"]), "Rejoin Game")
     refute has_element?(view, "#abandon-game-button")
+
+    # The card goes when the game does.
+    send(pid, :terminate_game)
+    ref = Process.monitor(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 2_000
+    refute has_element?(view, "#rejoin-game-button")
   end
 end

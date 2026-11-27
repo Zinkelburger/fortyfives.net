@@ -399,6 +399,22 @@ defmodule Website45sV3Web.QueueLiveTest do
     end
   end
 
+  describe "a private lobby of the player expiring" do
+    test "leaves their page on the public queue as it was", %{conn: conn} do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      user = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      render_click(view, "join")
+
+      send(view.pid, :queue_closed)
+
+      assert has_element?(view, "#leave-queue-button")
+      assert QueueStarter.player_count() == 1
+      render_click(view, "leave")
+      assert QueueStarter.player_count() == 0
+    end
+  end
+
   describe "a page that mounts while its player is queued" do
     setup do
       wait_until(fn -> QueueStarter.player_count() == 0 end)

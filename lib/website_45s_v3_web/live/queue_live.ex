@@ -47,6 +47,10 @@ defmodule Website45sV3Web.QueueLive do
   # not a change of mind, and is ignored (`config :queue_double_tap_ms`).
   @double_tap_ms 1_000
 
+  # How long after finding no table under a link the page looks again
+  # before taking it as closed.
+  @recheck_table_ms 1_000
+
   @tabs ~w(public private)
 
   @public_title "Play 45s Online | Join a Forty Fives Card Game Free"
@@ -225,10 +229,12 @@ defmodule Website45sV3Web.QueueLive do
     topic = GameController.table_topic(private_id)
     # The caller read the table before this page heard its changes: read
     # it again once it does, so none is missed in between.
+    # Nothing there on the second read is the moment between two games,
+    # or a table that closed before this page could hear of it.
     table =
       if connected?(socket) do
         Phoenix.PubSub.subscribe(Website45sV3.PubSub, topic)
-        read_table(private_id) || table
+        read_table(private_id) || recheck_table(table)
       else
         table
       end
@@ -267,6 +273,11 @@ defmodule Website45sV3Web.QueueLive do
       {nil, nil} ->
         table_closed(socket)
     end
+  end
+
+  defp recheck_table(table) do
+    Process.send_after(self(), :recheck_table, @recheck_table_ms)
+    table
   end
 
   defp read_table(private_id) do
@@ -381,14 +392,13 @@ defmodule Website45sV3Web.QueueLive do
   # is seated here. A token from before seats were carried has none.
   defp take_handoff(%{assigns: %{handoff: %{} = handoff}} = socket) do
     socket = assign(socket, handoff: nil)
+    joining = handoff.join and not socket.assigns.in_queue
+    socket = if joining, do: join_queue(socket, seat: handoff[:seat]), else: socket
 
-    socket =
-      if handoff.join and not socket.assigns.in_queue,
-        do: join_queue(socket, seat: handoff[:seat]),
-        else: socket
-
-    if socket.assigns.in_queue do
-      bots = min(handoff.bots, @max_bots_per_requester - my_queued_bots(socket))
+    # Only the page that sat the player down brings their bots: another tab
+    # of theirs arrives with the same token and finds them seated.
+    if joining and socket.assigns.in_queue do
+      bots = min(handoff.bots, @max_bots_per_requester) - my_queued_bots(socket)
       spawn_bots(socket, bots, handoff[:bot_seats] || [])
     else
       socket
@@ -660,6 +670,15 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_info(:table_changed, socket), do: {:noreply, refresh_table(socket)}
 
+  def handle_info(:recheck_table, %{assigns: %{table: %{}, private_id: id}} = socket) do
+    case read_table(id) do
+      %{} = table -> {:noreply, put_table(socket, table)}
+      nil -> handle_info(:table_closed, socket)
+    end
+  end
+
+  def handle_info(:recheck_table, socket), do: {:noreply, socket}
+
   def handle_info(:table_closed, %{assigns: %{table: %{}, table_lobby: lobby}} = socket)
       when is_binary(lobby) do
     {:noreply,
@@ -679,6 +698,12 @@ defmodule Website45sV3Web.QueueLive do
     hint = socket.assigns.in_queue and socket.assigns.live_action != :private_game
     {:noreply, assign(socket, bot_hint: hint, bot_hint_timer: nil)}
   end
+
+  # A private lobby of this player expired. Sent to every page of theirs:
+  # one on the public queue keeps its place there.
+  def handle_info(:queue_closed, %{assigns: %{live_action: action}} = socket)
+      when action != :private_game,
+      do: {:noreply, socket}
 
   def handle_info(:queue_closed, socket) do
     {:noreply,
@@ -920,8 +945,8 @@ defmodule Website45sV3Web.QueueLive do
 
     case result do
       :ok ->
-        {:ok, _ref} =
-          Presence.track(self(), queue_topic(socket), user_id, %{display_name: display_name})
+        # Already tracked when the page held the place before this join.
+        Presence.track(self(), queue_topic(socket), user_id, %{display_name: display_name})
 
         if Keyword.get(join_opts, :track, true) do
           SiteTracking.track(socket, "queue_join", %{
@@ -1480,7 +1505,7 @@ defmodule Website45sV3Web.QueueLive do
           leave_label="Leave Queue"
           waiting_message="You are in the queue"
           out_message="You are not in the queue"
-          seats={length(@players)}
+          seats={min(length(@players), 4)}
           bot_hint={@bot_hint}
         />
       </div>

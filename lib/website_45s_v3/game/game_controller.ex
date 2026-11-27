@@ -217,7 +217,7 @@ defmodule Website45sV3.Game.GameController do
   true.
   """
   @spec pause(String.t(), State.player_id()) ::
-          :ok | {:error, :game_not_found | :not_allowed | :already_paused}
+          :ok | {:error, :game_not_found | :timeout | :not_allowed | :already_paused}
   def pause(game_name, player_id), do: call_game(game_name, {:pause, player_id})
 
   @doc """
@@ -226,7 +226,7 @@ defmodule Website45sV3.Game.GameController do
   paused stay there for their full delay again.
   """
   @spec unpause(String.t(), State.player_id()) ::
-          :ok | {:error, :game_not_found | :not_allowed | :not_paused}
+          :ok | {:error, :game_not_found | :timeout | :not_allowed | :not_paused}
   def unpause(game_name, player_id), do: call_game(game_name, {:unpause, player_id})
 
   defp call_game(game_name, message) do
@@ -235,6 +235,9 @@ defmodule Website45sV3.Game.GameController do
       [] -> {:error, :game_not_found}
     end
   catch
+    # A game too busy to answer in time still has the request and will act
+    # on it; only one that is gone is not found.
+    :exit, {:timeout, _} -> {:error, :timeout}
     :exit, _ -> {:error, :game_not_found}
   end
 

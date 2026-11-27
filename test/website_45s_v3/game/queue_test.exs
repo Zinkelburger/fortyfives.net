@@ -180,6 +180,67 @@ defmodule Website45sV3.Game.QueueTest do
       wait_until(fn -> QueueStarter.player_count() == before end)
     end
 
+    test "removing a player lets every holder go and announces it" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      user_id = unique("queue_user_")
+
+      holders = fn ->
+        :sys.get_state(QueueStarter).holders |> Map.values() |> Enum.map(& &1.key)
+      end
+
+      {_tab_a, :ok} = tab(fn -> QueueStarter.add_player({"Alice", user_id}) end)
+      {tab_b, :ok} = tab(fn -> QueueStarter.add_player({"Alice", user_id}) end)
+      assert holders.() == [user_id, user_id]
+
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, QueueStarter.topic())
+      {version, [{_name, ^user_id}]} = QueueStarter.players()
+
+      assert :ok = in_tab(tab_b, fn -> QueueStarter.remove_player({"Alice", user_id}) end)
+      assert holders.() == []
+      assert QueueStarter.player_count() == 0
+      assert_receive {:queue_players, new_version, []}
+      assert new_version > version
+    end
+
+    test "the line-up is announced in join order" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, QueueStarter.topic())
+      [first, second] = for _ <- 1..2, do: unique("queue_user_")
+
+      {_tab, :ok} = tab(fn -> QueueStarter.add_player({"Anonymous", first}) end)
+      assert_receive {:queue_players, v1, [{"Anonymous1", ^first}]}
+      {_tab, :ok} = tab(fn -> QueueStarter.add_player({"Anonymous", second}) end)
+      assert_receive {:queue_players, v2, [{"Anonymous1", ^first}, {"Anonymous2", ^second}]}
+      assert v2 == v1 + 1
+      assert {^v2, [{_, ^first}, {_, ^second}]} = QueueStarter.players()
+
+      for id <- [first, second], do: QueueStarter.remove_player({"", id})
+    end
+
+    test "a page catching up holds a queued player's place but never adds one" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      user_id = unique("queue_user_")
+
+      {late, {:not_queued, _version, []}} = tab(fn -> QueueStarter.hold_if_queued(user_id) end)
+      assert QueueStarter.player_count() == 0
+
+      {joined, :ok} = tab(fn -> QueueStarter.add_player({"Alice", user_id}) end)
+
+      assert {:queued, _version, [{"Alice", ^user_id}]} =
+               in_tab(late, fn -> QueueStarter.hold_if_queued(user_id) end)
+
+      # The page that joined goes away (a reconnect): the other keeps the place.
+      ref = Process.monitor(joined)
+      Process.exit(joined, :kill)
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+      assert {_version, [{"Alice", ^user_id}]} = QueueStarter.players()
+
+      # Once the player has left, catching up does not put them back.
+      :ok = QueueStarter.remove_player({"Alice", user_id})
+      assert {:not_queued, _, []} = in_tab(late, fn -> QueueStarter.hold_if_queued(user_id) end)
+      assert QueueStarter.player_count() == 0
+    end
+
     test "the last tab releasing its place leaves the queue" do
       user_id = unique("queue_user_")
       before = QueueStarter.player_count()
@@ -247,6 +308,18 @@ defmodule Website45sV3.Game.QueueTest do
       Process.exit(closer_tab, :kill)
       wait_until(fn -> ids.() == [] end)
       wait_until(fn -> BotSupervisor.bot_count() == 0 end)
+
+      # A third leaves from one page while another still holds the place.
+      two_tabs = unique("queue_user_")
+      {_tab_a, :ok} = tab(fn -> QueueStarter.add_player({"TwoTabs", two_tabs}) end)
+      {tab_b, :ok} = tab(fn -> QueueStarter.add_player({"TwoTabs", two_tabs}) end)
+      {:ok, bot} = BotSupervisor.start_bot("Bot1", two_tabs)
+      ref = Process.monitor(bot)
+      assert length(ids.()) == 2
+
+      assert :ok = in_tab(tab_b, fn -> QueueStarter.remove_player({"TwoTabs", two_tabs}) end)
+      assert ids.() == []
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}
     end
   end
 

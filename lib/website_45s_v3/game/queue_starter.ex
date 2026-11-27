@@ -8,6 +8,11 @@ defmodule Website45sV3.Game.QueueStarter do
   out (see `QueueHolders`). So closing or navigating away from the lobby
   always leaves the queue, even when the LiveView is killed without running
   `terminate/2`. The bots a player added leave with them.
+
+  Every change to who is waiting is broadcast on `topic/0` as
+  `{:queue_players, version, players}`, in join order. `version` counts the
+  changes, so a page can tell a broadcast it has already read past from a
+  new one.
   """
   use GenServer
   require Logger
@@ -25,7 +30,7 @@ defmodule Website45sV3.Game.QueueStarter do
   def start_link(_args) do
     GenServer.start_link(
       __MODULE__,
-      %{players: [], holders: QueueHolders.new(), requesters: %{}, retry: nil},
+      %{players: [], version: 0, holders: QueueHolders.new(), requesters: %{}, retry: nil},
       name: __MODULE__
     )
   end
@@ -43,9 +48,31 @@ defmodule Website45sV3.Game.QueueStarter do
     GenServer.call(__MODULE__, {:add_player, {player_name, player_id}, remote_ip, opts})
   end
 
+  @doc "The PubSub topic the queue's line-up is broadcast on."
+  def topic, do: "queue_players"
+
   @doc """
-  Removes a player outright, whoever holds them. Returns `:not_queued` after
-  a match or an earlier removal.
+  Who is waiting, in join order, as `{version, [{name, player_id}]}`. Holds
+  nothing, so a page that is only being drawn can read it.
+  """
+  def players, do: GenServer.call(__MODULE__, :players)
+
+  @doc """
+  If the player is waiting, the calling process holds their place too and
+  `{:queued, version, players}` is returned; otherwise
+  `{:not_queued, version, players}` and nothing changes. Never adds anyone,
+  so a page catching up with the queue cannot put back a player who has
+  just left. Takes `on_drop:` like `add_player/3`.
+  """
+  def hold_if_queued(player_id, opts \\ []) do
+    GenServer.call(__MODULE__, {:hold_if_queued, player_id, opts})
+  end
+
+  @doc """
+  Removes a player outright, whoever holds them: every page and process
+  holding the place lets go of it, and the player's other pages hear it
+  from `topic/0`. Returns `:not_queued` after a match or an earlier
+  removal.
   """
   def remove_player({_player_name, player_id}) do
     GenServer.call(__MODULE__, {:remove_player, player_id})
@@ -108,6 +135,17 @@ defmodule Website45sV3.Game.QueueStarter do
 
   def handle_call(:player_count, _from, %{players: players} = state) do
     {:reply, length(players), state}
+  end
+
+  def handle_call(:players, _from, state), do: {:reply, {state.version, state.players}, state}
+
+  def handle_call({:hold_if_queued, player_id, opts}, {caller, _tag}, state) do
+    if queued?(state.players, player_id) do
+      holders = QueueHolders.hold(state.holders, caller, player_id, opts[:on_drop])
+      {:reply, {:queued, state.version, state.players}, %{state | holders: holders}}
+    else
+      {:reply, {:not_queued, state.version, state.players}, state}
+    end
   end
 
   def handle_call({:remove_player, player_id}, _from, state) do
@@ -184,14 +222,19 @@ defmodule Website45sV3.Game.QueueStarter do
   defp put_requester(requesters, player_id, requester),
     do: Map.put(requesters, player_id, requester)
 
-  # Stores the queue and forgets the holders, and bot requesters, of anyone
-  # no longer in it.
+  # Stores the queue, forgets the holders and bot requesters of anyone no
+  # longer in it, and tells the lobby pages.
+  defp settle(%{players: players} = state, players), do: state
+
   defp settle(state, players) do
     ids = MapSet.new(players, fn {_name, id} -> id end)
+    version = state.version + 1
+    Phoenix.PubSub.broadcast(Website45sV3.PubSub, topic(), {:queue_players, version, players})
 
     %{
       state
       | players: players,
+        version: version,
         holders: QueueHolders.prune(state.holders, &(&1 in ids)),
         requesters: Map.filter(state.requesters, fn {bot_id, _} -> bot_id in ids end)
     }

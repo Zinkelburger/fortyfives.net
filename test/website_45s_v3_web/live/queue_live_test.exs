@@ -118,6 +118,30 @@ defmodule Website45sV3Web.QueueLiveTest do
     |> Enum.map(&LazyHTML.text/1)
   end
 
+  # The public queue's seats in seat (join) order; an open seat reads "Open".
+  defp seat_names(html) do
+    doc = LazyHTML.from_fragment(html)
+
+    for n <- 0..3,
+        do: doc |> LazyHTML.query("#queue-seat-#{n}") |> LazyHTML.text() |> String.trim()
+  end
+
+  defp seat_count(view), do: view |> render() |> seat_boxes()
+
+  defp seat_boxes(html) do
+    html
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#queue-seats .seat-pair > *")
+    |> Enum.count()
+  end
+
+  defp holders_of(user) do
+    QueueStarter
+    |> :sys.get_state()
+    |> Map.fetch!(:holders)
+    |> Enum.count(&(elem(&1, 1).key == user))
+  end
+
   describe "signing in from a lobby" do
     test "the private lobby's links return to it, through registering and logging in",
          %{conn: conn} do
@@ -207,10 +231,28 @@ defmodule Website45sV3Web.QueueLiveTest do
       close_tab(tab_b)
 
       assert QueueStarter.player_count() == 1
-      assert [_meta] = queue_metas("queue", user)
+      wait_until(fn -> length(queue_metas("queue", user)) == 1 end)
       assert render(tab_a) =~ "You are in the queue"
 
       close_tab(tab_a)
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+    end
+
+    test "joining in one tab shows the player queued in the other", %{conn: conn} do
+      user = unique("qlt_user_")
+      {:ok, tab_a, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      {:ok, tab_b, _html} = conn |> anon_conn(user) |> live(~p"/play")
+
+      render_click(tab_a, "join")
+
+      wait_until(fn -> has_element?(tab_b, "#leave-queue-button") end)
+      assert render(tab_b) =~ "You are in the queue"
+      assert seat_names(render(tab_b)) == ["You", "Open", "Open", "Open"]
+
+      # The other tab holds the place too: closing the first keeps it.
+      close_tab(tab_a)
+      assert QueueStarter.player_count() == 1
+      close_tab(tab_b)
       wait_until(fn -> QueueStarter.player_count() == 0 end)
     end
 
@@ -233,7 +275,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert queue_metas("queue", user) == []
     end
 
-    test "a player with two tabs is shown as one card", %{conn: conn} do
+    test "a player with two tabs is shown as one seat", %{conn: conn} do
       user = unique("qlt_user_")
       {:ok, tab_a, _html} = conn |> anon_conn(user) |> live(~p"/play")
       {:ok, tab_b, _html} = conn |> anon_conn(user) |> live(~p"/play")
@@ -241,13 +283,8 @@ defmodule Website45sV3Web.QueueLiveTest do
       render_click(tab_a, "join")
       render_click(tab_b, "join")
 
-      # Wait for the second presence diff to reach tab A before rendering.
-      wait_until(fn ->
-        length(:sys.get_state(tab_a.pid).socket.assigns.queue[user].metas) == 2
-      end)
-
-      assert player_cards(render(tab_a)) == ["Anonymous"]
-      assert player_cards(render(tab_b)) == ["Anonymous"]
+      assert seat_names(render(tab_a)) == ["You", "Open", "Open", "Open"]
+      assert seat_names(render(tab_b)) == ["You", "Open", "Open", "Open"]
 
       close_tab(tab_a)
       close_tab(tab_b)
@@ -288,6 +325,203 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert player_cards(html) == []
       assert QueueStarter.player_count() == 0
       assert queue_metas("queue", user) == []
+    end
+
+    test "Leave takes the player out of every page that holds their place", %{conn: conn} do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      user = unique("qlt_user_")
+      {:ok, tab_a, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      {:ok, tab_b, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      render_click(tab_a, "join")
+      render_click(tab_b, "join")
+      assert holders_of(user) == 2
+
+      html = render_click(tab_a, "leave")
+
+      assert QueueStarter.player_count() == 0
+      assert holders_of(user) == 0
+      assert html =~ "You are not in the queue"
+      wait_until(fn -> has_element?(tab_b, "#join-queue-button") end)
+      assert render(tab_b) =~ "You are not in the queue"
+      refute has_element?(tab_b, ".seat-mine")
+      wait_until(fn -> queue_metas("queue", user) == [] end)
+
+      # Closing the other page later is no second departure.
+      close_tab(tab_b)
+      assert [%{data: %{"reason" => "explicit"}}] = departures(user)
+    end
+
+    test "Leave after a reconnect, while the page from before it is still alive",
+         %{conn: conn} do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      user = unique("qlt_user_")
+      {:ok, before, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      render_click(before, "join")
+
+      # A phone's socket dropped; the server has not noticed yet, so the
+      # old page still holds the place when the reconnected one mounts.
+      {:ok, now, html} = conn |> anon_conn(user) |> live(~p"/play")
+      assert html =~ "You are in the queue"
+      assert has_element?(now, "#leave-queue-button")
+      assert holders_of(user) == 2
+
+      render_click(now, "leave")
+
+      assert QueueStarter.player_count() == 0
+      assert holders_of(user) == 0
+      assert Process.alive?(before.pid)
+      wait_until(fn -> has_element?(before, "#join-queue-button") end)
+
+      # The old page finally closing changes nothing.
+      close_tab(before)
+      assert QueueStarter.player_count() == 0
+    end
+
+    test "Leave takes the player's bots out with them, whichever page holds them",
+         %{conn: conn} do
+      on_exit(&kill_all_bots/0)
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      wait_until(fn -> BotSupervisor.bot_count() == 0 end)
+      user = unique("qlt_user_")
+      {:ok, tab_a, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      {:ok, tab_b, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      render_click(tab_a, "join")
+      render_click(tab_a, "request_bot")
+      render_click(tab_a, "request_bot")
+      wait_until(fn -> has_element?(tab_b, "#leave-queue-button") end)
+      assert QueueStarter.player_count() == 3
+
+      render_click(tab_b, "leave")
+
+      assert QueueStarter.player_count() == 0
+      wait_until(fn -> BotSupervisor.bot_count() == 0 end)
+      wait_until(fn -> seat_names(render(tab_a)) == ["Open", "Open", "Open", "Open"] end)
+    end
+  end
+
+  describe "a page that mounts while its player is queued" do
+    setup do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      :ok
+    end
+
+    test "shows them queued, from its first render, and holds their place", %{conn: conn} do
+      user = unique("qlt_user_")
+      conn = anon_conn(conn, user)
+      {:ok, first, _html} = live(conn, ~p"/play")
+      render_click(first, "join")
+
+      # The static render, before any socket.
+      assert conn |> get(~p"/play") |> html_response(200) =~ "You are in the queue"
+
+      {:ok, second, html} = live(conn, ~p"/play")
+      assert html =~ "You are in the queue"
+      assert seat_names(html) == ["You", "Open", "Open", "Open"]
+      assert has_element?(second, "#leave-queue-button")
+
+      close_tab(first)
+      assert QueueStarter.player_count() == 1
+      assert render(second) =~ "You are in the queue"
+
+      close_tab(second)
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+    end
+
+    test "a player who is not queued is not put in by opening the page", %{conn: conn} do
+      user = unique("qlt_user_")
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/play")
+
+      assert html =~ "You are not in the queue"
+      assert has_element?(view, "#join-queue-button")
+      assert QueueStarter.player_count() == 0
+      assert holders_of(user) == 0
+    end
+  end
+
+  describe "the public queue's seats" do
+    setup do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      :ok
+    end
+
+    test "four seats, filled in join order, the player's own reading You", %{conn: conn} do
+      me = unique("qlt_user_")
+      other = unique("qlt_user_")
+      {:ok, mine, html} = conn |> anon_conn(me) |> live(~p"/play")
+      {:ok, theirs, _html} = conn |> anon_conn(other) |> live(~p"/play")
+
+      assert seat_names(html) == ["Open", "Open", "Open", "Open"]
+      assert seat_boxes(html) == 4
+
+      render_click(theirs, "join")
+      html = render_click(mine, "join")
+      assert seat_names(html) == ["Anonymous1", "You", "Open", "Open"]
+      assert has_element?(mine, "#queue-seat-1.seat-mine")
+      assert seat_count(mine) == 4
+
+      wait_until(fn -> seat_names(render(theirs)) == ["You", "Anonymous2", "Open", "Open"] end)
+
+      # The first to join leaves: everyone moves up a seat.
+      render_click(theirs, "leave")
+      wait_until(fn -> seat_names(render(mine)) == ["You", "Open", "Open", "Open"] end)
+      assert seat_count(mine) == 4
+
+      render_click(mine, "leave")
+    end
+
+    test "out of the queue, no seat reads You and the page says so", %{conn: conn} do
+      me = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play")
+      render_click(view, "join")
+
+      html = render_click(view, "leave")
+
+      assert html =~ "You are not in the queue"
+      refute html =~ "You are in the queue"
+      assert seat_names(html) == ["Open", "Open", "Open", "Open"]
+      refute has_element?(view, ".seat-mine")
+      assert has_element?(view, "#join-queue-button")
+      refute has_element?(view, "#leave-queue-button")
+    end
+  end
+
+  describe "a double tap on Join or Leave" do
+    setup do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      previous = Application.get_env(:website_45s_v3, :queue_double_tap_ms)
+      Application.put_env(:website_45s_v3, :queue_double_tap_ms, 300)
+      on_exit(fn -> Application.put_env(:website_45s_v3, :queue_double_tap_ms, previous) end)
+    end
+
+    test "is one tap", %{conn: conn} do
+      on_exit(&kill_all_bots/0)
+      user = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play")
+
+      # The button holds itself until the server answers.
+      assert view |> element("#join-queue-button[phx-disable-with]") |> has_element?()
+
+      render_click(view, "join")
+      render_click(view, "leave")
+      assert QueueStarter.player_count() == 1
+      assert has_element?(view, "#leave-queue-button[phx-disable-with]")
+
+      Process.sleep(350)
+      render_click(view, "leave")
+      assert QueueStarter.player_count() == 0
+
+      # Nor does the next tap put them back, on Join or on "Add a bot".
+      render_click(view, "join")
+      render_click(view, "request_bot")
+      assert QueueStarter.player_count() == 0
+      assert BotSupervisor.bot_count() == 0
+      assert render(view) =~ "You are not in the queue"
+
+      Process.sleep(350)
+      render_click(view, "join")
+      assert QueueStarter.player_count() == 1
+      render_click(view, "request_bot")
+      assert QueueStarter.player_count() == 2
     end
   end
 
@@ -432,6 +666,28 @@ defmodule Website45sV3Web.QueueLiveTest do
       refute html =~ "Play vs Bots"
     end
 
+    test "Abandon says what leaving does to the table", %{conn: conn} do
+      # Only bots with them: the game ends.
+      alone = unique("qlt_user_")
+      start_active_game(alone)
+      {:ok, view, _html} = conn |> anon_conn(alone) |> live(~p"/play")
+
+      assert view |> element("#abandon-game-button") |> render() =~
+               ~s(data-confirm="Abandon and end this game?")
+
+      # Another person at the table: a bot takes the seat.
+      me = unique("qlt_user_")
+      friend = unique("qlt_user_")
+      n = System.unique_integer([:positive])
+      players = [{"Me", me}, {"Ann", "bot_#{n}_a"}, {"Friend", friend}, {"Cat", "bot_#{n}_c"}]
+      {:ok, pid} = GameSupervisor.start_game("qlt_game_#{n}", players)
+      on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play")
+
+      assert view |> element("#abandon-game-button") |> render() =~
+               ~s(data-confirm="Abandon this game? A bot takes your seat.")
+    end
+
     test "the banner survives a page reload", %{conn: conn} do
       user = unique("qlt_user_")
       {game_name, _pid} = start_active_game(user)
@@ -454,7 +710,7 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play")
 
-      assert render_click(view, "join") =~ "You already have a game in progress"
+      assert render_click(view, "join") =~ "Rejoin or abandon your current game first"
       assert QueueStarter.player_count() == 0
 
       assert [%{data: %{"action" => "join", "reason" => "already_in_game", "queue" => "public"}}] =

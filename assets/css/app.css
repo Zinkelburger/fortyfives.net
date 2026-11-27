@@ -364,10 +364,8 @@ input[type='checkbox'], input[type='radio'] {
         box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
 }
 
-/* Turns green while pressed so the swap to the green join button on the
-   queue page reads as one motion. */
 .red-button:active {
-        background-color: #5e905a;
+        background-color: #9e0217;
         transform: translateY(1px);
         box-shadow: 0 2px 5px rgba(0, 0, 0, 0.15);
 }
@@ -640,8 +638,12 @@ input[type='checkbox'], input[type='radio'] {
         margin-bottom: 20px;
 }
 
+/* One line whatever it says, so the buttons under it stay put. */
 .queue-status {
         margin-bottom: 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
 }
 
 .queue-cards {
@@ -745,16 +747,68 @@ input[type='checkbox'], input[type='radio'] {
         opacity: 0.6;
 }
 
+/* The public queue's seats: fixed boxes, one line per name. */
+.queue-seats {
+        font-size: 1rem;
+        line-height: 1.4;
+}
+
+.queue-seats .player-card, .seat-empty {
+        display: grid;
+        align-content: center;
+        height: 3rem;
+        min-height: 0;
+        margin: 0;
+        padding: 0 4px;
+        border-radius: 10px;
+}
+
+.queue-seats .player-card p {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+}
+
+.seat-empty {
+        border: 1px dashed #4d7491;
+        color: #7f9db1;
+}
+
+/* Join/Leave and "Add a bot" each keep one spot: two equal columns, one
+   above the other on a phone. */
 .queue-actions {
-        display: inline-flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: center;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 0.5rem;
+        width: min(100%, 34rem);
+        margin: 0 auto;
+}
+
+.queue-actions.queue-actions-single {
+        display: inline-flex;
+        width: auto;
 }
 
 .queue-actions button {
         margin-bottom: 0;
+}
+
+.queue-actions .queue-toggle, .queue-actions .bot-button-wrap, .queue-actions .request-bot-button {
+        width: 100%;
+}
+
+.queue-actions .queue-toggle, .queue-actions .request-bot-button {
+        justify-content: center;
+        overflow: hidden;
+        white-space: nowrap;
+}
+
+/* Waiting on the server after a tap, or no connection to send one: the
+   buttons say they are not taking taps. */
+.queue-actions .phx-click-loading,
+[data-phx-main]:not(.phx-connected) .queue-actions button {
+        opacity: 0.6;
+        cursor: progress;
 }
 
 /* After a wait in the public queue: a ring on "Add a bot" and, under it,
@@ -762,7 +816,7 @@ input[type='checkbox'], input[type='radio'] {
    times and then rest. */
 .bot-button-wrap {
         position: relative;
-        display: inline-flex;
+        display: flex;
 }
 
 /* Room for the hint, which hangs below the row without moving the buttons. */
@@ -953,8 +1007,26 @@ input[type='checkbox'], input[type='radio'] {
         display: inline-flex;
         flex-wrap: wrap;
         justify-content: center;
-        align-items: center;
+        align-items: stretch;
         gap: 0.5rem;
+}
+
+/* Rejoin is a link and Abandon a button: one size, one baseline, and
+   neither changes colour on hover. */
+.active-game-actions > a, .active-game-actions > button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+}
+
+.active-game-actions > a:hover, .active-game-actions > a:focus {
+        color: #d2e8f9;
+}
+
+/* The same card on the home page, without the hero's larger text. */
+.home-hero .active-game-card {
+        font-size: 1.6rem;
 }
 
 /* The table is a phone-first app surface. Hand cards and played cards have
@@ -1336,9 +1408,17 @@ dialog.score-overlay::backdrop { background: transparent; }
 @media (max-width: 600px) {
   html { font-size: 16px; }
   .site-header { gap: .5rem; }
-  .navbar-list { gap: 2px; min-width: 6.25rem; }
-  .navbar-link { min-height: 28px; font-size: 1rem; }
+  /* A phone keeps the header short: the links sit in a row. */
+  .navbar-list { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: 0 .4rem; min-width: 0; }
+  .navbar-link { min-height: 44px; padding: 0 4px; font-size: 1rem; }
   .home-actions { flex-direction: column; }
+  .queue-title { font-size: 2.4rem; }
+  .queue-subtitle { margin-bottom: 12px; }
+  .queue-status { font-size: 1.25rem; }
+  .queue-actions { grid-template-columns: minmax(0, 1fr); width: min(100%, 26rem); }
+  .active-game-card, .home-hero .active-game-card { display: block; padding: .75rem; font-size: 1.25rem; }
+  .active-game-card .active-game-players { font-size: 1rem; }
+  .active-game-card .active-game-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   .tab { padding: .4rem .6rem; font-size: .95rem; min-height: 44px; display: inline-flex; align-items: center; }
   .player-card { padding: 12px 16px; margin: 6px; max-width: 100%; overflow-wrap: anywhere; }
   .share-link-url { max-width: 60vw; }

@@ -7,9 +7,15 @@ defmodule Website45sV3Web.QueueLive do
   Once the lobby's table is playing, the same link shows the table: someone
   who comes late takes a bot's seat there for its next game (see
   `GameController.table/1`).
-  Queue membership is owned by `QueueStarter` / `PrivateQueueManager`; the
-  list of who is waiting is rendered from `Presence`, keyed by session user
-  id so a player with two tabs open still shows as one card.
+  Queue membership is owned by `QueueStarter` / `PrivateQueueManager`. The
+  public queue's seats are drawn from the line-up `QueueStarter` broadcasts;
+  a private lobby's from its seating, with `Presence` (keyed by session user
+  id, so two tabs are one player) marking who is away.
+
+  Every public queue page of a player shows the same thing: the page holds
+  the player's place whenever the queue has them, from mount on, and a tap
+  on Leave takes them out whoever else holds it (another tab, or this tab's
+  own page from before a reconnect that the server has not seen close yet).
   """
   use Website45sV3Web, :live_view
   require Logger
@@ -22,6 +28,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3.Turnstile
+  alias Website45sV3Web.ActiveGame
   alias Website45sV3Web.Presence
   alias Website45sV3Web.SiteTracking
   alias Website45sV3Web.SlotRouting
@@ -35,6 +42,10 @@ defmodule Website45sV3Web.QueueLive do
   # player who does not know that waits and then leaves. After this long in
   # the queue the page points at "Add a bot".
   @bot_hint_after_ms 10_000
+
+  # A second tap on Join/Leave this soon after the first is a double tap,
+  # not a change of mind, and is ignored (`config :queue_double_tap_ms`).
+  @double_tap_ms 1_000
 
   @tabs ~w(public private)
 
@@ -53,6 +64,9 @@ defmodule Website45sV3Web.QueueLive do
         display_name: display_name(socket.assigns.current_user),
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
+        players: [],
+        queue_version: 0,
+        last_toggle: nil,
         queue_joined_at: nil,
         bot_hint: false,
         bot_hint_timer: nil,
@@ -84,16 +98,69 @@ defmodule Website45sV3Web.QueueLive do
 
   defp handoff_from(_params, _user_id), do: nil
 
+  # A connected page holds the player's place if the queue has them: they
+  # joined from another tab, or this tab reconnected while its old page,
+  # which the server keeps until it notices the connection is gone, still
+  # holds it. The first, static render only reads the queue: nothing keeps
+  # that process alive to hold a place.
   defp mount_public(socket) do
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, "queue")
+    socket =
+      assign(socket,
+        queue: %{},
+        active_game: ActiveGame.fetch(socket.assigns.user_id),
+        lobby_path: ~p"/play",
+        page_title: @public_title
+      )
 
-    {:ok,
-     assign(socket,
-       queue: Presence.list("queue"),
-       active_game: fetch_active_game(socket.assigns.user_id),
-       lobby_path: ~p"/play",
-       page_title: @public_title
-     )}
+    if connected?(socket) do
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, QueueStarter.topic())
+      {:ok, catch_up(socket)}
+    else
+      {version, players} = QueueStarter.players()
+      in_queue = queued_in?(players, socket.assigns.user_id)
+      {:ok, assign(socket, players: players, queue_version: version, in_queue: in_queue)}
+    end
+  end
+
+  # Brings this page in line with the public queue: it holds the player's
+  # place while the queue has them and lets go once it does not.
+  defp catch_up(socket) do
+    %{user_id: user_id} = socket.assigns
+
+    case QueueStarter.hold_if_queued(user_id, on_drop: departure_recorder(socket)) do
+      {:queued, version, players} ->
+        socket |> assign(players: players, queue_version: version) |> now_queued()
+
+      {:not_queued, version, players} ->
+        socket |> assign(players: players, queue_version: version) |> now_out()
+    end
+  end
+
+  defp now_queued(%{assigns: %{in_queue: true}} = socket), do: socket
+
+  defp now_queued(socket) do
+    %{user_id: user_id, display_name: display_name} = socket.assigns
+    Presence.track(self(), "queue", user_id, %{display_name: display_name})
+
+    socket
+    |> assign(in_queue: true, queue_joined_at: System.monotonic_time(:millisecond))
+    |> schedule_bot_hint()
+  end
+
+  defp now_out(%{assigns: %{in_queue: false}} = socket), do: socket
+
+  defp now_out(socket) do
+    Presence.untrack(self(), "queue", socket.assigns.user_id)
+    socket |> cancel_bot_hint() |> assign(in_queue: false)
+  end
+
+  defp queued_in?(players, user_id), do: Enum.any?(players, fn {_name, id} -> id == user_id end)
+
+  defp read_players(%{assigns: %{live_action: :private_game}} = socket), do: socket
+
+  defp read_players(socket) do
+    {version, players} = QueueStarter.players()
+    assign(socket, players: players, queue_version: version)
   end
 
   defp mount_private(socket, private_id, handoff, rematch) do
@@ -115,7 +182,7 @@ defmodule Website45sV3Web.QueueLive do
           private_id: private_id,
           handoff: handoff,
           queue: Presence.list(topic),
-          active_game: fetch_active_game(socket.assigns.user_id),
+          active_game: ActiveGame.fetch(socket.assigns.user_id),
           lobby_path: ~p"/play/private/#{private_id}",
           page_title: @private_title
         )
@@ -159,7 +226,7 @@ defmodule Website45sV3Web.QueueLive do
       |> assign(
         private_id: private_id,
         queue: %{},
-        active_game: fetch_active_game(socket.assigns.user_id),
+        active_game: ActiveGame.fetch(socket.assigns.user_id),
         lobby_path: ~p"/play/private/#{private_id}",
         page_title: @private_title
       )
@@ -342,14 +409,15 @@ defmodule Website45sV3Web.QueueLive do
     :ok
   end
 
-  def handle_event("join", _params, %{assigns: %{in_queue: true}} = socket) do
-    {:noreply, socket}
-  end
-
+  # Join and Leave are one button. A tap that lands on it again straight
+  # after it changed is ignored: the button the second tap meant is gone.
   def handle_event("join", _params, socket) do
-    if Slot.draining?(),
-      do: {:noreply, hand_off(socket, true)},
-      else: {:noreply, join_queue(socket)}
+    cond do
+      double_tap?(socket) -> {:noreply, socket}
+      socket.assigns.in_queue -> {:noreply, socket}
+      Slot.draining?() -> {:noreply, hand_off(socket, true)}
+      true -> {:noreply, socket |> toggled(:join) |> join_queue()}
+    end
   end
 
   # A bot's seat at a table that is playing: the player has it from the
@@ -423,18 +491,7 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   def handle_event("leave", _params, socket) do
-    topic = queue_topic(socket)
-    Presence.untrack(self(), topic, socket.assigns.user_id)
-
-    if socket.assigns.in_queue do
-      leave_queue(socket, "explicit")
-    end
-
-    {:noreply,
-     socket
-     |> cancel_bot_hint()
-     |> assign(in_queue: false, queue: Presence.list(topic))
-     |> read_seating()}
+    if double_tap?(socket), do: {:noreply, socket}, else: {:noreply, leave(socket)}
   end
 
   def handle_event("create_private", _params, socket) do
@@ -455,6 +512,11 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_event("request_bot", _params, socket) do
     cond do
+      # "Add a bot" seats whoever asks, so a tap on it just after Leave
+      # would put them straight back.
+      just_left?(socket) ->
+        {:noreply, socket}
+
       Slot.draining?() ->
         {:noreply, hand_off(socket)}
 
@@ -658,7 +720,57 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_info(:lobby_changed, socket), do: {:noreply, socket}
 
+  # The public queue's line-up changed. One this page has already read past
+  # is skipped. If it disagrees with what this page holds (the player joined
+  # or left from another page, or was matched), the queue settles it.
+  def handle_info(
+        {:queue_players, version, _players},
+        %{assigns: %{queue_version: seen}} = socket
+      )
+      when version <= seen,
+      do: {:noreply, socket}
+
+  def handle_info({:queue_players, version, players}, socket) do
+    socket = assign(socket, players: players, queue_version: version)
+
+    if queued_in?(players, socket.assigns.user_id) == socket.assigns.in_queue,
+      do: {:noreply, socket},
+      else: {:noreply, catch_up(socket)}
+  end
+
   ## Queue helpers
+
+  # Leave means out. At the public queue that is whoever else holds the
+  # place; a private lobby keeps a seat another tab of the player holds.
+  defp leave(socket) do
+    topic = queue_topic(socket)
+    Presence.untrack(self(), topic, socket.assigns.user_id)
+
+    if socket.assigns.in_queue or socket.assigns.live_action != :private_game do
+      leave_queue(socket, "explicit")
+    end
+
+    socket = socket |> toggled(:leave) |> cancel_bot_hint() |> assign(in_queue: false)
+
+    case socket.assigns.live_action do
+      :private_game -> socket |> assign(queue: Presence.list(topic)) |> read_seating()
+      _public -> read_players(socket)
+    end
+  end
+
+  defp toggled(socket, action),
+    do: assign(socket, last_toggle: {action, System.monotonic_time(:millisecond)})
+
+  defp double_tap?(%{assigns: %{last_toggle: {_action, at}}}), do: within_double_tap?(at)
+  defp double_tap?(_socket), do: false
+
+  defp just_left?(%{assigns: %{last_toggle: {:leave, at}}}), do: within_double_tap?(at)
+  defp just_left?(_socket), do: false
+
+  defp within_double_tap?(at) do
+    window = Application.get_env(:website_45s_v3, :queue_double_tap_ms, @double_tap_ms)
+    System.monotonic_time(:millisecond) - at < window
+  end
 
   defp game_over(socket, game) do
     case socket.assigns.active_game do
@@ -787,12 +899,13 @@ defmodule Website45sV3Web.QueueLive do
 
         if Keyword.get(join_opts, :track, true) do
           SiteTracking.track(socket, "queue_join", %{
-            data: %{queue: queue_kind(socket), waiting: map_size(socket.assigns.queue)}
+            data: %{queue: queue_kind(socket), waiting: waiting(socket)}
           })
         end
 
         socket
         |> assign(in_queue: true, queue_joined_at: System.monotonic_time(:millisecond))
+        |> read_players()
         |> read_seating()
         |> schedule_bot_hint()
 
@@ -804,8 +917,8 @@ defmodule Website45sV3Web.QueueLive do
   defp join_refused(socket, :already_in_game) do
     socket
     |> track_refused("join", :already_in_game)
-    |> assign(active_game: fetch_active_game(socket.assigns.user_id))
-    |> put_flash(:error, "You already have a game in progress.")
+    |> assign(active_game: ActiveGame.fetch(socket.assigns.user_id))
+    |> put_flash(:error, @active_game_message)
   end
 
   defp join_refused(socket, :rate_limited) do
@@ -850,16 +963,21 @@ defmodule Website45sV3Web.QueueLive do
   defp queue_kind(%{assigns: %{live_action: :private_game}}), do: "private"
   defp queue_kind(_socket), do: "public"
 
+  # How many are waiting, before this player.
+  defp waiting(%{assigns: %{live_action: :private_game, queue: queue}}), do: map_size(queue)
+  defp waiting(%{assigns: %{players: players}}), do: length(players)
+
   defp queue_waited_ms(%{assigns: %{queue_joined_at: joined_at}}) when is_integer(joined_at),
     do: System.monotonic_time(:millisecond) - joined_at
 
   defp queue_waited_ms(_socket), do: nil
 
-  # The queue process decides atomically whether this was a departure: it is
-  # not while another tab of this session still holds the place, and a
-  # matched player is already removed before their redirect arrives.
+  # The queue process decides atomically whether this was a departure: a
+  # page closing is not one while another page of this session still holds
+  # the place, and a matched player is already removed before their
+  # redirect arrives.
   defp leave_queue(socket, reason) do
-    if release_from_queue(socket) == :ok do
+    if release_from_queue(socket, reason) == :ok do
       SiteTracking.track(socket, "queue_leave", %{
         data: %{
           queue: queue_kind(socket),
@@ -871,11 +989,16 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
-  defp release_from_queue(%{assigns: %{live_action: :private_game} = assigns}) do
+  defp release_from_queue(%{assigns: %{live_action: :private_game} = assigns}, _reason) do
     PrivateQueueManager.release_player(assigns.private_id, assigns.user_id)
   end
 
-  defp release_from_queue(%{assigns: assigns}) do
+  # A tap on Leave: out, whichever pages hold the place.
+  defp release_from_queue(%{assigns: assigns}, "explicit") do
+    QueueStarter.remove_player({assigns.display_name, assigns.user_id})
+  end
+
+  defp release_from_queue(%{assigns: assigns}, _reason) do
     QueueStarter.release_player(assigns.user_id)
   end
 
@@ -1018,87 +1141,45 @@ defmodule Website45sV3Web.QueueLive do
 
   defp bot_number(_name), do: []
 
-  ## Active-game banner
-
-  # Resolves the user's running game (if any) into what the banner needs.
-  # Falls back to nil if the game died between the lookup and the state read.
-  defp fetch_active_game(user_id) do
-    with game_name when is_binary(game_name) <- ActiveGames.find_game(user_id),
-         [{game_pid, _}] <- Registry.lookup(Website45sV3.Registry, game_name) do
-      try do
-        game_state = GameController.get_game_state(game_pid)
-
-        others =
-          game_state.player_ids
-          |> Enum.reject(&(&1 == user_id))
-          |> Enum.map(&Map.get(game_state.player_map, &1, "Anonymous"))
-
-        %{id: game_name, players: others, rematch_id: game_state.rematch_id}
-      catch
-        :exit, _ -> nil
-      end
-    else
-      _ -> nil
-    end
-  end
-
   ## Components
 
-  attr :game, :map, required: true
+  # The public queue's four seats, filled in join order. The first four in
+  # the queue are dealt in seat order, so seats 0 and 2 play 1 and 3 and are
+  # drawn as partners, as at a private table. The player's own seat reads
+  # "You" only while this page has them in the queue.
+  attr :players, :list, required: true
+  attr :user_id, :string, required: true
+  attr :in_queue, :boolean, required: true
 
-  defp active_game_card(assigns) do
+  defp queue_seats(assigns) do
+    seats = Enum.take(assigns.players, 4)
+    seats = seats ++ List.duplicate(nil, 4 - length(seats))
+    pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(seats, &1)})
+    assigns = assign(assigns, :pairs, pairs)
+
     ~H"""
-    <div class="active-game-card">
-      <p class="active-game-title">You have a game in progress</p>
-      <p :if={@game.players != []} class="active-game-players">
-        Playing with {Enum.join(@game.players, ", ")}
-      </p>
-      <div class="active-game-actions">
-        <.link
-          id="rejoin-game-button"
-          href={~p"/game/#{@game.id}"}
-          class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 green-button"
-        >
-          Rejoin Game
-        </.link>
-        <button
-          id="abandon-game-button"
-          type="button"
-          phx-click="abandon_game"
-          data-confirm="Abandon this game? If anyone else is at the table, a bot takes your seat."
-          class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 red-button"
-        >
-          Abandon
-        </button>
+    <div id="queue-seats" class="queue-cards table-seats queue-seats">
+      <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
+        <%= for {seat, player} <- pair do %>
+          <div
+            :if={player}
+            id={"queue-seat-#{seat}"}
+            class={["player-card", mine?(player, @user_id, @in_queue) && "seat-mine"]}
+          >
+            <p :if={mine?(player, @user_id, @in_queue)}>You</p>
+            <p :if={!mine?(player, @user_id, @in_queue)} title={elem(player, 0)}>
+              {elem(player, 0)}
+            </p>
+          </div>
+          <div :if={!player} id={"queue-seat-#{seat}"} class="seat-empty">Open</div>
+        <% end %>
       </div>
+      <span class="seat-vs" aria-hidden="true">vs</span>
     </div>
     """
   end
 
-  # One card per waiting player. Presence keeps one meta per connected tab,
-  # so one meta stands in for the user. A private lobby adds an `away` meta
-  # for a seat it is keeping; any connected tab outranks it.
-  attr :queue, :map, required: true
-
-  defp queue_cards(assigns) do
-    ~H"""
-    <div class="queue-cards" aria-label="Players waiting">
-      <div
-        :for={meta <- seat_metas(@queue)}
-        class={["player-card", meta[:away] && "player-card-away"]}
-      >
-        <p>{meta.display_name}</p>
-        <p :if={meta[:away]} class="player-card-note">away</p>
-      </div>
-    </div>
-    """
-  end
-
-  defp seat_metas(queue) do
-    for {_user_id, %{metas: metas}} <- queue do
-      Enum.find(metas, hd(metas), &(!&1[:away]))
-    end
-  end
+  defp mine?({_name, id}, user_id, in_queue), do: in_queue and id == user_id
 
   # A private table's four seats as its two pairs of partners. An open seat
   # is a button: it seats a visitor and moves a player who is already seated.
@@ -1151,44 +1232,47 @@ defmodule Website45sV3Web.QueueLive do
   attr :join_label, :string, required: true
   attr :leave_label, :string, required: true
   attr :waiting_message, :string, required: true
+  attr :out_message, :string, default: nil
   attr :seats, :integer, required: true
   attr :bot_hint, :boolean, default: false
 
   defp queue_actions(%{active_game: %{}} = assigns) do
     ~H"""
-    <.active_game_card game={@active_game} />
+    <ActiveGame.card game={@active_game} />
     """
   end
 
-  defp queue_actions(%{in_queue: false} = assigns) do
+  # Join and Leave take turns in one spot, and "Add a bot" keeps its own, so
+  # a tap never lands on a button that moved under it. `phx-disable-with`
+  # holds the button until the server answers; a tap that cannot be sent
+  # (no connection) leaves it looking pending (`app.css`).
+  defp queue_actions(assigns) do
     ~H"""
+    <p :if={@in_queue or @out_message} id="queue-status" class="queue-status">
+      {if @in_queue, do: @waiting_message, else: @out_message}
+    </p>
     <div class="queue-actions">
       <button
+        :if={!@in_queue}
         id="join-queue-button"
         type="button"
         phx-click="join"
-        class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 green-button"
+        phx-disable-with=""
+        class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 green-button queue-toggle"
       >
         {@join_label}
       </button>
-      <.add_bot_button seats={@seats} />
-    </div>
-    """
-  end
-
-  defp queue_actions(assigns) do
-    ~H"""
-    <p class="queue-status">{@waiting_message}</p>
-    <div class="queue-actions">
       <button
+        :if={@in_queue}
         id="leave-queue-button"
         type="button"
         phx-click="leave"
-        class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 red-button"
+        phx-disable-with=""
+        class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 red-button queue-toggle"
       >
         {@leave_label}
       </button>
-      <.add_bot_button seats={@seats} hint={@bot_hint} />
+      <.add_bot_button seats={@seats} hint={@in_queue and @bot_hint} />
     </div>
     """
   end
@@ -1292,11 +1376,11 @@ defmodule Website45sV3Web.QueueLive do
 
       <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
 
-      <.active_game_card :if={@active_game} game={@active_game} />
+      <ActiveGame.card :if={@active_game} game={@active_game} />
       <p :if={!@claimed && !@active_game && !Enum.member?(@seating, nil)} class="queue-status">
         Table full
       </p>
-      <div :if={@claimed} class="queue-actions">
+      <div :if={@claimed} class="queue-actions queue-actions-single">
         <button
           id="leave-queue-button"
           type="button"
@@ -1357,7 +1441,7 @@ defmodule Website45sV3Web.QueueLive do
         <h1 class="queue-title">Queue</h1>
         <p class="queue-subtitle">4 players, 2 teams</p>
 
-        <.queue_cards queue={@queue} />
+        <.queue_seats players={@players} user_id={@user_id} in_queue={@in_queue} />
 
         <.queue_actions
           in_queue={@in_queue}
@@ -1365,14 +1449,15 @@ defmodule Website45sV3Web.QueueLive do
           join_label="Join Queue"
           leave_label="Leave Queue"
           waiting_message="You are in the queue"
-          seats={map_size(@queue)}
+          out_message="You are not in the queue"
+          seats={length(@players)}
           bot_hint={@bot_hint}
         />
       </div>
 
       <div :if={@tab == "private"} class="queue-page queue-page-private">
         <p class="queue-subtitle">Invite a friend with a private link:</p>
-        <.active_game_card :if={@active_game} game={@active_game} />
+        <ActiveGame.card :if={@active_game} game={@active_game} />
         <button
           :if={!@active_game}
           id="create-private-button"

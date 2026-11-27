@@ -3,6 +3,8 @@ defmodule Website45sV3Web.HomeLiveTest do
 
   import Phoenix.LiveViewTest
 
+  alias Website45sV3.Game.GameSupervisor
+
   test "GET / renders the home page with a strict CSP", %{conn: conn} do
     conn = get(conn, ~p"/")
     response = html_response(conn, 200)
@@ -46,5 +48,26 @@ defmodule Website45sV3Web.HomeLiveTest do
   test "the home page links to the private lobby tab", %{conn: conn} do
     {:ok, _view, html} = live(conn, ~p"/")
     assert html =~ ~s(href="/play?tab=private")
+  end
+
+  test "a visitor with a game running is offered the way back to it", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/")
+    refute has_element?(view, "#rejoin-game-button")
+
+    user = "home_user_#{System.unique_integer([:positive])}"
+    n = System.unique_integer([:positive])
+    game_name = "home_game_#{n}"
+    players = [{"Me", user} | for(s <- 1..3, do: {"Bot#{s}", "bot_#{n}_#{s}"})]
+    {:ok, pid} = GameSupervisor.start_game(game_name, players)
+    on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+
+    conn =
+      conn |> Phoenix.ConnTest.init_test_session(%{}) |> Plug.Conn.put_session(:user_id, user)
+
+    {:ok, view, html} = live(conn, ~p"/")
+
+    assert html =~ "You have a game in progress"
+    assert has_element?(view, ~s(#rejoin-game-button[href="/game/#{game_name}"]), "Rejoin Game")
+    refute has_element?(view, "#abandon-game-button")
   end
 end

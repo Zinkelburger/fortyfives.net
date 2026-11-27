@@ -261,6 +261,11 @@ class UiCheck:
                                 self.fail(where, "joining the queue never showed Leave Queue")
                                 break
                             time.sleep(0.25)
+                        # Leave takes Join's place, under the pointer: move
+                        # it off so the colour checked is not the hover one.
+                        driver.execute_cdp_cmd(
+                            "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1}
+                        )
                         time.sleep(0.5)
                     if self.check:
                         self.check_layout(driver, where, viewport)

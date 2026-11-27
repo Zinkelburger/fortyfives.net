@@ -54,6 +54,10 @@ config :logger, level: :warning
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime
 
+# Tests tap Join and Leave back to back; the lobby's double-tap guard has its
+# own test in queue_live_test.exs.
+config :website_45s_v3, :queue_double_tap_ms, 0
+
 # The suite adds far more bots from loopback than one visitor could; the
 # per-network bot budget has its own tests in rate_limiter_test.exs.
 config :website_45s_v3, :security_rate_limits, bots: [max_ip: 100_000]

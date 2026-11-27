@@ -48,6 +48,9 @@ defmodule Website45sV3.Game.GameController do
     game_max_lifetime: 7_200_000,
     all_bot_timeout: 300_000,
     unattended_timeout: 60_000,
+    # How long a seat claimed through the table's link is kept once its
+    # player has left that page (closed it, or the phone dropped it).
+    claim_grace: 30_000,
     no_show_check: 60_000,
     # How long a paused game waits for its player (see `pause/2`).
     pause_timeout: 1_800_000
@@ -400,6 +403,9 @@ defmodule Website45sV3.Game.GameController do
             # claimed through it for the next game: seat => {name, id}.
             table_id: nil,
             claims: %{},
+            # user id => {ref, token} for each claimant away from the page
+            # the link opens, whose claim lapses (`reconcile_claim_timers/1`).
+            claim_timers: %{},
             # The next game's seat order, as this game's seats (0-3): its
             # players change partners by trading places in it.
             next_order: [0, 1, 2, 3],
@@ -931,7 +937,8 @@ defmodule Website45sV3.Game.GameController do
       true ->
         claims = drop_claim(state.claims, user_id)
         name = Matchmaking.assign_display_name(name, seated_names(state, claims))
-        {:reply, :ok, put_claims(state, Map.put(claims, seat, {name, user_id}))}
+        state = put_claims(state, Map.put(claims, seat, {name, user_id}))
+        {:reply, :ok, reconcile_claim_timers(state)}
     end
   end
 
@@ -939,7 +946,7 @@ defmodule Website45sV3.Game.GameController do
     # Without a claim there is nothing to tell the table.
     case drop_claim(state.claims, user_id) do
       claims when claims == state.claims -> {:reply, :ok, state}
-      claims -> {:reply, :ok, put_claims(state, claims)}
+      claims -> {:reply, :ok, state |> put_claims(claims) |> reconcile_claim_timers()}
     end
   end
 
@@ -1023,6 +1030,32 @@ defmodule Website45sV3.Game.GameController do
       claims when claims == state.claims -> state
       claims -> put_claims(state, claims)
     end
+  end
+
+  # Each claimant away from the page the link opens has a `claim_grace`
+  # timer; coming back cancels it (a reload, a phone switching apps).
+  defp reconcile_claim_timers(state) do
+    present = table_presence(state)
+    claimants = for {_seat, {_name, id}} <- state.claims, do: id
+
+    {keep, cancel} =
+      Map.split_with(state.claim_timers, fn {id, _} ->
+        id in claimants and not Map.has_key?(present, id)
+      end)
+
+    Enum.each(cancel, fn {_id, {ref, _token}} -> Process.cancel_timer(ref) end)
+
+    timers =
+      for id <- claimants,
+          not Map.has_key?(present, id),
+          not Map.has_key?(keep, id),
+          into: keep do
+        token = make_ref()
+        ref = Process.send_after(self(), {:claim_lapsed, id, token}, timing(:claim_grace))
+        {id, {ref, token}}
+      end
+
+    %{state | claim_timers: timers}
   end
 
   # The players at the table see who is coming in (`joining/1`).
@@ -1355,12 +1388,25 @@ defmodule Website45sV3.Game.GameController do
     do: maybe_confirm_discard(player, selected_cards, state, true)
 
   # Someone who claimed a seat came to or left the page the table's link
-  # opens (`unattended?/1`).
+  # opens (`unattended?/1`, `reconcile_claim_timers/1`).
   defp handle_message(
          %Phoenix.Socket.Broadcast{event: "presence_diff", topic: "table:" <> _},
          state
        ),
-       do: {:noreply, state}
+       do: {:noreply, reconcile_claim_timers(state)}
+
+  # A claimant who stayed away gives up the seat, as leaving a queue does.
+  defp handle_message({:claim_lapsed, id, token}, state) do
+    case state.claim_timers[id] do
+      {_ref, ^token} ->
+        state = %{state | claim_timers: Map.delete(state.claim_timers, id)}
+        claims = drop_claim(state.claims, id)
+        {:noreply, if(claims == state.claims, do: state, else: put_claims(state, claims))}
+
+      _stale ->
+        {:noreply, state}
+    end
+  end
 
   defp handle_message(
          %Phoenix.Socket.Broadcast{

@@ -1081,7 +1081,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert_redirect(watcher, "/play")
     end
 
-    test "a claimed seat is kept while its player is away, and the link takes them to the game",
+    test "a claimed seat is kept while its player is briefly away, and the link takes them to the game",
          %{conn: conn} do
       owner = unique("qlt_user_")
       late = unique("qlt_user_")

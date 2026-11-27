@@ -1539,6 +1539,25 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert {_ref, _token} = GameController.get_game_state(pid).unattended_timer
     end
 
+    test "a claimant who leaves the link's page gives the seat up; one who comes back keeps it" do
+      override_timings(claim_grace: 100)
+      {pid, table_id, _players} = start_linked_table()
+      topic = GameController.table_topic(table_id)
+
+      {_, back} = latecomer("Back")
+      assert :ok = claim_from_link(pid, 3, {"Back", back})
+      Website45sV3Web.Presence.untrack(self(), topic, back)
+      wait_until(fn -> Map.has_key?(GameController.get_game_state(pid).claim_timers, back) end)
+      Website45sV3Web.Presence.track(self(), topic, back, %{})
+      wait_until(fn -> GameController.get_game_state(pid).claim_timers == %{} end)
+      Process.sleep(200)
+      assert List.last(GameController.table(pid).seats).next == {"Back", back}
+
+      Website45sV3Web.Presence.untrack(self(), topic, back)
+      wait_until(fn -> List.last(GameController.table(pid).seats).next == nil end)
+      assert GameController.get_game_state(pid).claim_timers == %{}
+    end
+
     test "a claim on a bot's seat survives the bot's process joining the game" do
       {pid, _table_id, [_, _, _, {_, bot}]} = start_linked_table()
       late = latecomer("Late")

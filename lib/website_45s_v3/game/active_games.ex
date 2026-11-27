@@ -37,9 +37,12 @@ defmodule Website45sV3.Game.ActiveGames do
     end
   end
 
-  @doc "Frees a player's seat record (they abandoned the game)."
-  def remove_player(user_id) do
-    GenServer.call(__MODULE__, {:remove_player, user_id})
+  @doc """
+  Frees a player's seat record in `game_name` (they abandoned the game). A
+  record that points at another game by now is left alone.
+  """
+  def remove_player(user_id, game_name) do
+    GenServer.call(__MODULE__, {:remove_player, user_id, game_name})
   end
 
   @impl true
@@ -57,8 +60,8 @@ defmodule Website45sV3.Game.ActiveGames do
     {:reply, :ok, put_in(state.games[ref], {game_name, player_ids})}
   end
 
-  def handle_call({:remove_player, user_id}, _from, state) do
-    :ets.delete(@table, user_id)
+  def handle_call({:remove_player, user_id, game_name}, _from, state) do
+    :ets.delete_object(@table, {user_id, game_name})
     {:reply, :ok, state}
   end
 

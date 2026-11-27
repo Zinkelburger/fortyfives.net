@@ -136,6 +136,38 @@ defmodule Website45sV3Web.SlotRoutingTest do
       assert Slot.verify_handoff(token, unique("other_")) == :error
     end
 
+    test "carries a private table's seats: the player's and their bots'", %{conn: conn} do
+      user = unique("anon_")
+      lobby = Ecto.UUID.generate()
+      :ok = PrivateQueueManager.create_queue(lobby, user)
+      {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play/private/#{lobby}")
+      render_click(view, "join")
+      render_click(view, "request_bot")
+      view |> element("#seat-2") |> render_click()
+
+      Slot.drain()
+      assert_push_event(view, "ff-reload", %{to: "/play/private/" <> _ = to})
+      %{"h" => token} = URI.decode_query(URI.parse(to).query)
+
+      assert {:ok, %{join: true, bots: 1, seat: 2, bot_seats: [1]}} =
+               Slot.verify_handoff(token, user)
+    end
+
+    test "a player who left the table carries none of the bots they added", %{conn: conn} do
+      user = unique("anon_")
+      lobby = Ecto.UUID.generate()
+      :ok = PrivateQueueManager.create_queue(lobby, user)
+      {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play/private/#{lobby}")
+      render_click(view, "join")
+      render_click(view, "request_bot")
+      render_click(view, "leave")
+
+      Slot.drain()
+      assert_push_event(view, "ff-reload", %{to: "/play/private/" <> _ = to})
+      %{"h" => token} = URI.decode_query(URI.parse(to).query)
+      assert {:ok, %{join: false, bots: 0, bot_seats: []}} = Slot.verify_handoff(token, user)
+    end
+
     test "a click on a draining slot hands off instead", %{conn: conn} do
       user = unique("anon_")
       {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play")
@@ -158,6 +190,37 @@ defmodule Website45sV3Web.SlotRoutingTest do
 
       wait_until(fn -> length(PrivateQueueManager.queue_players(lobby)) == 3 end)
       assert Enum.any?(PrivateQueueManager.queue_players(lobby), &(elem(&1, 1) == user))
+    end
+
+    test "seats the player and their bots where they sat", %{conn: conn} do
+      user = unique("anon_")
+      lobby = Ecto.UUID.generate()
+
+      token =
+        Slot.handoff_token(%{
+          user: user,
+          lobby: lobby,
+          join: true,
+          bots: 1,
+          seat: 2,
+          bot_seats: [3]
+        })
+
+      {:ok, _view, _html} = live(anon_conn(conn, user), ~p"/play/private/#{lobby}?#{[h: token]}")
+
+      wait_until(fn -> length(PrivateQueueManager.queue_players(lobby)) == 2 end)
+
+      assert [nil, nil, %{id: ^user}, %{id: "bot_" <> _}] = PrivateQueueManager.seating(lobby)
+    end
+
+    test "brings no bots for a player who is not seated", %{conn: conn} do
+      user = unique("anon_")
+      token = Slot.handoff_token(%{user: user, lobby: nil, join: false, bots: 2})
+
+      {:ok, _view, _html} = live(anon_conn(conn, user), ~p"/play?#{[h: token]}")
+
+      assert QueueStarter.player_count() == 0
+      assert BotSupervisor.bot_count() == 0
     end
 
     test "rejoins the public queue", %{conn: conn} do
@@ -196,7 +259,7 @@ defmodule Website45sV3Web.SlotRoutingTest do
     {:ok, view, _html} = live(anon_conn(conn, user), ~p"/game/#{game}")
     set_draining()
 
-    send(view.pid, :game_end)
+    send(view.pid, {:game_end, game})
     assert_redirect(view, "/play")
     assert ActiveGames.find_game(user) == nil
   end

@@ -209,13 +209,17 @@ Hooks.ScrollCurrent = {
   },
 }
 
-// Copies the page's own address, which holds the whole analysis game.
+// Copies the button's `data-url`, or else the page's own address (which
+// holds the whole analysis game).
 Hooks.CopyPageLink = {
   mounted() {
     this.label = this.el.textContent
-    this.copy = () => copyText(window.location.href)
-      .then(() => { this.el.textContent = 'Copied'; this.timer = setTimeout(() => { this.el.textContent = this.label }, 1500) })
-      .catch(() => window.prompt('Copy this link', window.location.href))
+    this.copy = () => {
+      const url = this.el.dataset.url || window.location.href
+      copyText(url)
+        .then(() => { this.el.textContent = 'Copied'; this.timer = setTimeout(() => { this.el.textContent = this.label }, 1500) })
+        .catch(() => window.prompt('Copy this link', url))
+    }
     this.el.addEventListener('click', this.copy)
   },
   destroyed() { this.el.removeEventListener('click', this.copy); clearTimeout(this.timer) },

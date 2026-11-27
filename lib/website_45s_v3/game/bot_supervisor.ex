@@ -20,13 +20,15 @@ defmodule Website45sV3.Game.BotSupervisor do
   end
 
   # `requester` is the session user_id that asked for the bot; it is stored
-  # in the bot's presence metadata so the lobby can cap bots per requester.
+  # in the bot's presence metadata so the lobby can cap bots per requester,
+  # and a public bot leaves the queue with its requester. `seat` is the
+  # private lobby seat the bot asks for (nil: the first open one).
   def start_bot(display_name, requester \\ nil) when is_binary(display_name) do
     start_child({:public, display_name, requester})
   end
 
-  def start_private_bot(private_id, display_name, requester \\ nil) do
-    start_child({:private, private_id, display_name, requester})
+  def start_private_bot(private_id, display_name, requester \\ nil, seat \\ nil) do
+    start_child({:private, private_id, display_name, requester, seat})
   end
 
   def bot_count do

@@ -87,7 +87,7 @@ class MobileCheck:
         self.checked.add(phase)
         print('PASS viewport matrix:', phase, flush=True)
 
-    def dialog_matrix(self, d, label, fits=False):
+    def dialog_matrix(self, d, label, fits=False, targets=False):
         for w, h in SIZES:
             self.viewport(d, w, h)
             panel = d.find_element(By.CLASS_NAME, 'game-dialog-panel').rect
@@ -95,6 +95,16 @@ class MobileCheck:
                 # Short enough to read whole on a phone, without scrolling.
                 body = d.execute_script("const b = document.querySelector('.dialog-body'); return [b.scrollHeight, b.clientHeight]")
                 assert body[0] <= body[1] + 1, (label, w, h, 'dialog scrolls', body)
+            if targets:
+                # Every button in the dialog is a whole touch target across the width.
+                for e in d.execute_script('''
+                  return [...document.querySelectorAll('#game-dialog button')].map(e => {
+                    const r = e.getBoundingClientRect();
+                    return {name: e.id || e.textContent.trim(), x: r.x, right: r.right, w: r.width, h: r.height};
+                  });
+                '''):
+                    assert e['x'] >= -1 and e['right'] <= w + 1, (label, w, h, 'horizontal', e)
+                    assert e['w'] >= 43 and e['h'] >= 43, (label, w, h, 'touch target', e)
             assert panel['x'] >= 0 and panel['x'] + panel['width'] <= w + 1, (label, w, h, panel)
             assert panel['y'] >= 0 and panel['y'] + panel['height'] <= h + 1, (label, w, h, panel)
             assert d.execute_script('''
@@ -115,7 +125,7 @@ class MobileCheck:
             if i == 0:
                 self.click(d, '#create-private-button')
                 self.wait(lambda: '/play/private/' in d.current_url)
-                lobby = d.current_url
+                lobby = self.lobby = d.current_url
             # Navigation can resolve before the new view has mounted.
             time.sleep(.4)
             # Creating the table seats its creator; everyone else joins.
@@ -195,6 +205,7 @@ class MobileCheck:
                 self.click(self.drivers[0], '[phx-click="exit_game"]')
                 self.wait(lambda: '/play' in self.drivers[0].current_url)
                 print('PASS complete game and return to lobby', flush=True)
+                self.next_game(self.drivers[1:])
                 return
             if phase == 'Scoring':
                 if 'scoring' not in self.checked:
@@ -297,6 +308,66 @@ class MobileCheck:
                     continue
                 self.wait(lambda: self.state(current).get('phase') != 'Playing' or current.find_element(By.ID, 'player-hand').get_attribute('data-selection-version') != version)
         raise AssertionError('Game did not finish in ten minutes')
+
+    def my_place(self, d):
+        """Where the player sits in the next game's seats shown in Partners (0-3)."""
+        return d.execute_script("const m = document.querySelector('#partner-seats .seat-mine');"
+                                "return m ? Number(m.id.split('-').pop()) : null")
+
+    def partners(self, d):
+        """Trades places in Partners for a new partner, and returns the partner's name."""
+        self.click(d, '#partners-button')
+        self.wait(lambda: bool(d.find_elements(By.ID, 'partner-seats')))
+        assert d.execute_script("return document.activeElement.id") == 'close-score-overlay'
+        self.dialog_matrix(d, 'partners', fits=True, targets=True)
+        self.capture(d, 'partners-390')
+        place = (self.my_place(d) + 1) % 4
+        self.click(d, f'button#partner-seat-{place}')
+        self.wait(lambda: self.my_place(d) == place)
+        partner = d.find_element(By.CSS_SELECTOR, f'#partner-seat-{(place + 2) % 4} p').text
+        self.dialog_matrix(d, 'partners-traded', fits=True, targets=True)
+        self.capture(d, 'partners-traded-390')
+        self.click(d, '#close-score-overlay')
+        self.wait(lambda: not d.find_elements(By.ID, 'game-dialog'))
+        line = d.find_element(By.ID, 'next-partner').text
+        assert line == f'Next game partner: {partner}', line
+        self.matrix(d, 'final-scoring-partner')
+        print('PASS partners traded for the next game', flush=True)
+        return partner
+
+    def latecomer(self, stayed):
+        """Someone opens the table's link and takes the open seat for its next game."""
+        late = get_driver()
+        self.drivers.append(late)
+        self.viewport(late)
+        late.get(self.lobby)
+        self.wait(lambda: live_socket_connected(late))
+        self.click(late, 'button.seat-open')
+        self.wait(lambda: bool(late.find_elements(By.ID, 'leave-queue-button')))
+        self.wait(lambda: bool(stayed.find_elements(By.ID, 'table-joining')))
+        line = stayed.find_element(By.ID, 'table-joining').text
+        assert line.startswith('Next game: ') and ' for ' in line, line
+        self.matrix(stayed, 'final-scoring-joining')
+        print('PASS latecomer shown at the final scores', flush=True)
+
+    def next_game(self, stayed):
+        """The players still at the finished table go on to its next game together."""
+        finished = stayed[0].current_url
+        # The latecomer's line stays at the final scores through the trade of
+        # partners that follows, which checks the two lines together.
+        self.latecomer(stayed[0])
+        partner = self.partners(stayed[0])
+        assert stayed[0].find_elements(By.ID, 'table-joining')
+        self.click(stayed[0], '[phx-click="next_game"]')
+        self.wait(lambda: len({d.current_url for d in stayed}) == 1
+                  and '/game/' in stayed[0].current_url and stayed[0].current_url != finished)
+        self.wait(lambda: all(self.state(d).get('phase') == 'Bidding' for d in stayed))
+        # The table marks the partner's seat, across from the player.
+        seat = stayed[0].find_element(By.ID, 'seat-chip-2')
+        assert 'partner' in seat.text, seat.text
+        assert seat.find_element(By.CLASS_NAME, 'seat-name-text').get_attribute('title') == partner, seat.text
+        self.capture(stayed[0], 'next-game')
+        print('PASS next game at the same table, with the partner chosen', flush=True)
 
     def run(self):
         try:

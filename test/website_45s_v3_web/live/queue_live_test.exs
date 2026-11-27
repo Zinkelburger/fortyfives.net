@@ -10,6 +10,7 @@ defmodule Website45sV3Web.QueueLiveTest do
   alias Website45sV3.Game.BotSupervisor
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.GameSupervisor
+  alias Website45sV3.Game.Matchmaking
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
   alias Website45sV3.Security.RateLimiter
@@ -94,6 +95,13 @@ defmodule Website45sV3Web.QueueLiveTest do
     ref = Process.monitor(view.pid)
     GenServer.stop(view.pid, {:shutdown, :closed})
     assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+  end
+
+  # Whether `player_id`'s GameController.leave/3 call waits in the game's
+  # mailbox.
+  defp leave_queued?(pid, player_id) do
+    {:messages, messages} = Process.info(pid, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, {:leave, ^player_id, _}}, &1))
   end
 
   defp queue_metas(topic, user_id) do
@@ -553,6 +561,157 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert PrivateQueueManager.queue_players(private_id) == []
     end
 
+    test "an open seat seats a visitor and moves a seated player", %{conn: conn} do
+      owner = unique("qlt_user_")
+      friend = unique("qlt_user_")
+      private_id = create_private_lobby(owner)
+      path = ~p"/play/private/#{private_id}"
+      seated = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.id)) end
+
+      {:ok, owner_view, _html} = conn |> anon_conn(owner) |> live(path)
+      render_click(owner_view, "join")
+      assert seated.() == [owner, nil, nil, nil]
+      assert has_element?(owner_view, ".seat-pair:first-child .player-card.seat-mine")
+      refute has_element?(owner_view, "#seat-0")
+
+      # The friend sits down as the owner's partner.
+      {:ok, friend_view, _html} = conn |> anon_conn(friend) |> live(path)
+      friend_view |> element("#seat-2") |> render_click()
+      assert seated.() == [owner, nil, friend, nil]
+      assert has_element?(friend_view, "#leave-queue-button")
+      assert has_element?(friend_view, ".seat-pair:first-child .player-card.seat-mine")
+
+      wait_until(fn -> not has_element?(owner_view, "#seat-2") end)
+
+      # Then moves across the table.
+      friend_view |> element("#seat-3") |> render_click()
+      assert seated.() == [owner, nil, nil, friend]
+      assert has_element?(friend_view, ".seat-pair:nth-child(2) .player-card.seat-mine")
+      wait_until(fn -> has_element?(owner_view, "#seat-2") end)
+    end
+
+    test "a second tab of a seated player moves them and offers Leave", %{conn: conn} do
+      me = unique("qlt_user_")
+      private_id = create_private_lobby(unique("qlt_user_"))
+      path = ~p"/play/private/#{private_id}"
+      seated = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.id)) end
+
+      {:ok, tab_a, _html} = conn |> anon_conn(me) |> live(path)
+      {:ok, tab_b, _html} = conn |> anon_conn(me) |> live(path)
+      render_click(tab_b, "join")
+      assert seated.() == [me, nil, nil, nil]
+
+      wait_until(fn -> has_element?(tab_a, ".seat-mine") end)
+      assert has_element?(tab_a, "#leave-queue-button")
+      refute has_element?(tab_a, "#join-queue-button")
+
+      tab_a |> element("#seat-2") |> render_click()
+      assert seated.() == [nil, nil, me, nil]
+    end
+
+    test "a full lobby turns a fifth visitor away", %{conn: conn} do
+      previous = Application.get_env(:website_45s_v3, :max_concurrent_games)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:website_45s_v3, :max_concurrent_games, previous),
+          else: Application.delete_env(:website_45s_v3, :max_concurrent_games)
+      end)
+
+      # The server is at its game cap, so the full table cannot start yet.
+      Application.put_env(:website_45s_v3, :max_concurrent_games, 0)
+      private_id = create_private_lobby(unique("qlt_user_"))
+
+      for n <- 1..4,
+          do: :ok = PrivateQueueManager.add_player(private_id, {"P#{n}", unique("qlt_user_")})
+
+      fifth = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(fifth) |> live(~p"/play/private/#{private_id}")
+
+      assert render_click(view, "join") =~ "Table full"
+      refute PrivateQueueManager.seated?(private_id, fifth)
+      assert length(PrivateQueueManager.queue_players(private_id)) == 4
+
+      # Leaves no game behind when the start is retried.
+      for {_name, id} <- PrivateQueueManager.queue_players(private_id),
+          do: PrivateQueueManager.remove_player(private_id, id)
+    end
+
+    test "seat moves are limited per player, far above what choosing partners takes",
+         %{conn: conn} do
+      RateLimiter.reset()
+      user = unique("qlt_user_")
+      private_id = create_private_lobby(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play/private/#{private_id}")
+      render_click(view, "join")
+
+      # Back and forth between seats 1 and 2.
+      seats =
+        for i <- 1..150 do
+          render_click(view, "sit", %{"seat" => Integer.to_string(rem(i, 2) + 1)})
+          Enum.find_index(PrivateQueueManager.seating(private_id), &(&1 && &1.id == user))
+        end
+
+      assert Enum.take(seats, 100) == List.flatten(List.duplicate([2, 1], 50))
+      assert Enum.drop(seats, 100) |> Enum.uniq() == [1]
+      assert :sys.get_state(view.pid).socket.assigns.flash == %{}
+    end
+
+    test "a malformed sit is ignored", %{conn: conn} do
+      user = unique("qlt_user_")
+      private_id = create_private_lobby(unique("qlt_user_"))
+
+      {:ok, lobby, _html} = conn |> anon_conn(user) |> live(~p"/play/private/#{private_id}")
+      {:ok, public, _html} = conn |> anon_conn(user) |> live(~p"/play")
+
+      for view <- [lobby, public], seat <- ["9", "-1", 2, %{"x" => 1}, nil] do
+        render_hook(view, "sit", %{"seat" => seat})
+      end
+
+      render_hook(lobby, "sit", %{})
+      assert Process.alive?(lobby.pid) and Process.alive?(public.pid)
+      assert PrivateQueueManager.queue_players(private_id) == []
+    end
+
+    test "a visitor watching the lobby is shown the table once its game starts",
+         %{conn: conn} do
+      on_exit(&kill_all_bots/0)
+      owner = unique("qlt_user_")
+      private_id = create_private_lobby(owner)
+      path = ~p"/play/private/#{private_id}"
+
+      # Someone has the link open but has not sat down.
+      {:ok, watcher, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(path)
+
+      {:ok, owner_view, _html} = conn |> anon_conn(owner) |> live(path)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{owner}")
+      render_click(owner_view, "join")
+      for _ <- 1..3, do: render_click(owner_view, "request_bot")
+
+      assert_receive {:redirect, "/game/" <> game_name}, 2_000
+      on_exit(fn -> kill_game(game_name) end)
+
+      wait_until(fn -> render(watcher) =~ "Game in progress" end)
+      refute has_element?(watcher, "#join-queue-button")
+    end
+
+    test "a visitor watching a lobby that closes is sent to /play", %{conn: conn} do
+      private_id = create_private_lobby(unique("qlt_user_"))
+
+      {:ok, watcher, _html} =
+        conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play/private/#{private_id}")
+
+      :sys.replace_state(
+        PrivateQueueManager,
+        &update_in(&1.queues, fn q -> Map.delete(q, private_id) end)
+      )
+
+      send(watcher.pid, :lobby_changed)
+
+      assert {"/play", %{"error" => "That private game link is invalid or has expired."}} =
+               assert_redirect(watcher)
+    end
+
     test "the link of a table that started takes a seated player to the game", %{conn: conn} do
       on_exit(&kill_all_bots/0)
       user = unique("qlt_user_")
@@ -573,9 +732,206 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert {:error, {:redirect, %{to: to}}} = conn |> anon_conn(user) |> live(path)
       assert to == "/game/#{game_name}"
 
-      # Anyone else finds the link spent.
-      assert {:error, {:redirect, %{to: "/play"}}} =
-               conn |> anon_conn(unique("qlt_user_")) |> live(path)
+      # Anyone else finds the table, playing.
+      assert {:ok, _view, html} = conn |> anon_conn(unique("qlt_user_")) |> live(path)
+      assert html =~ "Game in progress"
+    end
+  end
+
+  describe "the link of a table that is playing" do
+    # A table that started from lobby `private_id`: `owner` and three bots.
+    defp start_table(owner) do
+      private_id = Ecto.UUID.generate()
+      n = System.unique_integer([:positive])
+      players = [{"Owner", owner}] ++ for(seat <- 1..3, do: {"Bot#{seat}", "bot_#{n}_#{seat}"})
+
+      :ok =
+        Matchmaking.start_game(players,
+          rematch_id: Ecto.UUID.generate(),
+          queue: "private",
+          lobby: PrivateQueueManager.lobby_tag(private_id),
+          table: %{id: private_id}
+        )
+
+      wait_until(fn -> GameController.table_game(private_id) != nil end)
+      pid = GameController.table_game(private_id)
+      on_exit(fn -> Process.exit(pid, :kill) end)
+      {private_id, pid}
+    end
+
+    defp finish(pid) do
+      :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
+    end
+
+    test "a latecomer takes a bot's seat and is dealt into the next game", %{conn: conn} do
+      owner = unique("qlt_user_")
+      late = unique("qlt_user_")
+      {private_id, pid} = start_table(owner)
+      path = ~p"/play/private/#{private_id}"
+
+      {:ok, view, html} = conn |> anon_conn(late) |> live(path)
+      {:ok, watcher, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(path)
+
+      assert html =~ "Game in progress"
+      assert player_cards(html) == ["Owner"]
+      refute has_element?(view, "#seat-0")
+      refute has_element?(view, "#join-queue-button")
+      refute has_element?(view, "#add-bot-button")
+
+      # Across from the owner: their partner.
+      view |> element("#seat-2") |> render_click()
+      assert has_element?(view, ".seat-pair:first-child .seat-mine", "next game")
+      assert has_element?(view, "#leave-queue-button")
+      assert %{next: {"Anonymous1", ^late}} = Enum.at(GameController.table(pid).seats, 2)
+      wait_until(fn -> not has_element?(watcher, "#seat-2") end)
+
+      # Leaving gives the seat back to its bot; then they change their mind.
+      view |> element("#leave-queue-button") |> render_click()
+      assert Enum.at(GameController.table(pid).seats, 2).next == nil
+      wait_until(fn -> has_element?(watcher, "#seat-2") end)
+      view |> element("#seat-2") |> render_click()
+
+      finish(pid)
+      send(pid, {:next_game, owner})
+
+      {"/game/" <> game_name, _flash} = assert_redirect(view)
+      on_exit(fn -> kill_game(game_name) end)
+      state = GameController.get_game_state(game_pid(game_name))
+      assert Enum.at(state.player_ids, 2) == late
+      assert Enum.at(state.player_ids, 0) == owner
+      # Their page was waiting at the table, so the seat is theirs to play.
+      refute MapSet.member?(state.auto_play_players, late)
+
+      # The link follows the table to its next game.
+      wait_until(fn -> player_cards(render(watcher)) == ["Owner", "Anonymous1"] end)
+      assert has_element?(watcher, "#seat-1")
+
+      # And is spent once the table closes.
+      send(game_pid(game_name), :terminate_game)
+      assert_redirect(watcher, "/play")
+    end
+
+    test "a claimed seat is kept while its player is away, and the link takes them to the game",
+         %{conn: conn} do
+      owner = unique("qlt_user_")
+      late = unique("qlt_user_")
+      {private_id, pid} = start_table(owner)
+      path = ~p"/play/private/#{private_id}"
+
+      {:ok, view, _html} = conn |> anon_conn(late) |> live(path)
+      view |> element("#seat-3") |> render_click()
+      drop_connection(view)
+
+      # Back on the page, the seat is still theirs.
+      {:ok, view, _html} = conn |> anon_conn(late) |> live(path)
+      assert has_element?(view, ".seat-pair:nth-child(2) .seat-mine", "next game")
+      drop_connection(view)
+
+      finish(pid)
+      send(pid, {:next_game, owner})
+      wait_until(fn -> ActiveGames.find_game(late) != nil end)
+      game_name = ActiveGames.find_game(late)
+      on_exit(fn -> kill_game(game_name) end)
+
+      # A bot plays the seat until its player is back.
+      state = GameController.get_game_state(game_pid(game_name))
+      assert MapSet.member?(state.auto_play_players, late)
+
+      assert {:error, {:redirect, %{to: to}}} = conn |> anon_conn(late) |> live(path)
+      assert to == "/game/#{game_name}"
+    end
+
+    test "abandoning from the card as the table starts its next game leaves that game",
+         %{conn: conn} do
+      owner = unique("qlt_user_")
+      {_private_id, pid} = start_table(owner)
+      finish(pid)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{owner}")
+      {:ok, view, html} = conn |> anon_conn(owner) |> live(~p"/play")
+      assert html =~ "You have a game in progress"
+
+      # The card's leave reaches the game just behind the next game's start:
+      # the game moves the table on and stops without answering it.
+      ref = Process.monitor(pid)
+      :sys.suspend(pid)
+      send(pid, {:next_game, owner})
+      tap = Task.async(fn -> render_click(view, "abandon_game") end)
+      wait_until(fn -> leave_queued?(pid, owner) end)
+      :sys.resume(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+      assert_receive {:redirect, "/game/" <> next}
+      on_exit(fn -> kill_game(next) end)
+      assert Task.await(tap) =~ "You left your game."
+
+      # Bots alone at the next game: it ends.
+      assert ActiveGames.find_game(owner) == nil
+      wait_until(fn -> Registry.lookup(Website45sV3.Registry, next) == [] end)
+
+      # The redirect to the game they left is not followed.
+      assert render(view) =~ "Join Queue"
+    end
+
+    test "a slot draining under the table gives up a claimed seat and follows its players",
+         %{conn: conn} do
+      owner = unique("qlt_user_")
+      late = unique("qlt_user_")
+      {private_id, pid} = start_table(owner)
+      {:ok, view, _html} = conn |> anon_conn(late) |> live(~p"/play/private/#{private_id}")
+      view |> element("#seat-2") |> render_click()
+      assert has_element?(view, "#leave-queue-button")
+
+      :persistent_term.put({Website45sV3.Slot, :draining}, true)
+      on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)
+      send(pid, :slot_draining)
+      send(view.pid, :slot_draining)
+
+      wait_until(fn -> Enum.at(GameController.table(pid).seats, 2).next == nil end)
+      refute has_element?(view, "#leave-queue-button")
+      assert Presence.list(GameController.table_topic(private_id)) == %{}
+
+      # The table closes: on to the lobby its players go back to, on the
+      # live slot.
+      lobby = GameController.get_game_state(pid).rematch_id
+      send(pid, :terminate_game)
+      assert_push_event(view, "ff-reload", %{to: to})
+      assert %URI{path: path, query: query} = URI.parse(to)
+      assert path == "/play/private/#{lobby}"
+      assert Website45sV3.Slot.verify_rematch(URI.decode_query(query)["r"], lobby) == :ok
+    end
+
+    test "a player with a game elsewhere cannot take a seat", %{conn: conn} do
+      {private_id, pid} = start_table(unique("qlt_user_"))
+      busy = unique("qlt_user_")
+      start_active_game(busy)
+
+      {:ok, view, html} = conn |> anon_conn(busy) |> live(~p"/play/private/#{private_id}")
+
+      assert html =~ "You have a game in progress"
+      assert view |> element("#seat-1") |> render() =~ "disabled"
+      render_click(view, "sit", %{"seat" => "1"})
+      assert Enum.at(GameController.table(pid).seats, 1).next == nil
+    end
+
+    test "a table with no bot shows no seat to take", %{conn: conn} do
+      private_id = Ecto.UUID.generate()
+      players = for n <- 1..4, do: {"P#{n}", unique("qlt_user_")}
+
+      :ok =
+        Matchmaking.start_game(players,
+          rematch_id: Ecto.UUID.generate(),
+          table: %{id: private_id}
+        )
+
+      wait_until(fn -> GameController.table_game(private_id) != nil end)
+      pid = GameController.table_game(private_id)
+      on_exit(fn -> Process.exit(pid, :kill) end)
+
+      {:ok, view, html} =
+        conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play/private/#{private_id}")
+
+      assert html =~ "Table full"
+      assert player_cards(html) == ~w(P1 P3 P2 P4)
+      refute has_element?(view, ".seat-open")
     end
   end
 
@@ -635,6 +991,27 @@ defmodule Website45sV3Web.QueueLiveTest do
   end
 
   describe "adding bots" do
+    test "a player's bots leave the public queue with them", %{conn: conn} do
+      on_exit(&kill_all_bots/0)
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      {:ok, view, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play")
+
+      render_click(view, "join")
+      render_click(view, "request_bot")
+      render_click(view, "request_bot")
+      assert QueueStarter.player_count() == 3
+
+      render_click(view, "leave")
+      assert QueueStarter.player_count() == 0
+      wait_until(fn -> BotSupervisor.bot_count() == 0 end)
+
+      # And when the page closes without leaving.
+      render_click(view, "request_bot")
+      assert QueueStarter.player_count() == 2
+      close_tab(view)
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+    end
+
     test "bots can be added back-to-back without a cooldown", %{conn: conn} do
       on_exit(&kill_all_bots/0)
       user = unique("qlt_user_")

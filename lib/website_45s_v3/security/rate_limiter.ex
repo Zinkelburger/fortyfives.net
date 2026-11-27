@@ -28,6 +28,7 @@ defmodule Website45sV3.Security.RateLimiter do
   @default_email [window_ms: 60 * 60 * 1000, max_ip: 20, max_address: 5, max_account: 5]
   @default_bots [window_ms: 10 * 60 * 1000, max_ip: 30]
   @default_username [window_ms: 24 * 60 * 60 * 1000, max_account: 5]
+  @default_seats [window_ms: 10 * 60 * 1000, max_player: 100]
 
   @defaults [
     login: @default_login,
@@ -35,7 +36,8 @@ defmodule Website45sV3.Security.RateLimiter do
     registration: @default_registration,
     email: @default_email,
     bots: @default_bots,
-    username: @default_username
+    username: @default_username,
+    seats: @default_seats
   ]
 
   @sweep_interval_ms 5 * 60 * 1000
@@ -183,6 +185,18 @@ defmodule Website45sV3.Security.RateLimiter do
   def check_bot_spawn(remote_ip) do
     config = limits(:bots)
     hit([{{:bot_network, network_key(remote_ip)}, config[:max_ip]}], config[:window_ms])
+  end
+
+  @doc """
+  Records one seat taken or changed in a private lobby by `user_id`, a
+  session's player id. Each is a call into the one lobby process every
+  lobby shares and a broadcast that makes every page in the lobby read its
+  seating again. People tap around while choosing partners; the budget is
+  far above that.
+  """
+  def check_seat_move(user_id) do
+    config = limits(:seats)
+    hit([{{:seat_move_player, account_key(user_id)}, config[:max_player]}], config[:window_ms])
   end
 
   @doc false

@@ -7,7 +7,7 @@ defmodule Website45sV3.Game.QueueStarter do
   place; once every such process has released it or exited, the player is
   out (see `QueueHolders`). So closing or navigating away from the lobby
   always leaves the queue, even when the LiveView is killed without running
-  `terminate/2`.
+  `terminate/2`. The bots a player added leave with them.
   """
   use GenServer
   require Logger
@@ -17,9 +17,15 @@ defmodule Website45sV3.Game.QueueStarter do
   alias Website45sV3.Game.QueueHolders
   alias Website45sV3.Security.RateLimiter
 
+  # How soon a full queue whose game could not start (the server is at its
+  # game cap) tries again.
+  @retry_start_ms 1_000
+
   # API
   def start_link(_args) do
-    GenServer.start_link(__MODULE__, %{players: [], holders: QueueHolders.new()},
+    GenServer.start_link(
+      __MODULE__,
+      %{players: [], holders: QueueHolders.new(), requesters: %{}, retry: nil},
       name: __MODULE__
     )
   end
@@ -30,7 +36,8 @@ defmodule Website45sV3.Game.QueueStarter do
   game — one game per session.
 
   Options: `on_drop:` — run if the player is dropped because every process
-  holding them exited (see `QueueHolders`).
+  holding them exited (see `QueueHolders`); `requester:` — for a bot, the
+  player who added it, whom it leaves the queue with.
   """
   def add_player({player_name, player_id}, remote_ip \\ nil, opts \\ []) do
     GenServer.call(__MODULE__, {:add_player, {player_name, player_id}, remote_ip, opts})
@@ -93,7 +100,9 @@ defmodule Website45sV3.Game.QueueStarter do
         )
 
         holders = QueueHolders.hold(state.holders, caller, player_id, opts[:on_drop])
-        {:reply, :ok, settle(%{state | holders: holders}, maybe_start_game(updated_players))}
+        requesters = put_requester(state.requesters, player_id, opts[:requester])
+        state = %{state | holders: holders, requesters: requesters}
+        {:reply, :ok, state |> settle(updated_players) |> maybe_start_game()}
     end
   end
 
@@ -139,6 +148,9 @@ defmodule Website45sV3.Game.QueueStarter do
     end
   end
 
+  def handle_info({:retry_start, ref}, %{retry: ref} = state),
+    do: {:noreply, maybe_start_game(%{state | retry: nil}, retry: true)}
+
   def handle_info(_msg, state), do: {:noreply, state}
 
   defp remove(state, player_id, how) do
@@ -151,29 +163,60 @@ defmodule Website45sV3.Game.QueueStarter do
         "Queue: #{QueueHolders.short_id(player_id)} #{how} (#{length(updated_players)} waiting)"
       )
 
-      {:ok, settle(state, updated_players)}
+      {:ok, state |> settle(updated_players) |> remove_bots_of(player_id)}
     end
   end
 
-  # Stores the queue and forgets the holders of anyone no longer in it.
+  # A player's bots were added to fill that player's game and count against
+  # their bot cap, so they go when the player does. The bot hears it as the
+  # queue closing and stops.
+  defp remove_bots_of(state, player_id) do
+    for({bot_id, ^player_id} <- state.requesters, do: bot_id)
+    |> Enum.reduce(state, fn bot_id, state ->
+      Phoenix.PubSub.broadcast(Website45sV3.PubSub, "user:#{bot_id}", :queue_closed)
+      {_result, state} = remove(state, bot_id, "left with its player")
+      state
+    end)
+  end
+
+  defp put_requester(requesters, _player_id, nil), do: requesters
+
+  defp put_requester(requesters, player_id, requester),
+    do: Map.put(requesters, player_id, requester)
+
+  # Stores the queue and forgets the holders, and bot requesters, of anyone
+  # no longer in it.
   defp settle(state, players) do
     ids = MapSet.new(players, fn {_name, id} -> id end)
-    %{state | players: players, holders: QueueHolders.prune(state.holders, &(&1 in ids))}
+
+    %{
+      state
+      | players: players,
+        holders: QueueHolders.prune(state.holders, &(&1 in ids)),
+        requesters: Map.filter(state.requesters, fn {bot_id, _} -> bot_id in ids end)
+    }
   end
 
   defp queued?(players, player_id), do: Enum.any?(players, fn {_name, id} -> id == player_id end)
 
-  # Starts a game with the first four players once enough are waiting and
-  # returns the players still queued. If the game could not start everyone
-  # stays queued; the next join retries.
-  defp maybe_start_game(players) when length(players) < 4, do: players
+  # Starts a game with the first four players once enough are waiting. If
+  # the game could not start everyone stays queued and the start is retried
+  # shortly; a timer whose ref is no longer the state's is ignored.
+  defp maybe_start_game(state, opts \\ [])
 
-  defp maybe_start_game(players) do
+  defp maybe_start_game(%{players: players} = state, _opts) when length(players) < 4, do: state
+
+  defp maybe_start_game(%{players: players} = state, opts) do
     {game_players, remaining} = Enum.split(players, 4)
 
-    case Matchmaking.start_game(game_players, queue: "public") do
-      :ok -> remaining
-      {:error, _reason} -> players
+    case Matchmaking.start_game(game_players, [queue: "public"] ++ opts) do
+      :ok ->
+        settle(state, remaining)
+
+      {:error, _reason} ->
+        ref = make_ref()
+        Process.send_after(self(), {:retry_start, ref}, @retry_start_ms)
+        %{state | retry: ref}
     end
   end
 

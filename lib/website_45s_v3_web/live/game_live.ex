@@ -16,6 +16,7 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Game.Phase
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.Rules
+  alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3Web.Presence
   alias Website45sV3Web.SiteTracking
@@ -51,10 +52,17 @@ defmodule Website45sV3Web.GameLive do
       SiteTracking.track(socket, "game_view", %{game_name: game_id})
       {:ok, seat(socket, game_id, user_id, game_state)}
     else
-      # Not seated (or abandoned), or the game is gone: back to the lobby.
+      # Not seated (or abandoned), or the game is gone: back to the lobby,
+      # unless their table has moved on to its next game without this page.
       _ ->
-        Logger.info("User #{user_id} cannot join game #{game_id}, redirecting to /play")
-        {:ok, redirect(socket, to: ~p"/play")}
+        case ActiveGames.find_game(user_id) do
+          game when is_binary(game) and game != game_id ->
+            {:ok, redirect(socket, to: ~p"/game/#{game}")}
+
+          _ ->
+            Logger.info("User #{user_id} cannot join game #{game_id}, redirecting to /play")
+            {:ok, redirect(socket, to: ~p"/play")}
+        end
     end
   end
 
@@ -62,15 +70,22 @@ defmodule Website45sV3Web.GameLive do
   # render is fetched, so an update broadcast in between can't leave the
   # view one state behind.
   defp fetch_view(game_pid, game_id, user_id, socket) do
-    with {:ok, _view} <- GameController.get_player_view(game_pid, user_id) do
+    with {:ok, _view} <- player_view(game_pid, user_id) do
       if connected?(socket) do
         Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{user_id}")
         Presence.track(self(), game_id, user_id, %{})
-        GameController.get_player_view(game_pid, user_id)
+        player_view(game_pid, user_id)
       else
-        GameController.get_player_view(game_pid, user_id)
+        player_view(game_pid, user_id)
       end
     end
+  end
+
+  # A game can end between finding its process and asking it.
+  defp player_view(game_pid, user_id) do
+    GameController.get_player_view(game_pid, user_id)
+  catch
+    :exit, _ -> {:error, :game_gone}
   end
 
   defp seat(socket, game_id, user_id, game_state) do
@@ -84,6 +99,7 @@ defmodule Website45sV3Web.GameLive do
       bid_error: nil,
       overlay_visible: false,
       rules_visible: false,
+      partners_visible: false,
       # Session replay (see Website45sV3.Analytics). Only a connected socket
       # can receive chunks; the replay row is opened on the first one.
       record_replay: connected?(socket) and Analytics.record_replays?(),
@@ -104,7 +120,9 @@ defmodule Website45sV3Web.GameLive do
       current_player_id: game_state.current_player_id,
       confirm_discard_clicked:
         game_state.phase == :discard and user_id in game_state.received_discards_from,
-      auto_playing: game_state.auto_playing,
+      # Once the game is over there is no seat to take back from a bot, and
+      # the first tap must reach the buttons.
+      auto_playing: game_state.auto_playing and game_state.phase != :final_scoring,
       dealer: game_state.dealing_player_id == user_id,
       turn_ms_left: turn_ms_left(game_state)
     )
@@ -133,18 +151,23 @@ defmodule Website45sV3Web.GameLive do
   defp turn_ms_total(_phase), do: GameController.timing(:idle_timeout)
 
   @impl true
-  def handle_info({:update_state, new_state}, socket) do
+  # Views are sent to the player, not the page: one of another game (a
+  # table left with a page still open) is not this table's.
+  def handle_info({:update_state, %{game_name: game} = new_state}, socket)
+      when game == socket.assigns.game_id do
     {:noreply, assign_game_state(socket, new_state)}
   end
 
-  def handle_info({:game_crash, _reason}, socket), do: game_crashed(socket)
-  def handle_info(:game_crash, socket), do: game_crashed(socket)
+  def handle_info({:update_state, _other_game}, socket), do: {:noreply, socket}
 
-  def handle_info(:game_end, socket) do
+  def handle_info({:game_crash, game, _reason}, %{assigns: %{game_id: game}} = socket),
+    do: game_crashed(socket)
+
+  def handle_info({:game_end, game}, %{assigns: %{game_id: game}} = socket) do
     # On a draining slot the next page must go to the live one, and the
     # routing (Website45sV3Web.SlotRouting) keeps anyone still seated here.
     # The game is over; do not wait for it to exit to free the seat.
-    if Slot.draining?(), do: ActiveGames.remove_player(socket.assigns.user_id)
+    if Slot.draining?(), do: ActiveGames.remove_player(socket.assigns.user_id, game)
     {:noreply, redirect(socket, to: after_game_path(socket))}
   end
 
@@ -157,6 +180,13 @@ defmodule Website45sV3Web.GameLive do
   # Lobby notices can still arrive on "user:<id>" after the player moved to
   # the table (a private lobby they were in expiring, a late redirect).
   def handle_info(:queue_closed, socket), do: {:noreply, socket}
+  # A finished private table sends its players on to its next game.
+  def handle_info({:redirect, "/game/" <> _ = url}, socket) do
+    if socket.assigns.game_state.phase == :final_scoring,
+      do: {:noreply, push_navigate(socket, to: url)},
+      else: {:noreply, socket}
+  end
+
   def handle_info({:redirect, _url}, socket), do: {:noreply, socket}
   def handle_info(_msg, socket), do: {:noreply, socket}
 
@@ -186,7 +216,7 @@ defmodule Website45sV3Web.GameLive do
       when is_list(cards_to_keep) do
     # Only forward well-formed payloads; a malformed card string must never
     # reach (let alone crash) the game process.
-    if length(cards_to_keep) in 1..5 and Enum.all?(cards_to_keep, &is_binary/1) do
+    if length(cards_to_keep) in 1..5 and Enum.all?(cards_to_keep, &card_string?/1) do
       socket = dispatch_game(socket, {:confirm_discard, socket.assigns.user_id, cards_to_keep})
       {:noreply, socket}
     else
@@ -234,24 +264,40 @@ defmodule Website45sV3Web.GameLive do
   end
 
   def handle_event("toggle_score_overlay", _params, socket) do
-    {:noreply,
-     assign(socket, overlay_visible: !socket.assigns.overlay_visible, rules_visible: false)}
+    {:noreply, show_dialog(socket, :overlay_visible)}
   end
 
   def handle_event("toggle_rules_overlay", _params, socket) do
-    {:noreply,
-     assign(socket, rules_visible: !socket.assigns.rules_visible, overlay_visible: false)}
+    {:noreply, show_dialog(socket, :rules_visible)}
+  end
+
+  def handle_event("toggle_partners", _params, socket) do
+    {:noreply, show_dialog(socket, :partners_visible)}
   end
 
   def handle_event("close_game_dialog", _params, socket) do
-    {:noreply, assign(socket, overlay_visible: false, rules_visible: false)}
+    {:noreply,
+     assign(socket, overlay_visible: false, rules_visible: false, partners_visible: false)}
   end
+
+  # Trades places with whoever is at `position` in the next game's seats.
+  def handle_event("swap_seat", %{"position" => position}, socket)
+      when position in ["0", "1", "2", "3"] do
+    %{game_id: game_id, user_id: user_id} = socket.assigns
+
+    if RateLimiter.check_seat_move(user_id) == :ok,
+      do: GameController.swap_seat(game_id, user_id, String.to_integer(position))
+
+    {:noreply, socket}
+  end
+
+  def handle_event("swap_seat", _params, socket), do: {:noreply, socket}
 
   # A submit is dispatched asynchronously. Fetching from the same process
   # after it gives the browser the authoritative result, including rejection.
   def handle_event("refresh_hand", _params, socket) do
     with [{pid, _}] <- Registry.lookup(Website45sV3.Registry, socket.assigns.game_id),
-         {:ok, state} <- GameController.get_player_view(pid, socket.assigns.user_id) do
+         {:ok, state} <- player_view(pid, socket.assigns.user_id) do
       {:noreply, assign_game_state(socket, state)}
     else
       _ -> {:noreply, redirect(socket, to: ~p"/play")}
@@ -265,6 +311,26 @@ defmodule Website45sV3Web.GameLive do
   # A private table's players go back to one shared lobby for another game.
   def handle_event("play_again", _params, socket) do
     {:noreply, leave_table(socket, rematch_path(socket) || ~p"/play", "play_again")}
+  end
+
+  # Another player's tap can start the next game first: this page's
+  # redirect to it may still be on its way when the old game is gone.
+  def handle_event("next_game", _params, socket) do
+    %{game_id: game_id, user_id: user_id} = socket.assigns
+
+    case GameController.dispatch(game_id, {:next_game, user_id}) do
+      :ok ->
+        {:noreply, socket}
+
+      {:error, :game_not_found} ->
+        case ActiveGames.find_game(user_id) do
+          next when is_binary(next) and next != game_id ->
+            {:noreply, push_navigate(socket, to: ~p"/game/#{next}")}
+
+          _ ->
+            {:noreply, game_gone(socket)}
+        end
+    end
   end
 
   def handle_event("resume_control", _params, socket) do
@@ -287,17 +353,33 @@ defmodule Website45sV3Web.GameLive do
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
+  # One dialog at a time; its own button closes it again.
+  defp show_dialog(socket, key) do
+    shown = !socket.assigns[key]
+
+    assign(socket,
+      overlay_visible: key == :overlay_visible and shown,
+      rules_visible: key == :rules_visible and shown,
+      partners_visible: key == :partners_visible and shown
+    )
+  end
+
+  # No longer than the longest card, `"13_diamonds"`.
+  defp card_string?(value), do: is_binary(value) and byte_size(value) <= 11
+
   # The lobby pages are in another live_session, so every way back from the
   # table is a full `redirect`: `push_navigate` would log a warning and fall
   # back to the same page reload.
   #
   # Leaving for good: free this session for new games. If the game process
   # is still running (final scoring screen), a bot owns the seat from here.
-  # The dispatch is async, so also clear the seat record synchronously —
-  # the lobby we're navigating to must not show a rejoin banner.
+  # The seat is given up before the redirect: the lobby we're navigating to
+  # must not show a rejoin banner, and a table that started its next game
+  # at this moment must not keep the player in it.
   defp leave_table(socket, path, from) do
-    socket = dispatch_game(socket, {:abandon_game, socket.assigns.user_id})
-    ActiveGames.remove_player(socket.assigns.user_id)
+    %{game_id: game_id, user_id: user_id, game_state: game_state} = socket.assigns
+    GameController.leave(game_id, user_id, game_state[:rematch_id])
+    ActiveGames.remove_player(user_id, game_id)
 
     SiteTracking.track(socket, "abandon", %{
       game_name: socket.assigns.game_id,
@@ -429,6 +511,7 @@ defmodule Website45sV3Web.GameLive do
       assigns
       |> assign(:teams, team_summary(assigns))
       |> assign(:in_hand, assigns.game_state.phase in [:bidding, :discard, :playing])
+      |> assign(:partners, assigns.partners_visible && next_seats(assigns))
 
     ~H"""
     <div
@@ -533,7 +616,7 @@ defmodule Website45sV3Web.GameLive do
       </div>
     </div>
 
-    <%= if @overlay_visible or @rules_visible do %>
+    <%= if @overlay_visible or @rules_visible or @partners do %>
       <dialog
         id="game-dialog"
         class="score-overlay"
@@ -545,7 +628,7 @@ defmodule Website45sV3Web.GameLive do
         <div class="dialog-backdrop" phx-click="close_game_dialog" aria-hidden="true"></div>
         <section class="game-dialog-panel">
           <header class="dialog-header">
-            <h2 id="game-dialog-title">{if @rules_visible, do: "Quick rules", else: "Scores"}</h2>
+            <h2 id="game-dialog-title">{dialog_title(assigns)}</h2>
             <button
               id="close-score-overlay"
               type="button"
@@ -575,12 +658,79 @@ defmodule Website45sV3Web.GameLive do
                 <a href="/learn" target="_blank" rel="noopener">Full rules ↗</a>
               </div>
             <% else %>
-              {render_scoring(Map.put(assigns, :in_dialog, true))}
+              <%= if @partners do %>
+                <.partner_seats seats={@partners} />
+              <% else %>
+                {render_scoring(Map.put(assigns, :in_dialog, true))}
+              <% end %>
             <% end %>
           </div>
         </section>
       </dialog>
     <% end %>
+    """
+  end
+
+  defp dialog_title(%{rules_visible: true}), do: "Quick rules"
+  defp dialog_title(%{partners: [_ | _]}), do: "Partners"
+  defp dialog_title(_assigns), do: "Scores"
+
+  # The next game's seats at a private table waiting for it, which a
+  # player still at the table may rearrange; nil anywhere else.
+  defp next_seats(%{game_state: state}) do
+    with [_ | _] = seats <- state[:next_seats],
+         true <- state[:table_open] == true and not state[:abandoned] do
+      seats
+    else
+      _ -> nil
+    end
+  end
+
+  # The viewer's partner in the next game, when it is not this game's.
+  defp next_partner(assigns) do
+    with [_ | _] = seats <- next_seats(assigns),
+         position when is_integer(position) <- Enum.find_index(seats, & &1.you),
+         me = Enum.at(seats, position).seat,
+         partner = Enum.at(seats, rem(position + 2, 4)),
+         true <- partner.seat != rem(me + 2, 4) do
+      partner.joining || partner.name
+    else
+      _ -> nil
+    end
+  end
+
+  attr :seats, :list, required: true
+
+  # The next game's seats as its two pairs of partners. Tapping another
+  # seat trades places with it.
+  defp partner_seats(assigns) do
+    pairs =
+      for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(assigns.seats, &1)})
+
+    assigns = assign(assigns, :pairs, pairs)
+
+    ~H"""
+    <div id="partner-seats" class="table-seats partner-seats">
+      <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
+        <%= for {position, seat} <- pair do %>
+          <div :if={seat.you} id={"partner-seat-#{position}"} class="player-card seat-mine">
+            <p>You</p>
+          </div>
+          <button
+            :if={!seat.you}
+            id={"partner-seat-#{position}"}
+            type="button"
+            class="player-card"
+            phx-click="swap_seat"
+            phx-value-position={position}
+          >
+            <p>{seat.joining || seat.name}</p>
+            <p :if={seat.bot} class="player-card-note">bot</p>
+          </button>
+        <% end %>
+      </div>
+      <span class="seat-vs" aria-hidden="true">vs</span>
+    </div>
     """
   end
 
@@ -1129,6 +1279,7 @@ defmodule Website45sV3Web.GameLive do
         players = Enum.map(seats, &Enum.at(state.player_ids, &1))
 
         %{
+          team: key,
           players: players,
           names: Enum.map_join(players, ", ", &state.player_map[&1]),
           score: state.team_scores[key],
@@ -1154,8 +1305,16 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:rows, rows)
       |> assign(:in_dialog, Map.get(assigns, :in_dialog, false))
       |> assign(:rematch, assigns.game_state[:rematch_id] != nil)
+      |> assign(:table_open, assigns.game_state[:table_open] == true)
+      |> assign(:games, games_won(assigns, teams))
+      |> assign(:joining, assigns.game_state[:joining] || [])
+      |> assign(:partner, next_partner(assigns))
+      |> assign(:partners_button, next_seats(assigns) != nil)
+      |> assign(:table_id, assigns.game_state[:table_id])
       |> then(fn a ->
-        assign(a, :seconds, if(a.in_dialog, do: nil, else: countdown_seconds(a.game_state.phase)))
+        waiting = a.table_open and a.game_state.phase == :final_scoring
+        counted = not a.in_dialog and not waiting
+        assign(a, :seconds, if(counted, do: countdown_seconds(a.game_state.phase), else: nil))
       end)
 
     ~H"""
@@ -1187,13 +1346,52 @@ defmodule Website45sV3Web.GameLive do
           </tbody>
         </table>
       </div>
+      <p
+        :if={@games && (@in_dialog or @game_state.phase == :final_scoring)}
+        class="table-tally"
+      >
+        Games: You <strong>{elem(@games, 0)}</strong> · Them <strong>{elem(@games, 1)}</strong>
+      </p>
+      <p
+        :if={@joining != [] && (@in_dialog or @game_state.phase == :final_scoring)}
+        id={if @in_dialog, do: "scores-table-joining", else: "table-joining"}
+        class="table-tally"
+      >
+        Next game: {Enum.map_join(@joining, ", ", &"#{&1.name} for #{&1.seat}")}
+      </p>
+      <p :if={@partner && not @in_dialog} id="next-partner" class="table-tally">
+        Next game partner: {@partner}
+      </p>
+      <button
+        :if={@in_dialog and @table_open and @table_id}
+        id="copy-table-link"
+        type="button"
+        class="blue-button pass-button"
+        phx-hook="CopyPageLink"
+        phx-update="ignore"
+        data-url={url(~p"/play/private/#{@table_id}")}
+      >Copy table link</button>
       <p :if={@seconds} class="game-hint">
         {if @game_state.phase == :final_scoring, do: "Leaving in", else: "Next hand in"}
         <span id="scoring-countdown" phx-hook="ScoringCountdown" data-seconds={@seconds}>{@seconds}</span>s
       </p>
       <div :if={@game_state.phase == :final_scoring and not @in_dialog} class="final-actions">
         <button
-          :if={@rematch}
+          :if={@table_open}
+          id="next-game-button"
+          type="button"
+          class="blue-button"
+          phx-click="next_game"
+        >Next game</button>
+        <button
+          :if={@partners_button}
+          id="partners-button"
+          type="button"
+          class="blue-button pass-button"
+          phx-click="toggle_partners"
+        >Partners</button>
+        <button
+          :if={@rematch and not @table_open}
           id="play-again-button"
           type="button"
           class="blue-button"
@@ -1207,6 +1405,17 @@ defmodule Website45sV3Web.GameLive do
       </div>
     </div>
     """
+  end
+
+  # Games won at a private table, `{yours, theirs}`, once one is decided.
+  defp games_won(assigns, teams) do
+    with %{team1: one, team2: two} when one + two > 0 <- assigns.game_state[:tally],
+         true <- assigns.game_state[:rematch_id] != nil do
+      mine = if teams.you.team == :team1, do: one, else: two
+      {mine, one + two - mine}
+    else
+      _ -> nil
+    end
   end
 
   attr :entry, :string, default: nil
@@ -1295,10 +1504,14 @@ defmodule Website45sV3Web.GameLive do
         socket
 
       {:error, :game_not_found} ->
-        socket
-        |> put_flash(:error, "Game no longer exists.")
-        |> redirect(to: ~p"/play")
+        game_gone(socket)
     end
+  end
+
+  defp game_gone(socket) do
+    socket
+    |> put_flash(:error, "Game no longer exists.")
+    |> redirect(to: ~p"/play")
   end
 
   defp card_dom_value(%Card{} = card), do: Card.encode(card)

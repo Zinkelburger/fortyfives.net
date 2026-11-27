@@ -10,8 +10,12 @@ backgrounded browser within seconds.
   3. The creator comes back and still has the seat.
   4. A third player taps "Add a bot" without joining first: they are seated
      and the bot fills the table, so the game starts with all three in it.
-  5. A second table fills while its creator is away; reopening the link
-     takes the creator straight into the game.
+  5. At a second table a friend taps the open seat across from the creator
+     and is shown as their partner.
+  6. That table fills while its creator is away; reopening the link takes
+     the creator straight into the game.
+  7. A latecomer opens the link of the table, now playing, and takes a
+     bot's seat for its next game.
 
 Usage: CHROMEDRIVER=... python python/private_table_check.py --url http://localhost:4010
 """
@@ -69,6 +73,14 @@ def cards(driver):
         (card.find_element(By.CSS_SELECTOR, "p").text, "player-card-away" in card.get_attribute("class"))
         for card in driver.find_elements(By.CSS_SELECTOR, ".player-card")
     ]
+
+
+def pairs(driver):
+    """The names in each pair of partners' seats; an open seat reads "Sit"."""
+    return driver.execute_script(
+        "return [...document.querySelectorAll('.seat-pair')].map(pair =>"
+        " [...pair.children].map(seat => seat.innerText.trim().split('\\n')[0]))"
+    )
 
 
 def seats(driver):
@@ -160,8 +172,14 @@ def run(url: str, out: Path):
 
         friend2.get(link2)
         connected(friend2)
-        tap(friend2, "#join-queue-button")
+        tap(friend2, "#seat-2")
         until(friend2, lambda d: seats(d) == "2/4", "the friend's seat")
+        check(
+            "the open seat across from the creator makes them partners",
+            pairs(friend2) == [["Anonymous1", "Anonymous2"], ["Sit", "Sit"]],
+            str(pairs(friend2)),
+        )
+        friend2.save_screenshot(str(out / "5-partners.png"))
         tap(friend2, "#add-bot-button")
         until(friend2, lambda d: "/game/" in d.current_url or seats(d) == "3/4", "the first bot")
         tap(friend2, "#add-bot-button")
@@ -169,7 +187,24 @@ def run(url: str, out: Path):
 
         creator2.get(link2)
         check("reopening the link of a started table lands in the game", in_game(creator2) == game, creator2.current_url)
-        creator2.save_screenshot(str(out / "5-creator-lands-in-game.png"))
+        creator2.save_screenshot(str(out / "6-creator-lands-in-game.png"))
+
+        late = player()
+        late.get(link2)
+        connected(late)
+        check(
+            "a latecomer finds the table playing, its bots' seats open",
+            pairs(late) == [["Anonymous1", "Anonymous2"], ["Sit", "Sit"]],
+            str(pairs(late)),
+        )
+        tap(late, "#seat-1")
+        until(late, lambda d: present(d, "#leave-queue-button"), "the latecomer's seat")
+        check(
+            "the latecomer has a bot's seat for the next game",
+            pairs(late) == [["Anonymous1", "Anonymous2"], ["Anonymous3", "Sit"]],
+            str(pairs(late)),
+        )
+        late.save_screenshot(str(out / "7-latecomer.png"))
     finally:
         for driver in drivers:
             driver.quit()

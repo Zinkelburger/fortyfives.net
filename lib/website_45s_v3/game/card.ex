@@ -52,9 +52,11 @@ defmodule Website45sV3.Game.Card do
   Parses a `"value_suit"` string (e.g. `"10_hearts"`) into a card.
 
   Returns `{:ok, card}` or `:error`. Never raises, so it is safe to call on
-  untrusted client input.
+  untrusted client input: nothing longer than the longest card string
+  (`"13_diamonds"`) is looked at, because `Integer.parse/1` raises on a
+  number of millions of digits.
   """
-  def parse(card_string) when is_binary(card_string) do
+  def parse(card_string) when is_binary(card_string) and byte_size(card_string) <= 11 do
     with [value_str, suit_str] <- String.split(card_string, "_"),
          {value, ""} when value in 1..13 <- Integer.parse(value_str),
          {:ok, suit} <- Map.fetch(@suit_atoms, suit_str) do

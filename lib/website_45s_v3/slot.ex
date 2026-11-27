@@ -96,8 +96,9 @@ defmodule Website45sV3.Slot do
 
   @doc """
   Signs where a player was in the lobby: `%{user: id, lobby: nil | id,
-  owner: id, join: boolean, bots: count}`. The other slot reads it with
-  `verify_handoff/2` when the reloaded page arrives there.
+  join: boolean, bots: count, seat: nil | 0..3, bot_seats: [0..3]}`, the
+  seats being theirs and their bots' at a private table. The other slot
+  reads it with `verify_handoff/2` when the reloaded page arrives there.
   """
   def handoff_token(%{user: _, lobby: _, join: _, bots: _} = handoff) do
     Phoenix.Token.sign(Website45sV3Web.Endpoint, @handoff_salt, handoff)

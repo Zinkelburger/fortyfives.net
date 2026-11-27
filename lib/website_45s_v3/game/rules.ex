@@ -40,11 +40,14 @@ defmodule Website45sV3.Game.Rules do
 
   Everyone must outbid the current high bid, except the dealer who bids
   last and may "hold": take the contract at the current high bid without
-  raising it.
+  raising it. A bagged dealer can only bid 15.
   """
   def valid_bid?(bid, suit, highest_bid, bagged?, dealer? \\ false)
 
   def valid_bid?(0, :pass, _highest_bid, bagged?, _dealer?), do: not bagged?
+
+  # A bagged dealer takes it for 15.
+  def valid_bid?(bid, suit, _highest_bid, true, _dealer?), do: bid == 15 and suit in @suits
 
   def valid_bid?(bid, suit, highest_bid, _bagged?, dealer?)
       when bid in @bid_values and suit in @suits do

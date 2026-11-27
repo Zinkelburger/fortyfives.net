@@ -6,11 +6,13 @@ defmodule Website45sV3Web.GameLiveTest do
   import Phoenix.LiveViewTest
 
   alias Ecto.Adapters.SQL.Sandbox
+  alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameSupervisor
   alias Website45sV3.Game.PrivateQueueManager
+  alias Website45sV3.Security.RateLimiter
 
   defp unique(prefix), do: prefix <> Integer.to_string(System.unique_integer([:positive]))
 
@@ -50,6 +52,38 @@ defmodule Website45sV3Web.GameLiveTest do
         Process.sleep(10)
         wait_until(fun, tries - 1)
     end
+  end
+
+  # Makes the game a private table's and ends it: the player's team lost
+  # this one and has won one game of three at the table.
+  defp finish_private_table(pid, table \\ %{}) do
+    send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", table})
+
+    :sys.replace_state(pid, fn state ->
+      %{
+        state
+        | phase: :final_scoring,
+          winning_team: :team2,
+          tally: %{team1: 1, team2: 2},
+          team_scores: %{team1: 40, team2: 125},
+          team_1_history: ["40 -20"],
+          team_2_history: ["125 +25"]
+      }
+    end)
+  end
+
+  defp kill_game(game_name) do
+    case Registry.lookup(Website45sV3.Registry, game_name) do
+      [{pid, _}] -> Process.exit(pid, :kill)
+      [] -> :ok
+    end
+  end
+
+  # Whether `player_id`'s GameController.leave/3 call waits in the game's
+  # mailbox.
+  defp leave_queued?(pid, player_id) do
+    {:messages, messages} = Process.info(pid, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, {:leave, ^player_id, _}}, &1))
   end
 
   # Bids through to the discard phase: the first bidder takes 15 hearts.
@@ -152,6 +186,34 @@ defmodule Website45sV3Web.GameLiveTest do
       assert {:error, {:redirect, %{to: "/play"}}} =
                conn |> anon_conn(unique("glt_user_")) |> live(~p"/game/nope")
     end
+
+    test "a player whose seat record names a game that does not seat them goes to the lobby",
+         %{conn: conn} do
+      {game_name, pid} = start_game(unique("glt_user_"))
+      stranger = unique("stranger_")
+      :ok = ActiveGames.register_game(pid, game_name, [stranger])
+
+      assert {:error, {:redirect, %{to: "/play"}}} =
+               conn |> anon_conn(stranger) |> live(~p"/game/#{game_name}")
+    end
+
+    test "a game that ends as the page asks for the player's view sends the player on",
+         %{conn: conn} do
+      game_name = unique("glt_game_")
+      test = self()
+
+      # Found in the registry, gone by the time it is asked.
+      spawn(fn ->
+        Registry.register(Website45sV3.Registry, game_name, [])
+        send(test, :registered)
+        receive do: ({:"$gen_call", _from, _request} -> exit(:normal))
+      end)
+
+      assert_receive :registered
+
+      assert {:error, {:redirect, %{to: "/play"}}} =
+               conn |> anon_conn(unique("glt_user_")) |> live(~p"/game/#{game_name}")
+    end
   end
 
   describe "events" do
@@ -183,6 +245,44 @@ defmodule Website45sV3Web.GameLiveTest do
 
       assert render(view) =~ ~s(id="game-container")
       assert Process.alive?(view.pid)
+    end
+
+    test "a view of another game is not shown", %{conn: conn} do
+      user = unique("glt_user_")
+      {game_name, pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      # From a table the player left with this page still open.
+      {:ok, other} = GameController.get_player_view(pid, user)
+      send(view.pid, {:update_state, %{other | game_name: "a_game_they_left", phase: :discard}})
+
+      assert render(view) =~ ~s(data-phase="Bidding")
+    end
+
+    test "a move to another table is ignored before the final scores", %{conn: conn} do
+      user = unique("glt_user_")
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      send(view.pid, {:redirect, "/game/another_table"})
+
+      assert render(view) =~ ~s(data-phase="Bidding")
+    end
+
+    test "a card string longer than any card never reaches the game", %{conn: conn} do
+      user = unique("glt_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_discard(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      :erlang.trace(pid, true, [:receive])
+      huge = String.duplicate("9", 1_600_000) <> "_hearts"
+      render_hook(view, "confirm_discard", %{"cards" => [huge]})
+      state = GameController.get_game_state(pid)
+      :erlang.trace(pid, false, [:receive])
+
+      refute_received {:trace, ^pid, :receive, {:confirm_discard, _, _}}
+      refute user in state.received_discards_from
     end
   end
 
@@ -711,7 +811,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ "Tricks: You 0 · Them 1"
     end
 
-    test "a private table can play again in one shared lobby", %{conn: conn} do
+    test "a private table left waiting sends its players to one shared lobby", %{conn: conn} do
       user = unique("info_user_")
       {game_name, pid} = start_game(user)
       rematch_id = Ecto.UUID.generate()
@@ -738,11 +838,394 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ "Your team wins!"
       assert html =~ "−20"
 
-      assert {:error, {:redirect, %{to: to}}} =
-               view |> element("#play-again-button") |> render_click()
-
-      assert to == "/play/private/#{rematch_id}"
+      # Nobody started a next game before the table gave up waiting.
+      send(pid, :terminate_game)
+      assert_redirect(view, "/play/private/#{rematch_id}")
       assert PrivateQueueManager.queue_exists?(rematch_id)
+    end
+
+    test "a private table plays its next game with the same seats", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234"})
+
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | phase: :final_scoring,
+            winning_team: :team2,
+            tally: %{team1: 1, team2: 2},
+            team_scores: %{team1: 40, team2: 125},
+            team_1_history: ["40 -20"],
+            team_2_history: ["125 +25"]
+        }
+      end)
+
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert html =~ "Opponents win"
+      # Games won at this table, the player's team first.
+      assert view |> element(".table-tally") |> render() =~ ~r/Games.*>1<.*>2</s
+      refute has_element?(view, "#play-again-button")
+      refute has_element?(view, "#scoring-countdown")
+
+      view |> element("#next-game-button") |> render_click()
+      {path, _flash} = assert_redirect(view)
+      assert "/game/" <> next = path
+      assert next != game_name
+      [{next_pid, _}] = Registry.lookup(Website45sV3.Registry, next)
+      on_exit(fn -> if Process.alive?(next_pid), do: Process.exit(next_pid, :kill) end)
+
+      # A page still open on the finished game follows its player there.
+      assert {:error, {:redirect, %{to: ^path}}} =
+               conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(path)
+      view |> element("#open-scores") |> render_click()
+      assert view |> element(".table-tally") |> render() =~ ~r/Games.*>1<.*>2</s
+      refute has_element?(view, "#next-game-button")
+    end
+
+    test "a finished private table shows who sits down for its next game", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      table = %{id: Ecto.UUID.generate()}
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", table})
+      :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      refute has_element?(view, "#table-joining")
+
+      # Cat left the table; Mary opened its link and took the seat.
+      cat = Enum.at(GameController.get_game_state(pid).player_ids, 3)
+      send(pid, {:abandon_game, cat})
+      :ok = GameController.claim_seat(pid, 3, {"Mary", unique("late_")})
+
+      assert view |> element("#table-joining") |> render() =~ "Next game: Mary for Cat"
+    end
+
+    test "the Next game line has its own id in the Scores dialog", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid, %{id: Ecto.UUID.generate()})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      cat = Enum.at(GameController.get_game_state(pid).player_ids, 3)
+      send(pid, {:abandon_game, cat})
+      :ok = GameController.claim_seat(pid, 3, {"Mary", unique("late_")})
+      view |> element("#open-scores") |> render_click()
+
+      # `element/2` refuses a selector that matches twice.
+      assert view |> element("#table-joining") |> render() =~ "Next game: Mary for Cat"
+      assert view |> element("#scores-table-joining") |> render() =~ "Next game: Mary for Cat"
+    end
+
+    test "Partners is offered only at a private table waiting for its next game",
+         %{conn: conn} do
+      user = unique("table_user_")
+
+      # A public game's final scores.
+      {game_name, pid} = start_game(user)
+      :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      refute has_element?(view, "#partners-button")
+      render_click(view, "toggle_partners")
+      refute has_element?(view, "#game-dialog")
+
+      # A private table still playing.
+      {game_name, pid} = start_game(user)
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{}})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      refute has_element?(view, "#partners-button")
+
+      # Once it has finished.
+      finish_private_table(pid)
+      GameController.get_game_state(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert has_element?(view, ".final-actions #partners-button", "Partners")
+      view |> element("#partners-button") |> render_click()
+      assert has_element?(view, "#game-dialog-title", "Partners")
+
+      # Two pairs of partners: your own seat is marked, the others are buttons.
+      assert has_element?(view, "#partner-seat-0.seat-mine", "You")
+      refute has_element?(view, "button#partner-seat-0")
+
+      for {position, name} <- [{1, "Ann"}, {2, "Ben"}, {3, "Cat"}],
+          do: assert(has_element?(view, "button#partner-seat-#{position}", name))
+
+      assert view |> element("#partner-seats .seat-pair:first-child") |> render() =~ "Ben"
+
+      # The slot drains: no next game here, so no partners for it.
+      wait_until(fn -> user in GameController.get_game_state(pid).active_players end)
+      :persistent_term.put({Website45sV3.Slot, :draining}, true)
+      on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)
+      send(pid, :slot_draining)
+      GameController.get_game_state(pid)
+
+      refute has_element?(view, "#game-dialog")
+      refute has_element?(view, "#partners-button")
+    end
+
+    test "a seat tapped in Partners trades places, on every page at the table", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      ann = Enum.at(GameController.get_game_state(pid).player_ids, 1)
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
+      ann_view |> element("#partners-button") |> render_click()
+      refute has_element?(view, "#next-partner")
+      refute has_element?(ann_view, "#next-partner")
+
+      view |> element("#partners-button") |> render_click()
+      view |> element("button#partner-seat-1") |> render_click()
+      GameController.get_game_state(pid)
+
+      # Ann's dialog stayed open and shows her in the first place, across
+      # from Ben; the player is across from Cat.
+      assert has_element?(ann_view, "#partner-seat-0.seat-mine", "You")
+      assert has_element?(ann_view, "button#partner-seat-1", "Me")
+      assert has_element?(view, "#partner-seat-1.seat-mine", "You")
+      assert has_element?(view, "#game-dialog-title", "Partners")
+
+      view |> element("#close-score-overlay") |> render_click()
+      assert view |> element("#next-partner") |> render() =~ "Next game partner: Cat"
+      render_click(ann_view, "close_game_dialog")
+      assert ann_view |> element("#next-partner") |> render() =~ "Next game partner: Ben"
+
+      # Back as they were: no line.
+      view |> element("#partners-button") |> render_click()
+      view |> element("button#partner-seat-0") |> render_click()
+      GameController.get_game_state(pid)
+      refute has_element?(view, "#next-partner")
+
+      view |> element("#next-game-button") |> render_click()
+      {"/game/" <> next, _flash} = assert_redirect(view)
+      on_exit(fn -> kill_game(next) end)
+    end
+
+    test "trading places is limited like moving seats in the lobby", %{conn: conn} do
+      limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, limits) end)
+      RateLimiter.reset()
+
+      Application.put_env(
+        :website_45s_v3,
+        :security_rate_limits,
+        Keyword.put(limits, :seats, max_player: 1)
+      )
+
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      render_click(view, "swap_seat", %{"position" => "1"})
+      render_click(view, "swap_seat", %{"position" => "3"})
+      render_click(view, "swap_seat", %{"position" => "nope"})
+      assert GameController.get_game_state(pid).next_order == [1, 0, 2, 3]
+    end
+
+    test "a private table's Scores dialog copies the table's link", %{conn: conn} do
+      user = unique("table_user_")
+      table_id = Ecto.UUID.generate()
+      link = Website45sV3Web.Endpoint.url() <> "/play/private/#{table_id}"
+
+      # While its game is played, and at its final scores.
+      {game_name, pid} = start_game(user)
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{id: table_id}})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      refute has_element?(view, "#copy-table-link")
+      view |> element("#open-scores") |> render_click()
+
+      assert has_element?(
+               view,
+               ~s(#game-dialog #copy-table-link[phx-hook=CopyPageLink][data-url="#{link}"]),
+               "Copy table link"
+             )
+
+      finish_private_table(pid, %{id: table_id})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      refute has_element?(view, "#copy-table-link")
+      view |> element("#open-scores") |> render_click()
+      assert has_element?(view, ~s(#game-dialog #copy-table-link[data-url="#{link}"]))
+
+      # Not at a public game.
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      view |> element("#open-scores") |> render_click()
+      refute has_element?(view, "#copy-table-link")
+    end
+
+    test "a draining slot's table link is not offered", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid, %{id: Ecto.UUID.generate()})
+      :persistent_term.put({Website45sV3.Slot, :draining}, true)
+      on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      view |> element("#open-scores") |> render_click()
+      assert has_element?(view, "#game-dialog")
+      refute has_element?(view, "#copy-table-link")
+    end
+
+    test "Next game tapped just after another player's goes to the next game", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      # The table has moved on and the old game is gone; the redirect to the
+      # next one has not reached this page yet.
+      {next, _next_pid} = start_game(user)
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+      wait_until(fn -> Registry.lookup(Website45sV3.Registry, game_name) == [] end)
+
+      render_click(view, "next_game")
+      assert {path, flash} = assert_redirect(view)
+      assert path == "/game/#{next}"
+      assert flash == %{}
+    end
+
+    test "the Games tally puts the player's own team first on team 2", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      ann = Enum.at(GameController.get_game_state(pid).player_ids, 1)
+
+      {:ok, view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+
+      assert view |> element(".table-tally") |> render() =~
+               "Games: You <strong>2</strong> · Them <strong>1</strong>"
+    end
+
+    test "a public game's final scores have no Next game and no Games tally", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+
+      :sys.replace_state(pid, fn state ->
+        %{state | phase: :final_scoring, winning_team: :team1, tally: %{team1: 1, team2: 0}}
+      end)
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      assert has_element?(view, "button[phx-click=exit_game]", "Back to lobby")
+      refute has_element?(view, "#next-game-button")
+      refute has_element?(view, ".table-tally")
+    end
+
+    test "every page at the table follows to the next game", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      ann = Enum.at(GameController.get_game_state(pid).player_ids, 1)
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {:ok, second_tab, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+
+      view |> element("#next-game-button") |> render_click()
+      {"/game/" <> next = path, _flash} = assert_redirect(view)
+      on_exit(fn -> kill_game(next) end)
+
+      assert {^path, _flash} = assert_redirect(second_tab)
+      assert {^path, _flash} = assert_redirect(ann_view)
+    end
+
+    test "Back to lobby tapped as the next game starts gives up the seat in it", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      ann = Enum.at(GameController.get_game_state(pid).player_ids, 1)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      # The page's leave reaches the game just behind Ann's Next game: the
+      # game moves the table on and stops without answering it.
+      ref = Process.monitor(pid)
+      :sys.suspend(pid)
+      send(pid, {:next_game, ann})
+      tap = Task.async(fn -> render_click(view, "exit_game") end)
+      wait_until(fn -> leave_queued?(pid, user) end)
+      :sys.resume(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+      assert {:error, {:redirect, _}} = Task.await(tap)
+      next = ActiveGames.find_game(ann)
+      on_exit(fn -> kill_game(next) end)
+
+      [{next_pid, _}] = Registry.lookup(Website45sV3.Registry, next)
+      assert MapSet.member?(GameController.get_game_state(next_pid).abandoned_players, user)
+      assert ActiveGames.find_game(user) == nil
+    end
+
+    test "a slot draining under a waiting table offers Play again and counts down",
+         %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert has_element?(view, "#next-game-button")
+      wait_until(fn -> user in GameController.get_game_state(pid).active_players end)
+
+      :persistent_term.put({Website45sV3.Slot, :draining}, true)
+      on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)
+      send(pid, :slot_draining)
+      GameController.get_game_state(pid)
+
+      refute has_element?(view, "#next-game-button")
+      assert has_element?(view, "#play-again-button")
+      assert has_element?(view, "#scoring-countdown")
+    end
+
+    test "a seat a bot took is not shown as Bot playing at the final scores", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | phase: :final_scoring,
+            winning_team: :team1,
+            auto_play_players: MapSet.new([user])
+        }
+      end)
+
+      # The first render: joining the table would hand the seat back.
+      html = conn |> anon_conn(user) |> get(~p"/game/#{game_name}") |> html_response(200)
+      assert html =~ ~s(data-auto-playing="false")
+      refute html =~ "Bot playing"
+    end
+
+    test "a crash of another game does not take a player from this one", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      send(view.pid, {:game_crash, "a_game_they_left", :boom})
+
+      assert render(view) =~ ~s(data-phase="Bidding")
+    end
+
+    test "a crash of the player's own game sends them to the lobby", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      send(view.pid, {:game_crash, game_name, :boom})
+
+      assert_redirect(view, "/play")
+    end
+
+    test "the end of another game does not take a player from this one", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      send(view.pid, {:game_end, "a_game_they_left"})
+      assert render(view) =~ "game-container"
     end
   end
 end

@@ -31,6 +31,12 @@ defmodule Website45sV3.Game.CardTest do
       assert :error = Card.parse(123)
       assert :error = Card.parse(%{})
     end
+
+    test "rejects a string longer than any card without parsing its number" do
+      # Integer.parse/1 raises on a number this long.
+      assert :error = Card.parse(String.duplicate("9", 1_600_000) <> "_hearts")
+      assert :error = Card.parse("013_diamonds")
+    end
   end
 
   describe "less_than/4 trump ordering" do

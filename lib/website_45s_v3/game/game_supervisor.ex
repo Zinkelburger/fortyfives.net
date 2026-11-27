@@ -21,8 +21,11 @@ defmodule Website45sV3.Game.GameSupervisor do
     DynamicSupervisor.init(strategy: :one_for_one)
   end
 
-  def start_game(game_name, player_tuples) do
-    if game_count() >= max_games() do
+  # `replacing: true` is a private table's next game: the game that starts
+  # it stops as soon as it has, so the count does not grow and the cap does
+  # not apply.
+  def start_game(game_name, player_tuples, opts \\ []) do
+    if !opts[:replacing] and game_count() >= max_games() do
       {:error, :too_many_games}
     else
       DynamicSupervisor.start_child(

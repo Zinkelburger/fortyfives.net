@@ -3,6 +3,8 @@ defmodule Website45sV3.Game.QueueTest do
   # alongside other tests.
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.BotSupervisor
   alias Website45sV3.Game.GameController
@@ -78,6 +80,33 @@ defmodule Website45sV3.Game.QueueTest do
       true ->
         Process.sleep(10)
         wait_until(fun, tries - 1)
+    end
+  end
+
+  # Every game slot is taken until `capacity_back/0`.
+  defp at_game_cap do
+    previous = Application.get_env(:website_45s_v3, :max_concurrent_games)
+    Application.put_env(:website_45s_v3, :max_concurrent_games, 0)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:website_45s_v3, :max_concurrent_games, previous),
+        else: Application.delete_env(:website_45s_v3, :max_concurrent_games)
+    end)
+  end
+
+  defp capacity_back, do: Application.delete_env(:website_45s_v3, :max_concurrent_games)
+
+  defp kill_game_on_exit(game_name) do
+    [{game_pid, _}] = Registry.lookup(Website45sV3.Registry, game_name)
+    on_exit(fn -> Process.exit(game_pid, :kill) end)
+  end
+
+  defp flush_lobby_changes do
+    receive do
+      :lobby_changed -> flush_lobby_changes()
+    after
+      0 -> :ok
     end
   end
 
@@ -162,6 +191,62 @@ defmodule Website45sV3.Game.QueueTest do
       assert :ok = in_tab(tab_b, fn -> QueueStarter.release_player(user_id) end)
       assert QueueStarter.player_count() == before
       assert :not_queued = in_tab(tab_b, fn -> QueueStarter.release_player(user_id) end)
+    end
+
+    test "a full queue whose game could not start starts it once the server has room" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      players = for n <- 1..4, do: {"P#{n}", unique("queue_user_")}
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(hd(players), 1)}")
+      at_game_cap()
+
+      # Warned about once, not on every retry.
+      log =
+        capture_log(fn ->
+          for player <- players, do: :ok = QueueStarter.add_player(player)
+          refute_receive {:redirect, _}, 1_300
+        end)
+
+      assert length(String.split(log, "at its game cap")) == 2
+      assert QueueStarter.player_count() == 4
+
+      # Nobody else joins; a game somewhere ends.
+      capacity_back()
+
+      assert_receive {:redirect, "/game/" <> game_name}, 2_000
+      kill_game_on_exit(game_name)
+      assert QueueStarter.player_count() == 0
+    end
+
+    test "a player's bots leave the queue with them" do
+      on_exit(fn ->
+        for {_, pid, _, _} <- DynamicSupervisor.which_children(BotSupervisor),
+            is_pid(pid),
+            do: Process.exit(pid, :kill)
+      end)
+
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      ids = fn -> :sys.get_state(QueueStarter).players |> Enum.map(&elem(&1, 1)) end
+
+      # One player leaves.
+      leaver = unique("queue_user_")
+      {leaver_tab, :ok} = tab(fn -> QueueStarter.add_player({"Leaver", leaver}) end)
+      {:ok, bot} = BotSupervisor.start_bot("Bot1", leaver)
+      assert length(ids.()) == 2
+
+      ref = Process.monitor(bot)
+      assert :ok = in_tab(leaver_tab, fn -> QueueStarter.release_player(leaver) end)
+      assert ids.() == []
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}
+
+      # Another's page closes without leaving.
+      closer = unique("queue_user_")
+      {closer_tab, :ok} = tab(fn -> QueueStarter.add_player({"Closer", closer}) end)
+      {:ok, _bot} = BotSupervisor.start_bot("Bot1", closer)
+      assert length(ids.()) == 2
+
+      Process.exit(closer_tab, :kill)
+      wait_until(fn -> ids.() == [] end)
+      wait_until(fn -> BotSupervisor.bot_count() == 0 end)
     end
   end
 
@@ -479,6 +564,122 @@ defmodule Website45sV3.Game.QueueTest do
       # Bots follow the game's life: a killed game must not leak them.
       Process.exit(game_pid, :kill)
       wait_until(fn -> Enum.all?(bots, &(not Process.alive?(&1))) end)
+    end
+
+    test "players take the first open seat, or the open one they ask for" do
+      private_id = create_lobby()
+      [a, b, c] = for name <- ~w(A B C), do: {name, unique("user_")}
+      names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
+
+      :ok = PrivateQueueManager.add_player(private_id, a)
+      :ok = PrivateQueueManager.add_player(private_id, b, nil, seat: 2)
+      assert names.() == ["A", nil, "B", nil]
+
+      # A taken seat is not given away.
+      :ok = PrivateQueueManager.add_player(private_id, c, nil, seat: 2)
+      assert names.() == ["A", "C", "B", nil]
+    end
+
+    test "a seated player moves to an open seat, and everyone else stays put" do
+      private_id = create_lobby()
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "private_queue:#{private_id}")
+      [a, b, c] = for name <- ~w(A B C), do: {name, unique("user_")}
+      names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
+
+      for player <- [a, b, c], do: :ok = PrivateQueueManager.add_player(private_id, player)
+      assert names.() == ["A", "B", "C", nil]
+
+      assert {:error, :seat_not_open} = PrivateQueueManager.move_player(private_id, elem(a, 1), 1)
+      assert {:error, :seat_not_open} = PrivateQueueManager.move_player(private_id, elem(a, 1), 4)
+
+      assert {:error, :seat_not_open} =
+               PrivateQueueManager.move_player(private_id, unique("user_"), 3)
+
+      flush_lobby_changes()
+      assert :ok = PrivateQueueManager.move_player(private_id, elem(a, 1), 3)
+      assert_receive :lobby_changed
+      assert names.() == [nil, "B", "C", "A"]
+
+      # Leaving frees a seat without moving anyone.
+      :ok = PrivateQueueManager.remove_player(private_id, elem(b, 1))
+      assert names.() == [nil, nil, "C", "A"]
+    end
+
+    test "the seats decide the partners: 0 and 2 play 1 and 3" do
+      private_id = create_lobby()
+      [a, b, c, d] = for name <- ~w(A B C D), do: {name, unique("user_")}
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(a, 1)}")
+
+      # A and B, the first two to join, would be dealt against each other.
+      :ok = PrivateQueueManager.add_player(private_id, a)
+      :ok = PrivateQueueManager.add_player(private_id, b)
+      :ok = PrivateQueueManager.move_player(private_id, elem(b, 1), 2)
+      :ok = PrivateQueueManager.add_player(private_id, c, nil, seat: 3)
+      :ok = PrivateQueueManager.add_player(private_id, d)
+
+      assert_receive {:redirect, "/game/" <> game_name}, 2_000
+      [{game_pid, _}] = Registry.lookup(Website45sV3.Registry, game_name)
+      on_exit(fn -> Process.exit(game_pid, :kill) end)
+
+      assert GameController.get_game_state(game_pid).player_ids ==
+               Enum.map([a, d, b, c], &elem(&1, 1))
+    end
+
+    test "a seated player asking for another open seat moves to it" do
+      private_id = create_lobby()
+      user_id = unique("user_")
+
+      # The tab that sat down, then another tab of the same player.
+      {_tab_a, :ok} = tab(fn -> PrivateQueueManager.add_player(private_id, {"A", user_id}) end)
+
+      {_tab_b, :ok} =
+        tab(fn -> PrivateQueueManager.add_player(private_id, {"A", user_id}, nil, seat: 2) end)
+
+      assert Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.id)) ==
+               [nil, nil, user_id, nil]
+    end
+
+    test "players who would show the same name show the names the game deals them in as" do
+      private_id = create_lobby()
+      names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
+
+      :ok = PrivateQueueManager.add_player(private_id, {"Anonymous", unique("user_")})
+      assert names.() == ["Anonymous", nil, nil, nil]
+
+      :ok = PrivateQueueManager.add_player(private_id, {"Anonymous", unique("user_")})
+      :ok = PrivateQueueManager.add_player(private_id, {"Dana", unique("user_")})
+      assert names.() == ["Anonymous1", "Anonymous2", "Dana", nil]
+
+      assert Enum.map(PrivateQueueManager.queue_players(private_id), &elem(&1, 0)) ==
+               ["Anonymous1", "Anonymous2", "Dana"]
+    end
+
+    test "a full lobby whose game could not start refuses a fifth player and starts it once the server has room" do
+      private_id = create_lobby()
+      players = for n <- 1..4, do: {"P#{n}", unique("user_")}
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(hd(players), 1)}")
+      at_game_cap()
+
+      # Warned about once, not on every retry.
+      log =
+        capture_log(fn ->
+          for player <- players, do: :ok = PrivateQueueManager.add_player(private_id, player)
+          refute_receive {:redirect, _}, 1_300
+        end)
+
+      assert length(String.split(log, "at its game cap")) == 2
+      assert length(PrivateQueueManager.queue_players(private_id)) == 4
+
+      assert {:error, :table_full} =
+               PrivateQueueManager.add_player(private_id, {"P5", unique("user_")})
+
+      assert length(PrivateQueueManager.queue_players(private_id)) == 4
+
+      capacity_back()
+
+      assert_receive {:redirect, "/game/" <> game_name}, 2_000
+      kill_game_on_exit(game_name)
+      refute PrivateQueueManager.queue_exists?(private_id)
     end
 
     test "stale lobbies are swept and their players notified" do

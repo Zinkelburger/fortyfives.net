@@ -46,40 +46,77 @@ defmodule Website45sV3.Game.Matchmaking do
 
   A private table passes `rematch_id:`, the lobby its players can gather in
   again once the game is over, and `lobby:`, the tag of the lobby it started
-  from. `queue:` names the queue in the log line.
+  from. `queue:` names the queue in the log line. `table:` is what the game
+  is told about its table: the `id` its link opens and, for a table's next
+  game, what the game before it hands over (see `GameController`).
+  `replacing: true` marks that next game, which the game cap lets through
+  (see `GameSupervisor`). `retry: true` marks a start tried again after the
+  game cap refused it, so the refusal is not logged as a warning again.
   """
   def start_game(players, opts \\ []) do
     game_name = create_unique_game_name()
 
-    case GameController.start_game(game_name, players) do
-      {:ok, _pid} ->
-        {bots, humans} = Enum.split_with(players, fn {_name, id} -> bot_id?(id) end)
-        human_ids = Enum.map_join(humans, ", ", fn {_name, id} -> QueueHolders.short_id(id) end)
-        lobby = if opts[:lobby], do: " #{opts[:lobby]}", else: ""
+    with {:ok, game_pid} <-
+           GameController.start_game(game_name, players, Keyword.take(opts, [:replacing])),
+         :ok <- private_table(game_pid, opts) do
+      {bots, humans} = Enum.split_with(players, fn {_name, id} -> bot_id?(id) end)
+      human_ids = Enum.map_join(humans, ", ", fn {_name, id} -> QueueHolders.short_id(id) end)
+      lobby = if opts[:lobby], do: " #{opts[:lobby]}", else: ""
 
-        Logger.info(
-          "Game #{game_name} starting from the #{opts[:queue] || "public"} queue#{lobby}: " <>
-            "#{length(humans)} human(s) [#{human_ids}], #{length(bots)} bot(s)"
+      Logger.info(
+        "Game #{game_name} starting from the #{opts[:queue] || "public"} queue#{lobby}: " <>
+          "#{length(humans)} human(s) [#{human_ids}], #{length(bots)} bot(s)"
+      )
+
+      for {_name, user_id} <- players do
+        Phoenix.PubSub.broadcast(
+          Website45sV3.PubSub,
+          "user:#{user_id}",
+          {:redirect, "/game/#{game_name}"}
         )
+      end
 
-        # Sent before anyone is redirected, so every seat's first view has it.
-        if rematch_id = opts[:rematch_id] do
-          GameController.dispatch(game_name, {:private_table, rematch_id, opts[:lobby]})
-        end
-
-        for {_name, user_id} <- players do
-          Phoenix.PubSub.broadcast(
-            Website45sV3.PubSub,
-            "user:#{user_id}",
-            {:redirect, "/game/#{game_name}"}
-          )
-        end
-
-        :ok
+      :ok
+    else
+      # A full queue or lobby tries again every second while the server is
+      # at its game cap: warned about once, not every second.
+      {:error, :too_many_games} ->
+        level = if opts[:retry], do: :debug, else: :warning
+        Logger.log(level, "Game #{game_name} not started: the server is at its game cap")
+        {:error, :too_many_games}
 
       {:error, reason} ->
         Logger.error("Failed to start game #{game_name}: #{inspect(reason)}")
         {:error, reason}
+    end
+  end
+
+  # Before anyone is redirected, so every seat's first view has it and the
+  # table's link opens the game from the moment its lobby is gone. The caller
+  # is a lobby or the table's previous game, so a new game that crashes or
+  # hangs on it must not take the caller down: it is stopped instead, which
+  # frees the seats it registered (ActiveGames' monitor), and the start fails
+  # like any other.
+  defp private_table(game_pid, opts) do
+    if rematch_id = opts[:rematch_id] do
+      try do
+        GameController.private_table(game_pid, rematch_id, opts[:lobby], opts[:table] || %{})
+      catch
+        :exit, reason ->
+          stop_game(game_pid)
+          {:error, {:private_table, reason}}
+      end
+    else
+      :ok
+    end
+  end
+
+  defp stop_game(game_pid) do
+    ref = Process.monitor(game_pid)
+    Process.exit(game_pid, :kill)
+
+    receive do
+      {:DOWN, ^ref, :process, _pid, _reason} -> :ok
     end
   end
 

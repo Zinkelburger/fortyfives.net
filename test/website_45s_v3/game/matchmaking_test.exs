@@ -1,6 +1,9 @@
 defmodule Website45sV3.Game.MatchmakingTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
+  alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.Matchmaking
 
   describe "create_unique_game_name/0" do
@@ -25,6 +28,45 @@ defmodule Website45sV3.Game.MatchmakingTest do
       players = [{"Anonymous1", "a"}, {"Anonymous3", "b"}, {"Pat", "c"}]
       assert Matchmaking.assign_display_name("", players) == "Anonymous4"
       assert Matchmaking.assign_display_name("  ", players) == "Anonymous4"
+    end
+  end
+
+  describe "start_game/2 for a private table" do
+    # The lobby, or the table's previous game, is the caller: a new game
+    # that fails to take its table must not take the caller down with it.
+    test "a new game that fails to take its table is stopped and nobody is sent to it" do
+      players = for n <- 1..4, do: {"P#{n}", "mm_user_#{System.unique_integer([:positive])}"}
+      {_name, first} = hd(players)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{first}")
+
+      log =
+        capture_log(fn ->
+          # `away` must be a list: the new game crashes on this one.
+          assert {:error, {:private_table, _reason}} =
+                   Matchmaking.start_game(players,
+                     rematch_id: Ecto.UUID.generate(),
+                     queue: "private",
+                     table: %{away: :not_a_list}
+                   )
+        end)
+
+      assert log =~ "Failed to start game"
+      refute_received {:redirect, _}
+      wait_until(fn -> ActiveGames.find_game(first) == nil end)
+    end
+  end
+
+  defp wait_until(fun, tries \\ 200) do
+    cond do
+      fun.() ->
+        :ok
+
+      tries == 0 ->
+        flunk("condition never became true")
+
+      true ->
+        Process.sleep(10)
+        wait_until(fun, tries - 1)
     end
   end
 end

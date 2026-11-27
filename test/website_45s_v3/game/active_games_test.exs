@@ -53,10 +53,21 @@ defmodule Website45sV3.Game.ActiveGamesTest do
     [a, b] = [unique("ag_user_"), unique("ag_user_")]
 
     :ok = ActiveGames.register_game(fake_game_process(), game, [a, b])
-    :ok = ActiveGames.remove_player(a)
+    :ok = ActiveGames.remove_player(a, game)
 
     assert ActiveGames.find_game(a) == nil
     assert ActiveGames.find_game(b) == game
+  end
+
+  test "remove_player leaves a seat in another game alone" do
+    [old_game, new_game] = [unique("ag_game_"), unique("ag_game_")]
+    user = unique("ag_user_")
+
+    :ok = ActiveGames.register_game(fake_game_process(), old_game, [user])
+    :ok = ActiveGames.register_game(fake_game_process(), new_game, [user])
+    :ok = ActiveGames.remove_player(user, old_game)
+
+    assert ActiveGames.find_game(user) == new_game
   end
 
   test "a newer game's entry survives the old game's exit" do
@@ -68,7 +79,7 @@ defmodule Website45sV3.Game.ActiveGamesTest do
 
     :ok = ActiveGames.register_game(old_pid, old_game, [user, sentinel])
     # The user abandons the old game and is seated in a new one.
-    :ok = ActiveGames.remove_player(user)
+    :ok = ActiveGames.remove_player(user, old_game)
     :ok = ActiveGames.register_game(fake_game_process(), new_game, [user])
 
     Process.exit(old_pid, :kill)

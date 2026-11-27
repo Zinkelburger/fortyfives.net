@@ -25,10 +25,12 @@ defmodule Website45sV3.Game.GameController do
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
   alias Website45sV3.Game.GameSupervisor
+  alias Website45sV3.Game.Matchmaking
   alias Website45sV3.Game.Phase
   alias Website45sV3.Game.Rules
   alias Website45sV3.Game.State
   alias Website45sV3.Repo
+  alias Website45sV3.Slot
   alias Website45sV3Web.Presence
 
   # Delays and timeouts (milliseconds). Overridable through the
@@ -40,6 +42,9 @@ defmodule Website45sV3.Game.GameController do
     trick_transition: 2_000,
     scoring_display: 6_000,
     final_scoring_timeout: 60_000,
+    # How long a finished private table waits for a player to start its
+    # next game.
+    next_game_timeout: 3_600_000,
     game_max_lifetime: 7_200_000,
     all_bot_timeout: 300_000,
     unattended_timeout: 60_000,
@@ -57,8 +62,8 @@ defmodule Website45sV3.Game.GameController do
 
   ## Client API
 
-  def start_game(game_name, player_tuples) do
-    GameSupervisor.start_game(game_name, player_tuples)
+  def start_game(game_name, player_tuples, opts \\ []) do
+    GameSupervisor.start_game(game_name, player_tuples, opts)
   end
 
   def start_link({game_name, player_tuples}) do
@@ -85,6 +90,41 @@ defmodule Website45sV3.Game.GameController do
   end
 
   @doc """
+  Tells a new game it is a private table's (see the `:private_table`
+  message). A call, so the table's link opens this game by the time the
+  players are sent to it.
+  """
+  def private_table(pid, rematch_id, lobby, table),
+    do: GenServer.call(pid, {:private_table, rematch_id, lobby, table})
+
+  @doc """
+  The player gives up their seat in `game_name` for good (see the
+  `:abandon_game` message) and has done so when this returns.
+
+  A finished private table may have started its next game in the meantime,
+  with this player in their seat: `rematch_id`, which a table keeps from
+  game to game, finds that seat and gives it up instead.
+  """
+  def leave(game_name, player_id, rematch_id \\ nil) do
+    with :gone <- leave_seat(game_name, player_id, nil),
+         next when is_binary(next) and next != game_name and is_binary(rematch_id) <-
+           ActiveGames.find_game(player_id) do
+      leave_seat(next, player_id, rematch_id)
+    end
+
+    :ok
+  end
+
+  defp leave_seat(game_name, player_id, rematch_id) do
+    case Registry.lookup(Website45sV3.Registry, game_name) do
+      [{game_pid, _}] -> GenServer.call(game_pid, {:leave, player_id, rematch_id})
+      [] -> :gone
+    end
+  catch
+    :exit, _ -> :gone
+  end
+
+  @doc """
   The full internal state. For the lobby and tests; players get
   `get_player_view/2`.
   """
@@ -102,6 +142,46 @@ defmodule Website45sV3.Game.GameController do
   from the public queue.
   """
   def lobby(pid), do: GenServer.call(pid, :lobby)
+
+  @doc """
+  The running game of the private table whose link is lobby `id`, or `nil`.
+  """
+  def table_game(id) do
+    case Registry.lookup(Website45sV3.Registry, {:table, id}) do
+      [{game_pid, _}] -> game_pid
+      [] -> nil
+    end
+  end
+
+  @doc """
+  A private table as someone opening its link sees it: the four seats in
+  order, each `%{name:, open:, next:}`. An `open` seat is played by a bot
+  and can be claimed for the table's next game; `next` is the `{name, id}`
+  of the player who has claimed it. Changes are announced as
+  `:table_changed`, and the table closing as `:table_closed`, on
+  `table_topic/1`.
+  """
+  def table(pid), do: GenServer.call(pid, :table)
+
+  @doc """
+  Claims an open seat (0-3) for the table's next game, giving up any other
+  seat the player had claimed.
+  """
+  def claim_seat(pid, seat, {name, user_id}),
+    do: GenServer.call(pid, {:claim_seat, seat, {name, user_id}})
+
+  def unclaim_seat(pid, user_id), do: GenServer.call(pid, {:unclaim_seat, user_id})
+
+  @doc """
+  At a finished private table, `player_id` trades places with whoever is
+  at `position` (0-3) in the seat order of the table's next game, which
+  is how its players change partners. Ignored from anyone not seated at
+  the table and while a game is being played.
+  """
+  def swap_seat(game_name, player_id, position),
+    do: dispatch(game_name, {:swap_seat, player_id, position})
+
+  def table_topic(id), do: "table:#{id}"
 
   @doc """
   Builds the per-seat view broadcast to players: only their own hand and
@@ -135,6 +215,11 @@ defmodule Website45sV3.Game.GameController do
       bot_ids: MapSet.to_list(state.auto_play_players),
       deadline: idle_deadline(state, player_id),
       rematch_id: state.rematch_id,
+      tally: state.tally,
+      table_open: table_open?(state),
+      table_id: state.table_id,
+      joining: joining(state),
+      next_seats: next_seats(state, player_id),
       auto_playing: auto_playing?(state, player_id),
       abandoned: abandoned?(state, player_id)
     }
@@ -216,19 +301,34 @@ defmodule Website45sV3.Game.GameController do
             # The lobby a private table's players are offered for another
             # game (see Matchmaking.start_game/2); nil for public games.
             rematch_id: nil,
+            # Games each team has won at this table, this one included once
+            # it is decided. A private table carries it into its next game.
+            tally: %{team1: 0, team2: 0},
+            # Set once the players have been moved to the table's next game.
+            continued: false,
+            # The lobby id a private table's link opens, and the seats
+            # claimed through it for the next game: seat => {name, id}.
+            table_id: nil,
+            claims: %{},
+            # The next game's seat order, as this game's seats (0-3): its
+            # players change partners by trading places in it.
+            next_order: [0, 1, 2, 3],
             # "public" until a private lobby's start message says otherwise;
             # `lobby` is that lobby's tag (PrivateQueueManager.lobby_tag/1).
             queue: "public",
             lobby: nil,
             game_name: game_name,
-            # Humans whose page has connected to this table at least once.
-            seen_players: MapSet.new()
+            # Humans whose page has connected to this table at least once,
+            # and whether the others have had their time to (`:no_show_check`).
+            seen_players: MapSet.new(),
+            no_show_checked: false
           })
           |> Map.merge(GameEvents.init())
           |> State.new()
           |> log_deal()
 
         Phoenix.PubSub.subscribe(Website45sV3.PubSub, game_name)
+        Phoenix.PubSub.subscribe(Website45sV3.PubSub, Slot.topic())
         # Register before any player is redirected, so the lobby can always
         # answer "which game is this user in?". Cleaned up by ActiveGames'
         # monitor when this process exits.
@@ -324,17 +424,24 @@ defmodule Website45sV3.Game.GameController do
     Enum.all?(state.player_ids, &bot_controlled?(state, &1))
   end
 
-  defp reconcile_all_bot_controlled_timer(state) do
-    cond do
-      all_bot_controlled?(state) and is_nil(state.all_bot_controlled_timer_ref) ->
-        ref = Process.send_after(self(), :all_bot_controlled_timeout, timing(:all_bot_timeout))
-        %{state | all_bot_controlled_timer_ref: ref}
+  # A finished table waits for its players (see `unattended?/1`), also for
+  # ones whose seat a bot was playing when the game ended.
+  defp left_to_bots?(state), do: all_bot_controlled?(state) and not awaiting_next_game?(state)
 
-      not all_bot_controlled?(state) and state.all_bot_controlled_timer_ref != nil ->
-        Process.cancel_timer(state.all_bot_controlled_timer_ref)
+  # The timer record is `{ref, token}`, as for the unattended timer below.
+  defp reconcile_all_bot_controlled_timer(state) do
+    case {left_to_bots?(state), state.all_bot_controlled_timer_ref} do
+      {true, nil} ->
+        token = make_ref()
+        message = {:all_bot_controlled_timeout, token}
+        ref = Process.send_after(self(), message, timing(:all_bot_timeout))
+        %{state | all_bot_controlled_timer_ref: {ref, token}}
+
+      {false, {ref, _token}} ->
+        Process.cancel_timer(ref)
         %{state | all_bot_controlled_timer_ref: nil}
 
-      true ->
+      _ ->
         state
     end
   end
@@ -354,9 +461,17 @@ defmodule Website45sV3.Game.GameController do
   defp unattended?(state) do
     humans = human_seats(state)
 
+    # A finished table also waits for whoever claimed a seat through its
+    # link; `:next_game_timeout` bounds that wait.
     humans != [] and
-      not Enum.any?(humans, &(&1 in state.active_players and not abandoned?(state, &1)))
+      not Enum.any?(humans, &(&1 in state.active_players and not abandoned?(state, &1))) and
+      not (awaiting_next_game?(state) and table_presence(state) != %{})
   end
+
+  # Who waits on the page the table's link opens: the players who have
+  # claimed a seat there (`claim_seat/3`).
+  defp table_presence(%{table_id: nil}), do: %{}
+  defp table_presence(state), do: Presence.list(table_topic(state.table_id))
 
   # The timer record is `{ref, token}`; the token lets the handler ignore a
   # message from a timer that was cancelled after it had already fired.
@@ -379,10 +494,15 @@ defmodule Website45sV3.Game.GameController do
     end
   end
 
-  defp cancel_all_bot_controlled_timer(state) do
-    if state.all_bot_controlled_timer_ref,
-      do: Process.cancel_timer(state.all_bot_controlled_timer_ref)
+  # A private table plays game after game with the same seats, each one in
+  # a game process of its own. A draining slot starts no new games, so its
+  # tables fall back to the lobby they share on the live slot.
+  defp table_open?(state), do: state.queue == "private" and not Slot.draining?()
 
+  defp awaiting_next_game?(state), do: state.phase == :final_scoring and table_open?(state)
+
+  defp cancel_all_bot_controlled_timer(state) do
+    with {ref, _token} <- state.all_bot_controlled_timer_ref, do: Process.cancel_timer(ref)
     %{state | all_bot_controlled_timer_ref: nil}
   end
 
@@ -562,11 +682,155 @@ defmodule Website45sV3.Game.GameController do
 
   def handle_call(:lobby, _from, state), do: {:reply, state.lobby, state}
 
+  def handle_call(:table, _from, state), do: {:reply, table_view(state), state}
+
+  def handle_call({:private_table, _rematch_id, _lobby, _table} = message, _from, state),
+    do: handle_as_call(message, state)
+
+  # `rematch_id` comes with a player leaving the game before this one at the
+  # same table (see `leave/3`).
+  def handle_call({:leave, player_id, rematch_id}, _from, state)
+      when is_nil(rematch_id) or rematch_id == state.rematch_id,
+      do: handle_as_call({:abandon_game, player_id}, state)
+
+  def handle_call({:leave, _player_id, _rematch_id}, _from, state), do: {:reply, :ok, state}
+
+  def handle_call({:claim_seat, seat, {name, user_id}}, _from, state) do
+    cond do
+      not open_seat?(state, seat) or claimed_by_another?(state, seat, user_id) ->
+        {:reply, {:error, :seat_not_open}, state}
+
+      seated?(state, user_id) or ActiveGames.find_game(user_id) != nil ->
+        {:reply, {:error, :already_in_game}, state}
+
+      true ->
+        claims = drop_claim(state.claims, user_id)
+        name = Matchmaking.assign_display_name(name, seated_names(state, claims))
+        {:reply, :ok, put_claims(state, Map.put(claims, seat, {name, user_id}))}
+    end
+  end
+
+  def handle_call({:unclaim_seat, user_id}, _from, state) do
+    {:reply, :ok, put_claims(state, drop_claim(state.claims, user_id))}
+  end
+
   def handle_call({:get_player_view, player_id}, _from, state) do
     if player_id in state.player_ids and not abandoned?(state, player_id) do
       {:reply, {:ok, player_view(state, player_id)}, state}
     else
       {:reply, {:error, :not_seated}, state}
+    end
+  end
+
+  # A message the caller waits for the game to have acted on.
+  defp handle_as_call(message, state) do
+    case handle_info(message, state) do
+      {:noreply, new_state} -> {:reply, :ok, new_state}
+      {:stop, reason, new_state} -> {:stop, reason, :ok, new_state}
+    end
+  end
+
+  ## The table's link (see `table/1`)
+
+  defp table_view(state) do
+    %{
+      game: state.game_name,
+      playing: state.phase != :final_scoring,
+      seats:
+        for {id, seat} <- Enum.with_index(state.player_ids) do
+          %{name: state.player_map[id], open: open_seat?(state, seat), next: state.claims[seat]}
+        end
+    }
+  end
+
+  # A seat a bot is playing, at a table that will have a next game: a
+  # bot's own, one its player left, or one whose player never came to this
+  # game. That player keeps the seat unless someone claims it.
+  defp open_seat?(state, seat) when seat in 0..3 do
+    id = Enum.at(state.player_ids, seat)
+    table_open?(state) and (seat_bot?(state, id) or abandoned?(state, id) or no_show?(state, id))
+  end
+
+  defp open_seat?(_state, _seat), do: false
+
+  defp no_show?(state, id),
+    do: state.no_show_checked and not MapSet.member?(state.seen_players, id)
+
+  # Playing a seat here, as opposed to having left it.
+  defp seated?(state, user_id),
+    do: user_id in human_seats(state) and not abandoned?(state, user_id)
+
+  defp claimed_by_another?(state, seat, user_id) do
+    match?({_name, other} when other != user_id, state.claims[seat])
+  end
+
+  defp drop_claim(claims, user_id) do
+    Map.reject(claims, fn {_seat, {_name, id}} -> id == user_id end)
+  end
+
+  defp seated_names(state, claims) do
+    Enum.map(state.player_ids, &{state.player_map[&1], &1}) ++ Map.values(claims)
+  end
+
+  # A player who comes to the game after all keeps the seat someone was
+  # about to take for the next one. A bot's process joining is not that.
+  defp keep_seats(state, players) do
+    seats =
+      for id <- players,
+          not seat_bot?(state, id),
+          not abandoned?(state, id),
+          do: Enum.find_index(state.player_ids, &(&1 == id))
+
+    case Map.drop(state.claims, seats) do
+      claims when claims == state.claims -> state
+      claims -> put_claims(state, claims)
+    end
+  end
+
+  # The players at the table see who is coming in (`joining/1`).
+  defp put_claims(state, claims) do
+    state = %{state | claims: claims}
+    broadcast_state(state)
+    announce_table(state)
+  end
+
+  defp announce_table(%{table_id: nil} = state), do: state
+
+  defp announce_table(state) do
+    Phoenix.PubSub.broadcast(Website45sV3.PubSub, table_topic(state.table_id), :table_changed)
+    state
+  end
+
+  # The next game's four seats in order while the table waits for it, each
+  # `%{seat:, name:, you:, bot:, joining:}`: `seat` is the seat it is in
+  # this game, `name` who plays it now (or the bot that will), and
+  # `joining` the latecomer who has claimed it.
+  defp next_seats(state, player_id) do
+    if awaiting_next_game?(state) do
+      occupants = next_occupants(state, live_claims(state))
+
+      for seat <- state.next_order do
+        id = Enum.at(state.player_ids, seat)
+
+        state
+        |> next_seat(id, Enum.at(occupants, seat))
+        |> Map.merge(%{seat: seat, you: id == player_id})
+      end
+    end
+  end
+
+  defp next_seat(state, id, {:claimed, {name, _id}}),
+    do: %{name: state.player_map[id], bot: false, joining: name}
+
+  defp next_seat(_state, _id, {:bot, name}), do: %{name: name, bot: true, joining: nil}
+
+  defp next_seat(state, id, {:stays, {name, _id}}),
+    do: %{name: name, bot: seat_bot?(state, id), joining: nil}
+
+  # Who sits down for the next game, and in whose seat.
+  defp joining(state) do
+    for {seat, {name, _id}} <- Enum.sort(live_claims(state)) do
+      %{name: name, seat: state.player_map[Enum.at(state.player_ids, seat)]}
     end
   end
 
@@ -582,13 +846,25 @@ defmodule Website45sV3.Game.GameController do
 
     message =
       case termination_reason do
-        :normal -> :game_end
-        {:error, reason} -> {:game_crash, reason}
+        :normal -> {:game_end, state.game_name}
+        {:error, reason} -> {:game_crash, state.game_name, reason}
       end
 
-    # Notify all players about the game termination
-    for player_id <- state.player_ids do
-      Phoenix.PubSub.broadcast(Website45sV3.PubSub, "user:#{player_id}", message)
+    # Notify all players about the game termination. The message names the
+    # game: a player who left this table may be seated at another by now.
+    # Players a table has already moved to its next game are not told.
+    unless state.continued do
+      for player_id <- state.player_ids do
+        Phoenix.PubSub.broadcast(Website45sV3.PubSub, "user:#{player_id}", message)
+      end
+
+      if state.table_id do
+        Phoenix.PubSub.broadcast(
+          Website45sV3.PubSub,
+          table_topic(state.table_id),
+          :table_closed
+        )
+      end
     end
 
     players_are_all_bots? = MapSet.size(state.seat_bots) == length(state.player_ids)
@@ -713,20 +989,26 @@ defmodule Website45sV3.Game.GameController do
         )
     end
 
-    {:noreply, state}
+    # Their seats can be claimed from now on (`open_seat?/2`).
+    {:noreply, announce_table(%{state | no_show_checked: true})}
   end
 
   defp handle_message(:terminate_game, state) do
     {:stop, :normal, state}
   end
 
-  defp handle_message(:all_bot_controlled_timeout, state) do
-    if all_bot_controlled?(state) do
+  defp handle_message(
+         {:all_bot_controlled_timeout, token},
+         %{all_bot_controlled_timer_ref: {_ref, token}} = state
+       ) do
+    if left_to_bots?(state) do
       {:stop, :normal, state}
     else
       {:noreply, %{state | all_bot_controlled_timer_ref: nil}}
     end
   end
+
+  defp handle_message({:all_bot_controlled_timeout, _stale_token}, state), do: {:noreply, state}
 
   defp handle_message({:unattended_timeout, token}, %{unattended_timer: {_ref, token}} = state) do
     {:stop, :normal, state}
@@ -801,19 +1083,19 @@ defmodule Website45sV3.Game.GameController do
   defp handle_message({:bot_execute, _player_id, _phase}, state), do: {:noreply, state}
 
   defp handle_message({:play_card, player_id, card}, state),
-    do: maybe_play_card(player_id, card, state, false)
+    do: from_player(state, player_id, &maybe_play_card(player_id, card, &1, false))
 
   defp handle_message({:play_card, player_id, card, :bot}, state),
     do: maybe_play_card(player_id, card, state, true)
 
   defp handle_message({:player_bid, player_id, bid, suit}, state),
-    do: maybe_player_bid(player_id, bid, suit, state, false)
+    do: from_player(state, player_id, &maybe_player_bid(player_id, bid, suit, &1, false))
 
   defp handle_message({:player_bid, player_id, bid, suit, :bot}, state),
     do: maybe_player_bid(player_id, bid, suit, state, true)
 
   defp handle_message({:confirm_discard, player, selected_cards}, state),
-    do: maybe_confirm_discard(player, selected_cards, state, false)
+    do: from_player(state, player, &maybe_confirm_discard(player, selected_cards, &1, false))
 
   defp handle_message({:confirm_discard, player, selected_cards, :bot}, state),
     do: maybe_confirm_discard(player, selected_cards, state, true)
@@ -847,6 +1129,14 @@ defmodule Website45sV3.Game.GameController do
 
     {:noreply, new_state}
   end
+
+  # Someone who claimed a seat came to or left the page the table's link
+  # opens (`unattended?/1`).
+  defp handle_message(
+         %Phoenix.Socket.Broadcast{event: "presence_diff", topic: "table:" <> _},
+         state
+       ),
+       do: {:noreply, state}
 
   defp handle_message(
          %Phoenix.Socket.Broadcast{
@@ -884,8 +1174,24 @@ defmodule Website45sV3.Game.GameController do
         # shows up in presence again.
         if abandoned?(acc, player), do: acc, else: disable_auto_play(acc, player)
       end)
+      |> keep_seats(joined_players)
 
-    if new_state.auto_play_players != state.auto_play_players, do: broadcast_state(new_state)
+    cond do
+      # `keep_seats/2` has told everyone.
+      new_state.claims != state.claims ->
+        :ok
+
+      new_state.auto_play_players != state.auto_play_players ->
+        broadcast_state(new_state)
+
+      # A page fetches its first view before the game knows it is there, so
+      # a move made in between was not sent to it.
+      true ->
+        Enum.each(joined_players, &send_view(new_state, &1))
+    end
+
+    # A seat stops being open once its player has come (`open_seat?/2`).
+    if new_state.seen_players != state.seen_players, do: announce_table(new_state)
     {:noreply, new_state}
   end
 
@@ -895,7 +1201,7 @@ defmodule Website45sV3.Game.GameController do
   defp handle_message({:abandon_game, player_id}, state) do
     if player_id in state.player_ids and not seat_bot?(state, player_id) and
          not abandoned?(state, player_id) do
-      ActiveGames.remove_player(player_id)
+      ActiveGames.remove_player(player_id, state.game_name)
 
       # Take over the seat without enable_auto_play/2's :auto_playing
       # broadcast — that message ("a bot is playing for you") is for players
@@ -909,15 +1215,86 @@ defmodule Website45sV3.Game.GameController do
         |> log("abandon", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
         |> reconcile_all_bot_controlled_timer()
 
+      # A waiting table's players see a bot in the seat for the next game.
+      if awaiting_next_game?(new_state), do: broadcast_state(new_state)
+      {:noreply, announce_table(new_state)}
+    else
+      {:noreply, state}
+    end
+  end
+
+  defp handle_message({:private_table, rematch_id, lobby}, state),
+    do: handle_message({:private_table, rematch_id, lobby, %{}}, state)
+
+  # `table` holds the `id` the table's link opens and what its previous
+  # game hands to this one: the `tally` so far and the players who were
+  # `away` from the table when it started, whose seats a bot plays until
+  # their page is back.
+  defp handle_message({:private_table, rematch_id, lobby, table}, state)
+       when is_binary(rematch_id) do
+    state = %{
+      state
+      | rematch_id: rematch_id,
+        queue: "private",
+        lobby: lobby,
+        table_id: table[:id],
+        tally: Map.get(table, :tally, state.tally)
+    }
+
+    # The link now opens this game (see `table_game/1`). The game hears who
+    # waits on the link's page (`table_presence/1`).
+    if state.table_id do
+      Registry.register(Website45sV3.Registry, {:table, state.table_id}, [])
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, table_topic(state.table_id))
+      announce_table(state)
+    end
+
+    away = Enum.filter(Map.get(table, :away, []), &(&1 in human_seats(state)))
+    {:noreply, Enum.reduce(away, state, &enable_auto_play(&2, &1))}
+  end
+
+  # A player at a finished private table starts its next game: the seats
+  # in the order its players chose (`:swap_seat`), a bot in the seat of
+  # anyone who left, and in a bot's seat the player who claimed it.
+  defp handle_message({:next_game, player_id}, state) do
+    if awaiting_next_game?(state) and player_id in human_seats(state) and
+         not abandoned?(state, player_id) do
+      start_next_game(state)
+    else
+      {:noreply, state}
+    end
+  end
+
+  # A player at a finished private table changes partners for its next
+  # game by trading places in its seat order with whoever is at `position`.
+  defp handle_message({:swap_seat, player_id, position}, state) do
+    seat = Enum.find_index(state.player_ids, &(&1 == player_id))
+    from = Enum.find_index(state.next_order, &(&1 == seat))
+
+    if awaiting_next_game?(state) and seated?(state, player_id) and position in 0..3 and
+         position != from do
+      order =
+        state.next_order
+        |> List.replace_at(from, Enum.at(state.next_order, position))
+        |> List.replace_at(position, seat)
+
+      new_state = %{state | next_order: order}
+      broadcast_state(new_state)
       {:noreply, new_state}
     else
       {:noreply, state}
     end
   end
 
-  defp handle_message({:private_table, rematch_id, lobby}, state) when is_binary(rematch_id) do
-    {:noreply, %{state | rematch_id: rematch_id, queue: "private", lobby: lobby}}
+  # The slot is being replaced: a waiting table can no longer start a game
+  # here, so its players get the usual minute to move on.
+  defp handle_message(:slot_draining, %{phase: :final_scoring, queue: "private"} = state) do
+    broadcast_state(state)
+    announce_table(state)
+    {:noreply, schedule_termination_timer(state, timing(:final_scoring_timeout))}
   end
+
+  defp handle_message(:slot_draining, state), do: {:noreply, announce_table(state)}
 
   defp handle_message({:resume_control, player_id}, state) do
     if auto_playing?(state, player_id) and not abandoned?(state, player_id) do
@@ -972,20 +1349,146 @@ defmodule Website45sV3.Game.GameController do
     }
 
     broadcast_state(new_state)
+    announce_table(new_state)
 
-    {:noreply, schedule_termination_timer(new_state, timing(:final_scoring_timeout))}
+    timeout = if table_open?(new_state), do: :next_game_timeout, else: :final_scoring_timeout
+
+    {:noreply,
+     new_state
+     |> schedule_termination_timer(timing(timeout))
+     |> reconcile_all_bot_controlled_timer()}
   end
 
   defp handle_message(_msg, state), do: {:noreply, state}
 
-  defp broadcast_state(state) do
-    for player <- state.active_players, player in state.player_ids do
-      Phoenix.PubSub.broadcast(
-        Website45sV3.PubSub,
-        "user:#{player}",
-        {:update_state, player_view(state, player)}
-      )
+  # A player who left for good no longer plays the seat, whatever a page
+  # they still have open sends.
+  defp from_player(state, player_id, move) do
+    if abandoned?(state, player_id), do: {:noreply, state}, else: move.(state)
+  end
+
+  defp start_next_game(state) do
+    occupants = next_occupants(state, live_claims(state))
+    players = next_game_players(state, occupants)
+
+    # Players at the table are on its page; the ones coming in wait on the
+    # page its link opens.
+    here = state.active_players ++ Map.keys(table_presence(state))
+    away = for {_name, id} <- players, not String.starts_with?(id, "bot_"), id not in here, do: id
+
+    # The link opens one game at a time: the next one takes it over.
+    if state.table_id, do: Registry.unregister(Website45sV3.Registry, {:table, state.table_id})
+
+    case Matchmaking.start_game(players,
+           rematch_id: state.rematch_id,
+           queue: "private",
+           lobby: state.lobby,
+           table: %{id: state.table_id, tally: next_tally(state, occupants), away: away},
+           replacing: true
+         ) do
+      :ok ->
+        # Players not moved to the next game hear that this one is over
+        # (see `handle_game_end/2`).
+        next_ids = Enum.map(players, &elem(&1, 1))
+
+        for id <- state.player_ids -- next_ids,
+            do:
+              Phoenix.PubSub.broadcast(
+                Website45sV3.PubSub,
+                "user:#{id}",
+                {:game_end, state.game_name}
+              )
+
+        {:stop, :normal, %{state | continued: true}}
+
+      {:error, _reason} ->
+        if state.table_id,
+          do: Registry.register(Website45sV3.Registry, {:table, state.table_id}, [])
+
+        # A next game that started and was then stopped took its players'
+        # seat records with it: the ones still seated here get theirs back.
+        here = for {_name, id} <- players, seated?(state, id), do: id
+        if here != [], do: ActiveGames.register_game(self(), state.game_name, here)
+
+        {:noreply, state}
     end
+  end
+
+  # A claim goes stale if its player has sat down since, at another table
+  # or back in their own seat at this one.
+  defp live_claims(state) do
+    Map.reject(state.claims, fn {_seat, {_name, id}} ->
+      seated?(state, id) or ActiveGames.find_game(id)
+    end)
+  end
+
+  # The `{name, id}` seats of the next game, in the order its players
+  # chose (`next_order`).
+  defp next_game_players(state, occupants) do
+    for seat <- state.next_order do
+      case Enum.at(occupants, seat) do
+        {:bot, name} -> {name, "bot_" <> Ecto.UUID.generate()}
+        {_kept_or_claimed, player} -> player
+      end
+    end
+  end
+
+  # Who plays each of this game's seats in the next one: `{:stays, {name,
+  # id}}` its player, `{:claimed, {name, id}}` the player who claimed it,
+  # or `{:bot, name}` a new bot for a player who left the table or is
+  # seated in another game by now. A claimed seat or a new bot follows its
+  # seat wherever the next game's order puts it.
+  defp next_occupants(state, claims) do
+    taken = Map.values(state.player_map) ++ Enum.map(Map.values(claims), &elem(&1, 0))
+
+    {occupants, _names} =
+      state.player_ids
+      |> Enum.with_index()
+      |> Enum.map_reduce(taken, fn {id, seat}, names ->
+        cond do
+          claim = claims[seat] ->
+            {{:claimed, claim}, names}
+
+          abandoned?(state, id) or ActiveGames.find_game(id) not in [nil, state.game_name] ->
+            name = Enum.find_value(Stream.iterate(1, &(&1 + 1)), &unused_bot_name(&1, names))
+            {{:bot, name}, [name | names]}
+
+          true ->
+            {{:stays, {state.player_map[id], id}}, names}
+        end
+      end)
+
+    occupants
+  end
+
+  # The Games tally belongs to a partnership: it goes with a pair that
+  # trades sides, and starts over once the partners change, a newcomer or
+  # a new bot included.
+  defp next_tally(%{next_order: order, tally: tally}, occupants) do
+    same_players? = Enum.all?(occupants, &match?({:stays, _}, &1))
+
+    case {same_players?, Enum.sort([Enum.at(order, 0), Enum.at(order, 2)])} do
+      {true, [0, 2]} -> tally
+      {true, [1, 3]} -> %{team1: tally.team2, team2: tally.team1}
+      _ -> %{team1: 0, team2: 0}
+    end
+  end
+
+  defp unused_bot_name(number, names) do
+    name = "Bot#{number}"
+    if name in names, do: nil, else: name
+  end
+
+  defp broadcast_state(state) do
+    for player <- state.active_players, player in state.player_ids, do: send_view(state, player)
+  end
+
+  defp send_view(state, player) do
+    Phoenix.PubSub.broadcast(
+      Website45sV3.PubSub,
+      "user:#{player}",
+      {:update_state, player_view(state, player)}
+    )
   end
 
   ## Playing a card
@@ -1183,12 +1686,15 @@ defmodule Website45sV3.Game.GameController do
 
   ## Discarding
 
+  # One discard a seat: a player's Confirm can cross with their bot's.
   defp maybe_confirm_discard(player, selected_cards, %{phase: :discard} = state, from_bot) do
     hand = Map.get(state.hands, player, [])
 
-    case Rules.validate_discard(selected_cards, hand) do
-      {:ok, kept_cards} -> do_confirm_discard(player, kept_cards, state, from_bot)
-      :error -> {:noreply, state}
+    with false <- player in state.received_discards_from,
+         {:ok, kept_cards} <- Rules.validate_discard(selected_cards, hand) do
+      do_confirm_discard(player, kept_cards, state, from_bot)
+    else
+      _ -> {:noreply, state}
     end
   end
 
@@ -1227,7 +1733,7 @@ defmodule Website45sV3.Game.GameController do
   # Once everyone has discarded, hands are refilled and the bidder leads.
   defp maybe_start_playing(state) do
     if length(state.received_discards_from) == length(state.player_ids) do
-      {hands, deck} = deal_additional_cards(state, state.player_ids)
+      {hands, deck} = deal_additional_cards(state, from_dealers_left(state))
       {_bid, winning_bid_player_id, _suit} = state.winning_bid
 
       state = %{
@@ -1244,6 +1750,13 @@ defmodule Website45sV3.Game.GameController do
     else
       state
     end
+  end
+
+  # The seats in the order the dealer fills their hands: the player to the
+  # dealer's left first, the dealer last.
+  defp from_dealers_left(%{player_ids: player_ids, dealing_player_id: dealer}) do
+    {before, [^dealer | rest]} = Enum.split_while(player_ids, &(&1 != dealer))
+    rest ++ before ++ [dealer]
   end
 
   defp deal_additional_cards(state, player_ids) do
@@ -1314,9 +1827,13 @@ defmodule Website45sV3.Game.GameController do
           state.team_2_history ++
             [history_string(state.team_scores.team2, result.changes.team2)],
         winning_team: result.winning_team,
+        tally: count_win(state.tally, result.winning_team),
         actions: game_over_actions(state, result.winning_team)
     }
   end
+
+  defp count_win(tally, nil), do: tally
+  defp count_win(tally, winning_team), do: Map.update!(tally, winning_team, &(&1 + 1))
 
   defp game_over_actions(_state, nil), do: []
 

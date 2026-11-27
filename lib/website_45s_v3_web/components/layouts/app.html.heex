@@ -6,6 +6,8 @@
         src={~p"/images/noBlue.png"}
         alt="Forty Fives - Play the 45s card game online"
         class="site-logo"
+        width="200"
+        height="181"
       />
     </.link>
     <nav aria-label="Main">
@@ -17,7 +19,7 @@
           </li>
         <% else %>
           <li class="navbar-list-element">
-            <.link navigate={~p"/play"} class="navbar-link navbar-play">Play</.link>
+            <.link navigate={~p"/play"} class="navbar-link">Play</.link>
           </li>
         <% end %>
         <%= if @current_user do %>
@@ -35,12 +37,20 @@
           </li>
         <% else %>
           <li class="navbar-list-element">
-            <.link href={auth_link(~p"/users/register", assigns[:lobby_path])} class="navbar-link">
+            <.link
+              navigate={auth_link(~p"/users/register", assigns[:lobby_path])}
+              class="navbar-link"
+              aria-current={assigns[:current_uri] == "/users/register" && "page"}
+            >
               Register
             </.link>
           </li>
           <li class="navbar-list-element">
-            <.link href={auth_link(~p"/users/log_in", assigns[:lobby_path])} class="navbar-link">
+            <.link
+              navigate={auth_link(~p"/users/log_in", assigns[:lobby_path])}
+              class="navbar-link"
+              aria-current={assigns[:current_uri] == "/users/log_in" && "page"}
+            >
               Log in
             </.link>
           </li>

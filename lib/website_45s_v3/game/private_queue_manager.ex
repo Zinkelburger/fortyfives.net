@@ -4,6 +4,11 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   A lobby starts its game when four players are seated and is swept when it
   expires or sits empty for too long.
 
+  A lobby has four seats, 0 to 3, dealt into the game in that order: seats 0
+  and 2 are partners against seats 1 and 3. A player takes the first open
+  seat, or the one they ask for, and can move to an open seat while the
+  table fills (`move_player/3`), which is how a group picks its partners.
+
   As in the public queue, the process that adds a player holds their seat
   (see `QueueHolders`): once every tab holding it has released it, the player
   leaves the lobby.
@@ -41,6 +46,10 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # straight away, and the network limit bounds everything else.
   @create_cooldown_s 15
   @default_max_queues 100
+  # How soon a full lobby whose game could not start (the server is at its
+  # game cap) tries again.
+  @retry_start_ms 1_000
+  @seats [0, 1, 2, 3]
   @uuid_regex ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i
 
   # Client API
@@ -72,7 +81,9 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   @doc """
   Seats a player in a lobby, held by the calling process. Options:
   `on_drop:` — run if the player is dropped because every process holding
-  them exited (see `QueueHolders`).
+  them exited (see `QueueHolders`); `seat:` — the seat (0-3) they asked for,
+  taken if it is open, by a player already seated too. A lobby with four
+  seated refuses anyone else (`{:error, :table_full}`).
   """
   def add_player(id, {name, user_id}, remote_ip \\ nil, opts \\ []) do
     GenServer.call(__MODULE__, {:add_player, id, {name, user_id}, remote_ip, opts})
@@ -93,8 +104,24 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     GenServer.call(__MODULE__, {:release_player, id, user_id})
   end
 
+  @doc """
+  Moves a seated player to an open seat (0-3).
+  """
+  def move_player(id, user_id, seat) do
+    GenServer.call(__MODULE__, {:move_player, id, user_id, seat})
+  end
+
   def queue_players(id) do
     GenServer.call(__MODULE__, {:queue_players, id})
+  end
+
+  @doc """
+  The lobby's four seats in order, each `nil` or `%{id:, name:, away:}`.
+  Lobby pages are told to read it again by `:lobby_changed` on the lobby's
+  topic.
+  """
+  def seating(id) do
+    GenServer.call(__MODULE__, {:seating, id})
   end
 
   def queue_exists?(id) do
@@ -175,9 +202,18 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     end
   end
 
+  def handle_call({:move_player, id, user_id, seat}, _from, state) do
+    {result, state} = move(state, id, user_id, seat)
+    {:reply, result, state}
+  end
+
   def handle_call({:queue_players, id}, _from, state) do
     players = get_in(state.queues, [id, :players]) || []
     {:reply, players, state}
+  end
+
+  def handle_call({:seating, id}, _from, state) do
+    {:reply, seating(state, id), state}
   end
 
   def handle_call({:queue_exists, id}, _from, state) do
@@ -248,7 +284,17 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     cond do
       Enum.any?(players, fn {_n, id2} -> id2 == user_id end) ->
         holders = QueueHolders.hold(state.holders, caller, {id, user_id}, opts[:on_drop])
-        {:reply, :ok, clear_away(%{state | holders: holders}, {id, user_id})}
+        state = clear_away(%{state | holders: holders}, {id, user_id})
+
+        # A tab that did not do the join can still move the player.
+        {_result, state} =
+          if opts[:seat], do: move(state, id, user_id, opts[:seat]), else: {:ok, state}
+
+        {:reply, :ok, state}
+
+      length(players) >= 4 ->
+        # Full, and its game could not start yet: a retry is pending.
+        {:reply, {:error, :table_full}, state}
 
       ActiveGames.find_game(user_id) != nil ->
         # One game per session: rejoin (or abandon) the running game first.
@@ -268,22 +314,28 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
         holders = QueueHolders.hold(state.holders, caller, {id, user_id}, opts[:on_drop])
 
-        queue = shown_as(queue, user_id, incoming_name)
+        queue = queue |> shown_as(user_id, incoming_name) |> ask_seat(user_id, opts[:seat])
         state = seat_players(id, queue, updated_players, %{state | holders: holders})
+        announce(id)
         {:reply, :ok, prune_holders(state)}
     end
   end
 
   # Stores the updated seating, starting (and removing) the lobby once it is
-  # full. If the game could not start everyone stays seated for a retry.
+  # full. If the game could not start everyone stays seated and the start is
+  # retried shortly (`:retry_start`).
   #
   # A kept seat can belong to a player who sat down at another table since
   # (the public queue, another lobby); they lose this seat rather than be
   # dealt into two games at once.
-  defp seat_players(id, queue, players, state) when length(players) >= 4 do
+  #
+  # `retry: true` is the start tried again (see `Matchmaking.start_game/2`).
+  defp seat_players(id, queue, players, state, opts \\ [])
+
+  defp seat_players(id, queue, players, state, opts) when length(players) >= 4 do
     case Enum.filter(players, fn {_name, user_id} -> ActiveGames.find_game(user_id) end) do
       [] ->
-        start_lobby_game(id, queue, players, state)
+        start_lobby_game(id, queue, players, state, opts)
 
       busy ->
         for {_name, user_id} <- busy do
@@ -297,18 +349,46 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     end
   end
 
-  defp seat_players(id, queue, players, state) do
+  defp seat_players(id, queue, players, state, _opts) do
     put_in(state.queues[id], mark_empty(queue, players))
   end
 
-  defp start_lobby_game(id, queue, players, state) do
-    case Matchmaking.start_game(players,
-           rematch_id: Ecto.UUID.generate(),
-           queue: "private",
-           lobby: lobby_tag(id)
+  # The seats are dealt in order, so who sat where decides the partners.
+  defp start_lobby_game(id, queue, players, state, opts) do
+    %{seats: seats} = queue = mark_empty(queue, players)
+    in_seat_order = Enum.sort_by(queue.players, fn {_name, user_id} -> seats[user_id] end)
+
+    case Matchmaking.start_game(
+           in_seat_order,
+           [
+             rematch_id: Ecto.UUID.generate(),
+             queue: "private",
+             lobby: lobby_tag(id),
+             table: %{id: id}
+           ] ++ opts
          ) do
       :ok -> %{state | queues: Map.delete(state.queues, id)}
-      {:error, _reason} -> put_in(state.queues[id], mark_empty(queue, players))
+      {:error, _reason} -> put_in(state.queues[id], schedule_retry(queue, id))
+    end
+  end
+
+  # One retry at a time per lobby: a timer whose ref is no longer the
+  # lobby's is ignored.
+  defp schedule_retry(queue, id) do
+    ref = make_ref()
+    Process.send_after(self(), {:retry_start, id, ref}, @retry_start_ms)
+    Map.put(queue, :retry, ref)
+  end
+
+  # Moves a seated player to `seat` if it is open.
+  defp move(state, id, user_id, seat) do
+    with %{seats: seats} = queue <- state.queues[id],
+         true <- seat in @seats and Map.has_key?(seats, user_id),
+         false <- seat in Map.values(seats) do
+      announce(id)
+      {:ok, put_in(state.queues[id], %{queue | seats: Map.put(seats, user_id, seat)})}
+    else
+      _ -> {{:error, :seat_not_open}, state}
     end
   end
 
@@ -347,6 +427,19 @@ defmodule Website45sV3.Game.PrivateQueueManager do
         {_result, state} = remove(state, id, user_id, "dropped: away too long")
         QueueHolders.notify_drop(entry)
         {:noreply, state}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
+  # A full lobby tries its game again until it starts or someone leaves.
+  def handle_info({:retry_start, id, ref}, state) do
+    case state.queues[id] do
+      %{retry: ^ref, players: players} = queue when length(players) >= 4 ->
+        state = seat_players(id, Map.put(queue, :retry, nil), players, state, retry: true)
+        announce(id)
+        {:noreply, prune_holders(state)}
 
       _ ->
         {:noreply, state}
@@ -404,6 +497,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
               "(#{length(updated_players)} seated)"
           )
 
+          announce(id)
           {:ok, prune_holders(state)}
         end
 
@@ -418,6 +512,41 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       :error -> false
     end
   end
+
+  defp seating(state, id) do
+    case state.queues[id] do
+      %{players: players, seats: seats} = queue ->
+        # Two players who would show the same name (signed out, both are
+        # "Anonymous") show the names the game deals them in as.
+        shown =
+          Map.new(players, fn {seated_as, user_id} ->
+            {user_id, shown_name(queue, user_id, seated_as)}
+          end)
+
+        repeated = shown |> Map.values() |> Enum.frequencies()
+
+        by_seat =
+          Map.new(players, fn {seated_as, user_id} ->
+            name = shown[user_id]
+
+            {seats[user_id],
+             %{
+               id: user_id,
+               name: if(repeated[name] > 1, do: seated_as, else: name),
+               away: Map.has_key?(state.away, {id, user_id})
+             }}
+          end)
+
+        Enum.map(@seats, &by_seat[&1])
+
+      nil ->
+        Enum.map(@seats, fn _seat -> nil end)
+    end
+  end
+
+  # Tells the lobby's pages its seating changed. They read it back with a
+  # call, which is answered after the callback announcing it has returned.
+  defp announce(id), do: Phoenix.PubSub.broadcast(Website45sV3.PubSub, topic(id), :lobby_changed)
 
   # Forgets the holders, and the kept seats, of players no longer seated in a
   # live lobby.
@@ -445,10 +574,11 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
     with %{players: players} = queue <- state.queues[id],
          {seated_as, _id} <- List.keyfind(players, user_id, 1) do
-      name = Map.get(queue[:shown] || %{}, user_id, seated_as)
+      name = shown_name(queue, user_id, seated_as)
       Presence.track(self(), topic(id), user_id, %{display_name: name, away: true})
     end
 
+    announce(id)
     put_in(state.away[key], %{ref: ref, timer: timer, on_drop: on_drop})
   end
 
@@ -458,6 +588,9 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     Map.put(queue, :shown, Map.put(queue[:shown] || %{}, user_id, name))
   end
 
+  defp shown_name(queue, user_id, seated_as),
+    do: Map.get(queue[:shown] || %{}, user_id, seated_as)
+
   defp clear_away(state, {id, user_id} = key) do
     case Map.pop(state.away, key) do
       {nil, _away} ->
@@ -466,6 +599,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       {%{timer: timer}, away} ->
         Process.cancel_timer(timer)
         Presence.untrack(self(), topic(id), user_id)
+        announce(id)
         %{state | away: away}
     end
   end
@@ -478,18 +612,43 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   defp new_queue(owner_id) do
     now = System.monotonic_time(:millisecond)
-    %{players: [], owner: owner_id, created_at: now, empty_since: now}
+    %{players: [], seats: %{}, owner: owner_id, created_at: now, empty_since: now}
   end
 
-  # Stamps when a lobby became empty so the sweeper can reap abandoned lobbies
-  # well before the full TTL, without punishing a refresh or a leave/rejoin.
+  # Stores who is seated, and stamps when a lobby became empty so the sweeper
+  # can reap abandoned lobbies well before the full TTL, without punishing a
+  # refresh or a leave/rejoin.
   defp mark_empty(queue, []) do
     empty_since = Map.get(queue, :empty_since) || System.monotonic_time(:millisecond)
-    %{Map.put(queue, :empty_since, empty_since) | players: []}
+    %{Map.put(queue, :empty_since, empty_since) | players: [], seats: %{}}
   end
 
   defp mark_empty(queue, players) do
-    %{Map.put(queue, :empty_since, nil) | players: players}
+    %{
+      Map.put(queue, :empty_since, nil)
+      | players: players,
+        seats: seats_for(queue.seats, players)
+    }
+  end
+
+  # Everyone still seated keeps their seat; anyone new takes the first open
+  # one.
+  defp seats_for(seats, players) do
+    ids = Enum.map(players, fn {_name, user_id} -> user_id end)
+
+    Enum.reduce(ids, Map.take(seats, ids), fn user_id, seats ->
+      case @seats -- Map.values(seats) do
+        [open | _] -> Map.put_new(seats, user_id, open)
+        [] -> seats
+      end
+    end)
+  end
+
+  # A joining player's choice of seat, if it is open.
+  defp ask_seat(%{seats: seats} = queue, user_id, seat) do
+    if seat in @seats and seat not in Map.values(seats),
+      do: %{queue | seats: Map.put(seats, user_id, seat)},
+      else: queue
   end
 
   defp valid_queue_id?(id) when is_binary(id), do: Regex.match?(@uuid_regex, id)

@@ -26,12 +26,17 @@ defmodule Website45sV3.Game.BotPlayerServer do
 
   @impl true
   def init({:public, display_name, requester}) do
-    init_bot(display_name, :public, "queue", requester)
+    init_bot(display_name, :public, "queue", requester, requester: requester)
   end
 
-  def init({:private, private_id, display_name, requester}) do
-    init_bot(display_name, {:private, private_id}, "private_queue:#{private_id}", requester)
+  # `seat` is the lobby seat (0-3) asked for, or nil for the first open one.
+  def init({:private, private_id, display_name, requester, seat}) do
+    topic = "private_queue:#{private_id}"
+    init_bot(display_name, {:private, private_id}, topic, requester, seat: seat)
   end
+
+  def init({:private, private_id, display_name, requester}),
+    do: init({:private, private_id, display_name, requester, nil})
 
   def init({:public, display_name}), do: init({:public, display_name, nil})
 
@@ -43,7 +48,7 @@ defmodule Website45sV3.Game.BotPlayerServer do
     init({:public, display_name, nil})
   end
 
-  defp init_bot(display_name, queue, queue_topic, requester) do
+  defp init_bot(display_name, queue, queue_topic, requester, join_opts) do
     user_id = "bot_" <> Ecto.UUID.generate()
 
     # Subscribe *before* joining: filling the 4th seat starts the game and
@@ -55,7 +60,7 @@ defmodule Website45sV3.Game.BotPlayerServer do
     # now (it filled, was swept, or the link expired); tracking first would
     # leave a bot showing in the lobby for the whole idle timeout without ever
     # being in `queue.players`, which also makes `fill_bots` under-spawn.
-    case join_queue(queue, display_name, user_id) do
+    case join_queue(queue, display_name, user_id, join_opts) do
       :ok ->
         Presence.track(self(), queue_topic, user_id, %{
           display_name: display_name,
@@ -79,12 +84,12 @@ defmodule Website45sV3.Game.BotPlayerServer do
     end
   end
 
-  defp join_queue(:public, display_name, user_id) do
-    QueueStarter.add_player({display_name, user_id})
+  defp join_queue(:public, display_name, user_id, opts) do
+    QueueStarter.add_player({display_name, user_id}, nil, opts)
   end
 
-  defp join_queue({:private, private_id}, display_name, user_id) do
-    PrivateQueueManager.add_player(private_id, {display_name, user_id})
+  defp join_queue({:private, private_id}, display_name, user_id, opts) do
+    PrivateQueueManager.add_player(private_id, {display_name, user_id}, nil, opts)
   end
 
   @impl true
@@ -96,6 +101,7 @@ defmodule Website45sV3.Game.BotPlayerServer do
     # the supervisor's slots.
     case Registry.lookup(Website45sV3.Registry, game_name) do
       [{game_pid, _}] ->
+        if state.game, do: Presence.untrack(self(), state.game, state.user_id)
         Presence.track(self(), game_name, state.user_id, %{})
         ref = Process.monitor(game_pid)
         {:noreply, %{state | game: game_name, game_monitor: ref}}
@@ -119,9 +125,12 @@ defmodule Website45sV3.Game.BotPlayerServer do
     {:stop, :normal, state}
   end
 
-  def handle_info(:game_end, state), do: {:stop, :normal, state}
-  def handle_info(:game_crash, state), do: {:stop, :normal, state}
-  def handle_info({:game_crash, _reason}, state), do: {:stop, :normal, state}
+  # A private table's bots follow it from game to game (the redirect above),
+  # so only the end of the game this bot is in now ends the bot.
+  def handle_info({:game_end, game}, %{game: game} = state), do: {:stop, :normal, state}
+
+  def handle_info({:game_crash, game, _reason}, %{game: game} = state),
+    do: {:stop, :normal, state}
 
   # Game state broadcasts, late queue notices, etc. are of no interest: the
   # game process computes this seat's moves.

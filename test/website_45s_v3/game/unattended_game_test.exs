@@ -115,4 +115,16 @@ defmodule Website45sV3.Game.UnattendedGameTest do
     refute_receive {:DOWN, ^ref, _, _, _}, 300
     assert GameController.get_game_state(pid).unattended_timer == nil
   end
+
+  test "only the running all-bot timer's own message ends the game" do
+    n = System.unique_integer([:positive])
+    {_game_name, pid, ref} = start_game(for i <- 1..4, do: {"Bot#{i}", "bot_#{n}_#{i}"})
+
+    # One from a timer since cancelled and armed again.
+    send(pid, {:all_bot_controlled_timeout, make_ref()})
+    assert %{all_bot_controlled_timer_ref: {_ref, token}} = GameController.get_game_state(pid)
+
+    send(pid, {:all_bot_controlled_timeout, token})
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 500
+  end
 end

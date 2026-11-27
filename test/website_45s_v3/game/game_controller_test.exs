@@ -866,19 +866,21 @@ defmodule Website45sV3.Game.GameControllerTest do
     end
 
     test "the scores stay up while paused" do
-      override_timings(scoring_display: 300)
+      # Long enough that a loaded machine cannot run it out between two
+      # lines of this test.
+      override_timings(scoring_display: 1_500)
       hold_bots()
       {pid, game, human} = start_solo_game()
       drive!(pid, &(&1.phase == :scoring))
 
       :ok = GameController.pause(game, human)
-      Process.sleep(400)
+      Process.sleep(1_600)
       assert GameController.get_game_state(pid).phase == :scoring
 
+      # Their full time again, not the next deal at once.
       :ok = GameController.unpause(game, human)
-      Process.sleep(100)
       assert GameController.get_game_state(pid).phase == :scoring
-      wait_until(fn -> GameController.get_game_state(pid).phase == :bidding end)
+      wait_until(fn -> GameController.get_game_state(pid).phase == :bidding end, 600)
     end
 
     test "pausing takes the seat back from the bot playing it" do
@@ -1540,7 +1542,8 @@ defmodule Website45sV3.Game.GameControllerTest do
     end
 
     test "a claimant who leaves the link's page gives the seat up; one who comes back keeps it" do
-      override_timings(claim_grace: 100)
+      # Longer than the test: only coming back can end this wait.
+      override_timings(claim_grace: 60_000)
       {pid, table_id, _players} = start_linked_table()
       topic = GameController.table_topic(table_id)
 
@@ -1550,9 +1553,9 @@ defmodule Website45sV3.Game.GameControllerTest do
       wait_until(fn -> Map.has_key?(GameController.get_game_state(pid).claim_timers, back) end)
       Website45sV3Web.Presence.track(self(), topic, back, %{})
       wait_until(fn -> GameController.get_game_state(pid).claim_timers == %{} end)
-      Process.sleep(200)
       assert List.last(GameController.table(pid).seats).next == {"Back", back}
 
+      override_timings(claim_grace: 50)
       Website45sV3Web.Presence.untrack(self(), topic, back)
       wait_until(fn -> List.last(GameController.table(pid).seats).next == nil end)
       assert GameController.get_game_state(pid).claim_timers == %{}

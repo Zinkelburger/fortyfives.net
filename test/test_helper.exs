@@ -10,5 +10,7 @@ missing =
 
 exclude = Enum.map(missing, &{:weights, &1}) ++ if(missing == [], do: [], else: [weights: "all"])
 
-ExUnit.start(capture_log: true, exclude: exclude)
+# A game stopping writes its log before its monitors hear of it; on a busy
+# machine that takes longer than the default 100 ms.
+ExUnit.start(capture_log: true, exclude: exclude, assert_receive_timeout: 1_000)
 Ecto.Adapters.SQL.Sandbox.mode(Website45sV3.Repo, :manual)

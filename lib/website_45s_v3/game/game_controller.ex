@@ -48,7 +48,9 @@ defmodule Website45sV3.Game.GameController do
     game_max_lifetime: 7_200_000,
     all_bot_timeout: 300_000,
     unattended_timeout: 60_000,
-    no_show_check: 60_000
+    no_show_check: 60_000,
+    # How long a paused game waits for its player (see `pause/2`).
+    pause_timeout: 1_800_000
   }
 
   @doc """
@@ -59,6 +61,26 @@ defmodule Website45sV3.Game.GameController do
     |> Application.get_env(:game_timings, [])
     |> Keyword.get(key, Map.fetch!(@default_timings, key))
   end
+
+  # The messages that move a trick or score screen on (see
+  # `schedule_transition/2`).
+  defguardp is_transition(message)
+            when message in [:transition_to_scoring, :transition_to_final_scoring, :end_scoring] or
+                   (is_tuple(message) and tuple_size(message) == 2 and
+                      elem(message, 0) == :transition_to_end_bid)
+
+  # Moves, and the clocks and bot timers that make them, which a paused
+  # game ignores.
+  defguardp is_held_move(message)
+            when is_tuple(message) and tuple_size(message) >= 2 and
+                   elem(message, 0) in [
+                     :play_card,
+                     :player_bid,
+                     :confirm_discard,
+                     :bot_execute,
+                     :idle_timeout,
+                     :discard_idle_timeout
+                   ]
 
   ## Client API
 
@@ -184,6 +206,36 @@ defmodule Website45sV3.Game.GameController do
   def table_topic(id), do: "table:#{id}"
 
   @doc """
+  The only human at a table of bots pauses the game: no clock runs, no bot
+  moves and no trick or score screen moves on until `unpause/2`, or until
+  `:pause_timeout` ends the game. Nobody being connected does not end a
+  paused game before that, and pausing takes the seat back from a bot
+  playing it for an idle player. Allowed while the view's `can_pause` is
+  true.
+  """
+  @spec pause(String.t(), State.player_id()) ::
+          :ok | {:error, :game_not_found | :not_allowed | :already_paused}
+  def pause(game_name, player_id), do: call_game(game_name, {:pause, player_id})
+
+  @doc """
+  Ends a pause (`pause/2`). The player's turn clock goes on with the time it
+  had left; a trick or the scores that were on the table when the game was
+  paused stay there for their full delay again.
+  """
+  @spec unpause(String.t(), State.player_id()) ::
+          :ok | {:error, :game_not_found | :not_allowed | :not_paused}
+  def unpause(game_name, player_id), do: call_game(game_name, {:unpause, player_id})
+
+  defp call_game(game_name, message) do
+    case Registry.lookup(Website45sV3.Registry, game_name) do
+      [{game_pid, _}] -> GenServer.call(game_pid, message)
+      [] -> {:error, :game_not_found}
+    end
+  catch
+    :exit, _ -> {:error, :game_not_found}
+  end
+
+  @doc """
   Builds the per-seat view broadcast to players: only their own hand and
   legal moves, card counts for everyone, and the shared table state.
   """
@@ -221,8 +273,41 @@ defmodule Website45sV3.Game.GameController do
       joining: joining(state),
       next_seats: next_seats(state, player_id),
       auto_playing: auto_playing?(state, player_id),
-      abandoned: abandoned?(state, player_id)
+      abandoned: abandoned?(state, player_id),
+      kept: state.kept,
+      hand_points: hand_points(state),
+      high_trump: high_trump(state),
+      can_pause: can_pause?(state, player_id),
+      paused: paused?(state),
+      pause_deadline: if(paused?(state), do: state.pause.deadline)
     }
+  end
+
+  # The highest trump played so far this hand, the cards on the table
+  # included: `%{player_id:, card:}`, or nil. Only while the hand is played
+  # (and in the moment after its last trick, before the scores are shown).
+  # It is the card `award_best_trump/1` pays the bonus for once the hand
+  # is over: the highest trump of a hand always wins its trick.
+  defp high_trump(%{phase: :playing, trump: trump} = state) when trump != nil do
+    Rules.best_trump(state.trick_winning_cards ++ state.played_cards, trump)
+  end
+
+  defp high_trump(_state), do: nil
+
+  # This hand's points so far: 5 a trick won, and 5 for the team holding the
+  # high trump. Zero outside the playing phase.
+  defp hand_points(state) do
+    points = %{team1: 0, team2: 0}
+
+    if state.phase == :playing do
+      [high_trump(state) | state.trick_winning_cards]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.reduce(points, fn %{player_id: player_id}, points ->
+        Map.update!(points, Rules.team_for(state.player_ids, player_id), &(&1 + 5))
+      end)
+    else
+      points
+    end
   end
 
   # Set while a finished trick is still on the table.
@@ -238,7 +323,9 @@ defmodule Website45sV3.Game.GameController do
   # When a bot takes over this seat if its player does nothing, as a system
   # time in milliseconds. A view can be built just before the timers are
   # reconciled (see handle_info/2); the clock about to be armed then runs
-  # the full timeout from now.
+  # the full timeout from now. A paused game runs no clock.
+  defp idle_deadline(%{pause: %{}}, _player_id), do: nil
+
   defp idle_deadline(%{phase: :discard} = state, player_id) do
     cond do
       player_id in state.received_discards_from or bot_controlled?(state, player_id) ->
@@ -268,7 +355,10 @@ defmodule Website45sV3.Game.GameController do
 
   defp idle_deadline(_state, _player_id), do: nil
 
-  defp deadline_after(timing_key), do: System.system_time(:millisecond) + timing(timing_key)
+  defp deadline_after(timing_key), do: now_ms() + timing(timing_key)
+
+  # The clock of the view's deadlines.
+  defp now_ms, do: System.system_time(:millisecond)
 
   ## Server callbacks
 
@@ -321,7 +411,12 @@ defmodule Website45sV3.Game.GameController do
             # Humans whose page has connected to this table at least once,
             # and whether the others have had their time to (`:no_show_check`).
             seen_players: MapSet.new(),
-            no_show_checked: false
+            no_show_checked: false,
+            # Set while the game is paused (see `pause/2`).
+            pause: nil,
+            # The trick and score screens waiting to move on: [{ref, message}]
+            # (see `schedule_transition/2`).
+            transitions: []
           })
           |> Map.merge(GameEvents.init())
           |> State.new()
@@ -373,6 +468,8 @@ defmodule Website45sV3.Game.GameController do
       bids_placed: 0,
       active_players: [],
       received_discards_from: [],
+      # How many cards each seat kept in the discard, once it has.
+      kept: %{},
       bagged: false,
       suit_led: nil,
       trump: nil,
@@ -426,7 +523,9 @@ defmodule Website45sV3.Game.GameController do
 
   # A finished table waits for its players (see `unattended?/1`), also for
   # ones whose seat a bot was playing when the game ended.
-  defp left_to_bots?(state), do: all_bot_controlled?(state) and not awaiting_next_game?(state)
+  # A paused game is left to `:pause_timeout`.
+  defp left_to_bots?(state),
+    do: all_bot_controlled?(state) and not awaiting_next_game?(state) and not paused?(state)
 
   # The timer record is `{ref, token}`, as for the unattended timer below.
   defp reconcile_all_bot_controlled_timer(state) do
@@ -462,8 +561,9 @@ defmodule Website45sV3.Game.GameController do
     humans = human_seats(state)
 
     # A finished table also waits for whoever claimed a seat through its
-    # link; `:next_game_timeout` bounds that wait.
-    humans != [] and
+    # link; `:next_game_timeout` bounds that wait. A paused game waits for
+    # its player, who has likely put their phone down, for `:pause_timeout`.
+    humans != [] and not paused?(state) and
       not Enum.any?(humans, &(&1 in state.active_players and not abandoned?(state, &1))) and
       not (awaiting_next_game?(state) and table_presence(state) != %{})
   end
@@ -544,6 +644,11 @@ defmodule Website45sV3.Game.GameController do
   # player's clock. A timer record is `%{kind: :idle | :bot, ref: ref}`
   # plus, for the turn timer, the `player_id` and `phase` it was armed for.
   # Idle timers also carry the `deadline` shown to the player as a countdown.
+  # A paused game runs none (see "Pausing").
+
+  defp ensure_timers(%{pause: %{}} = state) do
+    state |> cancel_turn_timer() |> cancel_discard_timers()
+  end
 
   defp ensure_timers(%{phase: :discard} = state) do
     state |> cancel_turn_timer() |> ensure_discard_timers()
@@ -564,26 +669,22 @@ defmodule Website45sV3.Game.GameController do
 
       _ ->
         state = cancel_turn_timer(state)
-        ref = start_turn_timer(kind, player_id, phase)
-
-        timer = %{
-          player_id: player_id,
-          phase: phase,
-          kind: kind,
-          ref: ref,
-          deadline: if(kind == :idle, do: deadline_after(:idle_timeout))
-        }
-
-        %{state | turn_timer: timer}
+        %{state | turn_timer: start_turn_timer(kind, player_id, phase, nil)}
     end
   end
 
-  defp start_turn_timer(:bot, player_id, phase) do
-    Process.send_after(self(), {:bot_execute, player_id, phase}, timing(:bot_move_delay))
+  # `left` is the time an idle clock had left when the game was paused;
+  # nil runs the full timeout.
+  defp start_turn_timer(:bot, player_id, phase, _left) do
+    message = {:bot_execute, player_id, phase}
+    ref = Process.send_after(self(), message, timing(:bot_move_delay))
+    %{player_id: player_id, phase: phase, kind: :bot, ref: ref, deadline: nil}
   end
 
-  defp start_turn_timer(:idle, player_id, phase) do
-    Process.send_after(self(), {:idle_timeout, player_id, phase}, timing(:idle_timeout))
+  defp start_turn_timer(:idle, player_id, phase, left) do
+    ms = left || timing(:idle_timeout)
+    ref = Process.send_after(self(), {:idle_timeout, player_id, phase}, ms)
+    %{player_id: player_id, phase: phase, kind: :idle, ref: ref, deadline: now_ms() + ms}
   end
 
   defp cancel_turn_timer(%{turn_timer: nil} = state), do: state
@@ -608,30 +709,23 @@ defmodule Website45sV3.Game.GameController do
 
     timers =
       Enum.reduce(pending, kept, fn player_id, acc ->
-        Map.put_new_lazy(acc, player_id, fn -> start_discard_timer(state, player_id) end)
+        Map.put_new_lazy(acc, player_id, fn ->
+          start_discard_timer(control_kind(state, player_id), player_id, nil)
+        end)
       end)
 
     %{state | discard_timers: timers}
   end
 
-  defp start_discard_timer(state, player_id) do
-    case control_kind(state, player_id) do
-      :bot ->
-        ref =
-          Process.send_after(
-            self(),
-            {:bot_execute, player_id, :discard},
-            timing(:bot_move_delay)
-          )
+  defp start_discard_timer(:bot, player_id, _left) do
+    ref = Process.send_after(self(), {:bot_execute, player_id, :discard}, timing(:bot_move_delay))
+    %{kind: :bot, ref: ref}
+  end
 
-        %{kind: :bot, ref: ref}
-
-      :idle ->
-        ref =
-          Process.send_after(self(), {:discard_idle_timeout, player_id}, timing(:discard_timeout))
-
-        %{kind: :idle, ref: ref, deadline: deadline_after(:discard_timeout)}
-    end
+  defp start_discard_timer(:idle, player_id, left) do
+    ms = left || timing(:discard_timeout)
+    ref = Process.send_after(self(), {:discard_idle_timeout, player_id}, ms)
+    %{kind: :idle, ref: ref, deadline: now_ms() + ms}
   end
 
   defp cancel_discard_timers(state) do
@@ -677,6 +771,130 @@ defmodule Website45sV3.Game.GameController do
     %{state | termination_timer_ref: ref}
   end
 
+  ## Pausing
+  #
+  # The only human at a table of bots can pause the game (`pause/2`). While
+  # `state.pause` is set, `ensure_timers/1` runs no clock and no bot, moves
+  # are ignored, and the trick and score screens are held: a transition
+  # that was waiting is cancelled and kept in `pause.held` (or kept there
+  # when its message arrives), and sent again with its full delay on
+  # `unpause/2`, so the player sees the table as they left it before it
+  # moves on. Idle clocks keep the time they had left (`pause.clocks`).
+  # Neither nobody being connected nor bots playing every seat ends a
+  # paused game; `:pause_timeout` does.
+
+  defp paused?(state), do: state.pause != nil
+
+  # Whether `player_id` may pause and unpause the game now: they hold its
+  # only human seat, and a hand is being played or scored.
+  defp can_pause?(state, player_id) do
+    human_seats(state) == [player_id] and not abandoned?(state, player_id) and
+      state.phase in [:bidding, :discard, :playing, :scoring]
+  end
+
+  defp pause_refusal(state, {action, player_id}) do
+    cond do
+      not can_pause?(state, player_id) -> :not_allowed
+      action == :pause and paused?(state) -> :already_paused
+      action == :unpause and not paused?(state) -> :not_paused
+      true -> nil
+    end
+  end
+
+  defp pause_game(state) do
+    now = now_ms()
+    token = make_ref()
+    ref = Process.send_after(self(), {:pause_timeout, token}, timing(:pause_timeout))
+
+    # Cancelled before it fired, or fired with its message still on the
+    # way: either way it comes back once the game is unpaused.
+    held = for {ref, message} <- state.transitions, Process.cancel_timer(ref), do: message
+
+    pause = %{
+      deadline: now + timing(:pause_timeout),
+      timer: {ref, token},
+      held: held,
+      clocks: idle_clocks_left(state, now)
+    }
+
+    %{state | pause: pause, transitions: []}
+    |> cancel_turn_timer()
+    |> cancel_discard_timers()
+  end
+
+  # The time each running idle clock has left: `{:turn, player_id, phase}`
+  # or `{:discard, player_id}` => milliseconds.
+  defp idle_clocks_left(state, now) do
+    turn =
+      case state.turn_timer do
+        %{kind: :idle, player_id: id, phase: phase, deadline: deadline} ->
+          [{{:turn, id, phase}, max(deadline - now, 0)}]
+
+        _ ->
+          []
+      end
+
+    discard =
+      for {id, %{kind: :idle, deadline: deadline}} <- state.discard_timers,
+          do: {{:discard, id}, max(deadline - now, 0)}
+
+    Map.new(turn ++ discard)
+  end
+
+  defp unpause_game(%{pause: pause} = state) do
+    {ref, _token} = pause.timer
+    Process.cancel_timer(ref)
+
+    state =
+      pause.held
+      |> Enum.reverse()
+      |> Enum.reduce(%{state | pause: nil}, &schedule_transition(&2, &1))
+
+    state |> restore_turn_clock(pause.clocks) |> restore_discard_clocks(pause.clocks)
+  end
+
+  # Armed here rather than by `ensure_timers/1`, which would start them
+  # over, so the view sent on unpausing has the right deadline.
+  defp restore_turn_clock(%{current_player_id: id, phase: phase} = state, clocks) do
+    with {:ok, left} <- Map.fetch(clocks, {:turn, id, phase}),
+         :idle <- control_kind(state, id) do
+      state = cancel_turn_timer(state)
+      %{state | turn_timer: start_turn_timer(:idle, id, phase, left)}
+    else
+      _ -> state
+    end
+  end
+
+  defp restore_discard_clocks(%{phase: :discard} = state, clocks) do
+    timers =
+      for {{:discard, id}, left} <- clocks,
+          id not in state.received_discards_from,
+          control_kind(state, id) == :idle,
+          into: state.discard_timers,
+          do: {id, start_discard_timer(:idle, id, left)}
+
+    %{state | discard_timers: timers}
+  end
+
+  defp restore_discard_clocks(state, _clocks), do: state
+
+  # The trick and score screens move on after a delay, kept track of so a
+  # pause can hold them.
+  defp schedule_transition(state, message) do
+    ref = Process.send_after(self(), message, transition_delay(message))
+    %{state | transitions: [{ref, message} | state.transitions]}
+  end
+
+  defp transition_delay(:end_scoring), do: timing(:scoring_display)
+  defp transition_delay(_message), do: timing(:trick_transition)
+
+  defp forget_transition(state, message) do
+    case Enum.find(state.transitions, &match?({_ref, ^message}, &1)) do
+      nil -> state
+      entry -> %{state | transitions: List.delete(state.transitions, entry)}
+    end
+  end
+
   @impl true
   def handle_call(:get_game_state, _from, state), do: {:reply, state, state}
 
@@ -712,6 +930,14 @@ defmodule Website45sV3.Game.GameController do
 
   def handle_call({:unclaim_seat, user_id}, _from, state) do
     {:reply, :ok, put_claims(state, drop_claim(state.claims, user_id))}
+  end
+
+  def handle_call({pause_or_unpause, _player_id} = message, _from, state)
+      when pause_or_unpause in [:pause, :unpause] do
+    case pause_refusal(state, message) do
+      nil -> handle_as_call(message, state)
+      reason -> {:reply, {:error, reason}, state}
+    end
   end
 
   def handle_call({:get_player_view, player_id}, _from, state) do
@@ -974,6 +1200,22 @@ defmodule Website45sV3.Game.GameController do
     end
   end
 
+  # While the game is paused nothing moves (see "Pausing"): its clocks and
+  # bots' timers are cancelled, but a message they sent just before can
+  # still arrive, and a page can still send a move.
+  defp handle_message(message, %{pause: %{}} = state) when is_held_move(message),
+    do: {:noreply, state}
+
+  # A trick or score screen moving on (`schedule_transition/2`), held while
+  # the game is paused.
+  defp handle_message(message, state) when is_transition(message) do
+    state = forget_transition(state, message)
+
+    if paused?(state),
+      do: {:noreply, update_in(state.pause.held, &[message | &1])},
+      else: transition(message, state)
+  end
+
   # A human who was seated but whose page never connected: matched from a
   # queue they had already left, or the redirect to the table never arrived.
   # Bots play the seat; the log line makes it visible.
@@ -1100,36 +1342,6 @@ defmodule Website45sV3.Game.GameController do
   defp handle_message({:confirm_discard, player, selected_cards, :bot}, state),
     do: maybe_confirm_discard(player, selected_cards, state, true)
 
-  defp handle_message(:end_scoring, state) do
-    # Cancel outstanding timers before the merge below overwrites their refs,
-    # otherwise the old 2h termination timer keeps running and kills the game
-    # mid-play.
-    state =
-      state
-      |> cancel_turn_timer()
-      |> cancel_discard_timers()
-      |> cancel_termination_timer()
-
-    new_state =
-      state
-      |> Map.merge(setup_game(state.player_ids, state.player_map, state.dealing_player_id))
-      |> Map.put(:active_players, state.active_players)
-      |> Map.put(:seat_bots, state.seat_bots)
-      |> Map.put(:auto_play_players, state.auto_play_players)
-      |> Map.put(:abandoned_players, state.abandoned_players)
-      |> Map.put(:all_bot_controlled_timer_ref, state.all_bot_controlled_timer_ref)
-      |> Map.put(:unattended_timer, state.unattended_timer)
-      |> log_deal()
-
-    broadcast_state(new_state)
-
-    new_state =
-      new_state
-      |> schedule_termination_timer(timing(:game_max_lifetime))
-
-    {:noreply, new_state}
-  end
-
   # Someone who claimed a seat came to or left the page the table's link
   # opens (`unattended?/1`).
   defp handle_message(
@@ -1215,8 +1427,9 @@ defmodule Website45sV3.Game.GameController do
         |> log("abandon", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
         |> reconcile_all_bot_controlled_timer()
 
-      # A waiting table's players see a bot in the seat for the next game.
-      if awaiting_next_game?(new_state), do: broadcast_state(new_state)
+      # The other players see the bot in the seat (`bot_ids`) right away,
+      # and a waiting table's players see it in the seat for the next game.
+      broadcast_state(new_state)
       {:noreply, announce_table(new_state)}
     else
       {:noreply, state}
@@ -1306,7 +1519,46 @@ defmodule Website45sV3.Game.GameController do
     end
   end
 
-  defp handle_message({:transition_to_end_bid, winning_player_id}, %{phase: :playing} = state) do
+  defp handle_message({:pause, player_id} = message, state) do
+    if pause_refusal(state, message) do
+      {:noreply, state}
+    else
+      new_state =
+        state
+        |> disable_auto_play(player_id)
+        |> pause_game()
+        |> log("pause", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
+        |> reconcile_all_bot_controlled_timer()
+
+      broadcast_state(new_state)
+      {:noreply, new_state}
+    end
+  end
+
+  defp handle_message({:unpause, player_id} = message, state) do
+    if pause_refusal(state, message) do
+      {:noreply, state}
+    else
+      new_state =
+        state
+        |> unpause_game()
+        |> log("unpause", %{p: GameEvents.seat(state, player_id)})
+        |> reconcile_all_bot_controlled_timer()
+
+      broadcast_state(new_state)
+      {:noreply, new_state}
+    end
+  end
+
+  # The player did not come back: the game ends as an unattended one does.
+  defp handle_message({:pause_timeout, token}, %{pause: %{timer: {_ref, token}}} = state),
+    do: {:stop, :normal, state}
+
+  defp handle_message({:pause_timeout, _stale_token}, state), do: {:noreply, state}
+
+  defp handle_message(_msg, state), do: {:noreply, state}
+
+  defp transition({:transition_to_end_bid, winning_player_id}, %{phase: :playing} = state) do
     new_state = %{
       state
       | current_player_id: winning_player_id,
@@ -1319,9 +1571,9 @@ defmodule Website45sV3.Game.GameController do
     {:noreply, new_state}
   end
 
-  defp handle_message({:transition_to_end_bid, _winning_player_id}, state), do: {:noreply, state}
+  defp transition({:transition_to_end_bid, _winning_player_id}, state), do: {:noreply, state}
 
-  defp handle_message(:transition_to_scoring, state) do
+  defp transition(:transition_to_scoring, state) do
     new_state = %{
       state
       | phase: :scoring,
@@ -1335,12 +1587,11 @@ defmodule Website45sV3.Game.GameController do
 
     broadcast_state(new_state)
 
-    Process.send_after(self(), :end_scoring, timing(:scoring_display))
     # Nobody is on the clock while scores are shown.
-    {:noreply, new_state}
+    {:noreply, schedule_transition(new_state, :end_scoring)}
   end
 
-  defp handle_message(:transition_to_final_scoring, state) do
+  defp transition(:transition_to_final_scoring, state) do
     new_state = %{
       state
       | phase: :final_scoring,
@@ -1359,7 +1610,35 @@ defmodule Website45sV3.Game.GameController do
      |> reconcile_all_bot_controlled_timer()}
   end
 
-  defp handle_message(_msg, state), do: {:noreply, state}
+  defp transition(:end_scoring, state) do
+    # Cancel outstanding timers before the merge below overwrites their refs,
+    # otherwise the old 2h termination timer keeps running and kills the game
+    # mid-play.
+    state =
+      state
+      |> cancel_turn_timer()
+      |> cancel_discard_timers()
+      |> cancel_termination_timer()
+
+    new_state =
+      state
+      |> Map.merge(setup_game(state.player_ids, state.player_map, state.dealing_player_id))
+      |> Map.put(:active_players, state.active_players)
+      |> Map.put(:seat_bots, state.seat_bots)
+      |> Map.put(:auto_play_players, state.auto_play_players)
+      |> Map.put(:abandoned_players, state.abandoned_players)
+      |> Map.put(:all_bot_controlled_timer_ref, state.all_bot_controlled_timer_ref)
+      |> Map.put(:unattended_timer, state.unattended_timer)
+      |> log_deal()
+
+    broadcast_state(new_state)
+
+    new_state =
+      new_state
+      |> schedule_termination_timer(timing(:game_max_lifetime))
+
+    {:noreply, new_state}
+  end
 
   # A player who left for good no longer plays the seat, whatever a page
   # they still have open sends.
@@ -1548,13 +1827,10 @@ defmodule Website45sV3.Game.GameController do
 
     # The winner leads the next trick once everyone has seen this one. After
     # the fifth trick the hand is scored instead, so no lead follows.
-    if trick_number < 5 do
-      Process.send_after(
-        self(),
-        {:transition_to_end_bid, winner.player_id},
-        timing(:trick_transition)
-      )
-    end
+    state =
+      if trick_number < 5,
+        do: schedule_transition(state, {:transition_to_end_bid, winner.player_id}),
+        else: state
 
     state
     |> add_round_points(winner.player_id, 5)
@@ -1726,7 +2002,8 @@ defmodule Website45sV3.Game.GameController do
       state
       | hands: Map.put(state.hands, player, kept),
         discard_pile: state.discard_pile ++ discarded,
-        received_discards_from: Enum.uniq([player | state.received_discards_from])
+        received_discards_from: Enum.uniq([player | state.received_discards_from]),
+        kept: Map.put(state.kept, player, length(kept))
     }
   end
 
@@ -1803,10 +2080,10 @@ defmodule Website45sV3.Game.GameController do
         do: :transition_to_scoring,
         else: :transition_to_final_scoring
 
-    Process.send_after(self(), transition, timing(:trick_transition))
-
     state =
-      log(state, "score", %{
+      state
+      |> schedule_transition(transition)
+      |> log("score", %{
         hand: length(state.team_1_history) + 1,
         d1: result.changes.team1,
         d2: result.changes.team2,

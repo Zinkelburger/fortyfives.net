@@ -327,6 +327,21 @@ defmodule Website45sV3.AnalyticsTest do
 
       assert Timeline.text(document, clicks) =~ "winner: team1"
     end
+
+    test "names a pause and the end of it" do
+      document = %{
+        "players" => [%{"seat" => 0, "name" => "Ann", "bot" => false}],
+        "events" => [
+          %{"t" => 1_000, "e" => "pause", "p" => 0, "phase" => "Playing"},
+          %{"t" => 61_000, "e" => "unpause", "p" => 0}
+        ]
+      }
+
+      assert Timeline.lines(document) == [
+               "00:01.0  Ann paused the game during Playing",
+               "01:01.0  [+60.0s] Ann unpaused the game"
+             ]
+    end
   end
 
   describe "GameEvents" do

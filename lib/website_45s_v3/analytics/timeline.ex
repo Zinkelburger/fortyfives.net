@@ -136,6 +136,11 @@ defmodule Website45sV3.Analytics.Timeline do
   defp describe(%{"e" => "resume"} = e, names),
     do: "#{name(names, e["p"])} takes back control"
 
+  defp describe(%{"e" => "pause"} = e, names),
+    do: "#{name(names, e["p"])} paused the game during #{e["phase"]}"
+
+  defp describe(%{"e" => "unpause"} = e, names), do: "#{name(names, e["p"])} unpaused the game"
+
   defp describe(%{"e" => "abandon"} = e, names),
     do: "#{name(names, e["p"])} left the game for good during #{e["phase"]}"
 

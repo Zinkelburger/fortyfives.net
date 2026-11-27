@@ -6,6 +6,7 @@ defmodule Website45sV3.Game.GameControllerTest do
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.GameEvents
+  alias Website45sV3.Game.GameLog
   alias Website45sV3.Game.GameSupervisor
   alias Website45sV3.Game.Rules
 
@@ -284,7 +285,7 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert view.dealing_player_id == state.dealing_player_id
       refute view.auto_playing
 
-      for secret <- [:hands, :deck, :discard_pile, :turn_timer, :discard_timers] do
+      for secret <- [:hands, :deck, :discard_pile, :turn_timer, :discard_timers, :pause] do
         refute Map.has_key?(view, secret), "#{secret} leaked into the player view"
       end
     end
@@ -486,6 +487,490 @@ defmodule Website45sV3.Game.GameControllerTest do
 
       state = drive!(pid, fn state -> state.phase == :scoring end)
       assert state.team_scores == %{team1: 15, team2: 10}
+    end
+  end
+
+  describe "kept counts" do
+    test "every seat sees how many cards each seat kept, from its discard to the next deal" do
+      override_timings(scoring_display: 500)
+      pid = start_test_game(@humans)
+      drive_bidding!(pid)
+
+      view = fn player ->
+        GameController.player_view(GameController.get_game_state(pid), player)
+      end
+
+      assert view.("human_1").kept == %{}
+
+      state = GameController.get_game_state(pid)
+      [first, second | _] = Enum.filter(state.player_ids, &(length(state.hands[&1]) == 5))
+      keep = fn player, n -> state.hands[player] |> Enum.take(n) |> Enum.map(&Card.encode/1) end
+
+      send(pid, {:confirm_discard, first, keep.(first, 2)})
+      # A bot's discard counts the same.
+      send(pid, {:confirm_discard, second, keep.(second, 4), :bot})
+      _sync = GameController.get_game_state(pid)
+
+      for {_name, player} <- @humans do
+        assert view.(player).kept == %{first => 2, second => 4}
+      end
+
+      state = drive_discards!(pid)
+      assert state.phase == :playing
+      kept = view.("human_1").kept
+      assert map_size(kept) == 4
+      assert %{^first => 2, ^second => 4} = kept
+
+      state = drive!(pid, &(&1.phase == :scoring))
+      assert GameController.player_view(state, "human_2").kept == kept
+
+      state = drive!(pid, &(&1.phase == :bidding))
+      assert GameController.player_view(state, "human_2").kept == %{}
+    end
+  end
+
+  describe "hand points and the high trump" do
+    # A hand being played with clubs trump: team 2 has won a trick with the
+    # 2 of clubs, team 1 one with the king of spades; human_1 (team 1) has
+    # just led the jack of clubs and human_2 holds the 5 of clubs.
+    defp mid_hand(pid) do
+      card = fn {player, value, suit} -> %{player_id: player, card: Card.new(value, suit)} end
+
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | phase: :playing,
+            trump: :clubs,
+            current_player_id: "human_2",
+            hands: %{
+              "human_1" => [Card.new(3, :hearts), Card.new(4, :hearts)],
+              "human_2" => [Card.new(5, :clubs), Card.new(6, :hearts), Card.new(7, :hearts)],
+              "human_3" => [Card.new(8, :hearts), Card.new(9, :hearts), Card.new(10, :hearts)],
+              "human_4" => [Card.new(11, :hearts), Card.new(12, :hearts), Card.new(13, :hearts)]
+            },
+            trick_winning_cards:
+              Enum.map([{"human_2", 2, :clubs}, {"human_3", 13, :spades}], card),
+            played_cards: [card.({"human_1", 11, :clubs})],
+            suit_led: :clubs,
+            legal_moves: %{},
+            winning_bid: {15, "human_1", :clubs}
+        }
+      end)
+    end
+
+    test "are this hand's tricks plus 5 for the team with the highest trump so far" do
+      pid = start_test_game(@humans)
+
+      view = GameController.player_view(GameController.get_game_state(pid), "human_3")
+      assert {view.hand_points, view.high_trump} == {%{team1: 0, team2: 0}, nil}
+
+      mid_hand(pid)
+      view = GameController.player_view(GameController.get_game_state(pid), "human_3")
+      # The jack on the table beats the 2 that won a trick.
+      assert view.high_trump == %{card: Card.new(11, :clubs), player_id: "human_1"}
+      assert view.high_trump in view.played_cards
+      assert view.hand_points == %{team1: 10, team2: 5}
+
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:human_3")
+      join_presence(pid, ["human_3"])
+      assert_receive {:update_state, _first_view}
+
+      send(pid, {:play_card, "human_2", Card.new(5, :clubs)})
+      assert_receive {:update_state, view}
+      assert view.high_trump == %{card: Card.new(5, :clubs), player_id: "human_2"}
+      assert view.hand_points == %{team1: 5, team2: 10}
+    end
+
+    test "show the hand's final points after its last trick, until the scores" do
+      override_timings(trick_transition: 300, scoring_display: 500)
+      pid = start_test_game(@humans)
+
+      # human_4 (team 2) wins the last trick with the ace of hearts.
+      final_trick(pid,
+        trump: :clubs,
+        winners: [
+          {"human_2", 13, :spades},
+          {"human_1", 2, :clubs},
+          {"human_3", 13, :diamonds},
+          {"human_4", 12, :diamonds}
+        ],
+        table: [{"human_1", 4, :diamonds}, {"human_2", 3, :diamonds}, {"human_3", 5, :diamonds}],
+        to_play: {"human_4", 1, :hearts}
+      )
+
+      state = GameController.get_game_state(pid)
+      assert {state.phase, state.current_player_id} == {:playing, nil}
+      # The hand has been scored already.
+      assert state.round_scores == %{team1: 0, team2: 0}
+      assert state.team_scores == %{team1: -15, team2: 20}
+
+      view = GameController.player_view(state, "human_1")
+      assert view.hand_points == %{team1: 10, team2: 20}
+      assert view.high_trump == %{card: Card.new(1, :hearts), player_id: "human_4"}
+
+      state = drive!(pid, &(&1.phase == :scoring))
+      view = GameController.player_view(state, "human_1")
+      assert {view.hand_points, view.high_trump} == {%{team1: 0, team2: 0}, nil}
+    end
+
+    test "pay no bonus when no trump has been played, as the scoring does" do
+      override_timings(trick_transition: 300)
+      pid = start_test_game(@humans)
+
+      final_trick(pid,
+        trump: :clubs,
+        winners: [
+          {"human_2", 13, :spades},
+          {"human_1", 10, :spades},
+          {"human_3", 13, :diamonds},
+          {"human_4", 12, :diamonds}
+        ],
+        table: [{"human_1", 4, :diamonds}, {"human_2", 3, :diamonds}, {"human_3", 5, :diamonds}],
+        to_play: {"human_4", 13, :hearts}
+      )
+
+      state = GameController.get_game_state(pid)
+      view = GameController.player_view(state, "human_1")
+      assert view.high_trump == nil
+      assert view.hand_points == %{team1: 15, team2: 10}
+      assert state.team_scores == view.hand_points
+    end
+  end
+
+  describe "pausing" do
+    # Ending a game writes its log.
+    setup do
+      owner = Sandbox.start_owner!(Website45sV3.Repo, shared: true)
+      on_exit(fn -> Sandbox.stop_owner(owner) end)
+    end
+
+    # One human at seat 0 and three bots.
+    defp start_solo_game do
+      n = System.unique_integer([:positive])
+      human = "solo_#{n}"
+
+      players = [
+        {"Me", human},
+        {"Ann", "bot_#{n}_a"},
+        {"Ben", "bot_#{n}_b"},
+        {"Cat", "bot_#{n}_c"}
+      ]
+
+      pid = start_test_game(players)
+      {pid, GameController.get_game_state(pid).game_name, human}
+    end
+
+    defp solo_view(pid, human) do
+      {:ok, view} = GameController.get_player_view(pid, human)
+      view
+    end
+
+    # The bots wait for the test to move them.
+    defp hold_bots, do: override_timings(bot_move_delay: 60_000)
+
+    test "only the lone human at a table of bots may pause, while a hand is on" do
+      {pid, game, human} = start_solo_game()
+      bot = Enum.at(GameController.get_game_state(pid).player_ids, 1)
+
+      assert %{can_pause: true, paused: false, pause_deadline: nil} = solo_view(pid, human)
+      assert GameController.pause(game, bot) == {:error, :not_allowed}
+      assert GameController.unpause(game, human) == {:error, :not_paused}
+      assert GameController.pause("no_such_game", human) == {:error, :game_not_found}
+
+      # Not at a table of humans.
+      humans = start_test_game(@humans)
+      humans_game = GameController.get_game_state(humans).game_name
+
+      for {_name, id} <- @humans do
+        {:ok, view} = GameController.get_player_view(humans, id)
+        refute view.can_pause
+        assert GameController.pause(humans_game, id) == {:error, :not_allowed}
+      end
+
+      refute GameController.get_game_state(humans).pause
+
+      # Nor once the game is over.
+      :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
+      refute solo_view(pid, human).can_pause
+      assert GameController.pause(game, human) == {:error, :not_allowed}
+
+      # A stray message is no more than a no-op.
+      send(pid, {:pause, bot})
+      send(pid, {:unpause, human})
+      assert Process.alive?(pid)
+      refute GameController.get_game_state(pid).pause
+    end
+
+    test "nothing moves while paused; moves are refused and unpausing goes on" do
+      hold_bots()
+      {pid, game, human} = start_solo_game()
+      state = drive!(pid, &(&1.current_player_id == human))
+      bot = Enum.at(state.player_ids, 1)
+      started = System.system_time(:millisecond)
+
+      assert GameController.pause(game, human) == :ok
+      assert GameController.pause(game, human) == {:error, :already_paused}
+
+      state = GameController.get_game_state(pid)
+      assert {state.turn_timer, state.discard_timers} == {nil, %{}}
+
+      view = solo_view(pid, human)
+      assert %{paused: true, can_pause: true, deadline: nil} = view
+
+      timeout = GameController.timing(:pause_timeout)
+      now = System.system_time(:millisecond)
+      assert view.pause_deadline in (started + timeout)..(now + timeout)
+
+      # The player's own move, a bot's, and the clocks that fired just
+      # before the pause.
+      move = next_move(state)
+      send(pid, move)
+      send(pid, Tuple.insert_at(move, tuple_size(move), :bot))
+      send(pid, {:bot_execute, human, :bidding})
+      send(pid, {:idle_timeout, human, :bidding})
+      send(pid, {:bot_execute, bot, :bidding})
+
+      paused = GameController.get_game_state(pid)
+      assert paused.bids_placed == state.bids_placed
+      assert paused.current_player_id == human
+      assert paused.auto_play_players == MapSet.new()
+      assert {paused.turn_timer, paused.discard_timers} == {nil, %{}}
+
+      assert [%{"e" => "pause", "p" => 0, "phase" => "Bidding"} | _] = paused.events
+
+      assert GameController.unpause(game, human) == :ok
+      assert GameController.unpause(game, human) == {:error, :not_paused}
+      assert %{paused: false, pause_deadline: nil, deadline: deadline} = solo_view(pid, human)
+      assert is_integer(deadline)
+      assert [%{"e" => "unpause", "p" => 0} | _] = GameController.get_game_state(pid).events
+
+      send(pid, move)
+      assert GameController.get_game_state(pid).bids_placed == state.bids_placed + 1
+    end
+
+    test "the player's turn clock goes on with the time it had left" do
+      override_timings(idle_timeout: 5_000)
+      {pid, game, human} = start_solo_game()
+      state = drive!(pid, &(&1.current_player_id == human))
+      %{deadline: deadline} = state.turn_timer
+
+      Process.sleep(300)
+      left = deadline - System.system_time(:millisecond)
+      :ok = GameController.pause(game, human)
+      Process.sleep(300)
+      :ok = GameController.unpause(game, human)
+
+      state = GameController.get_game_state(pid)
+
+      assert %{player_id: ^human, kind: :idle, ref: ref, deadline: new_deadline} =
+               state.turn_timer
+
+      assert Process.read_timer(ref) in (left - 500)..left
+      assert new_deadline >= deadline + 250
+      assert solo_view(pid, human).deadline == new_deadline
+    end
+
+    test "a discard clock keeps its time; bots that had not discarded wait" do
+      hold_bots()
+      override_timings(discard_timeout: 5_000)
+      {pid, game, human} = start_solo_game()
+      state = drive_bidding!(pid)
+      [_ | bots] = state.player_ids
+      keep = fn state, id -> state.hands[id] |> Enum.take(3) |> Enum.map(&Card.encode/1) end
+
+      # The bots have discarded and the player has not.
+      for bot <- bots, do: send(pid, {:confirm_discard, bot, keep.(state, bot), :bot})
+      %{discard_timers: %{^human => %{deadline: deadline}}} = GameController.get_game_state(pid)
+      left = deadline - System.system_time(:millisecond)
+      :ok = GameController.pause(game, human)
+      assert GameController.get_game_state(pid).discard_timers == %{}
+      assert solo_view(pid, human).deadline == nil
+      Process.sleep(200)
+      :ok = GameController.unpause(game, human)
+
+      %{discard_timers: %{^human => %{kind: :idle, ref: ref}}} =
+        GameController.get_game_state(pid)
+
+      assert Process.read_timer(ref) in (left - 500)..left
+
+      # The player has discarded and the bots have not: they would move at
+      # once, but not while the game is paused.
+      {pid, game, human} = start_solo_game()
+      state = drive_bidding!(pid)
+      send(pid, {:confirm_discard, human, keep.(state, human)})
+      override_timings(bot_move_delay: 10)
+      :ok = GameController.pause(game, human)
+      Process.sleep(100)
+      assert GameController.get_game_state(pid).received_discards_from == [human]
+
+      :ok = GameController.unpause(game, human)
+      wait_until(fn -> GameController.get_game_state(pid).phase == :playing end)
+    end
+
+    test "a finished trick stays on the table, also its full delay after unpausing" do
+      override_timings(trick_transition: 300)
+      hold_bots()
+      {pid, game, human} = start_solo_game()
+      state = drive!(pid, &(&1.phase == :playing and length(&1.played_cards) == 3))
+      :erlang.trace(pid, true, [:receive])
+      [message] = drive_last_card!(pid, state)
+
+      :ok = GameController.pause(game, human)
+      Process.sleep(400)
+      state = GameController.get_game_state(pid)
+      assert {length(state.played_cards), state.current_player_id} == {4, nil}
+      assert state.pause.held == [message]
+      assert state.transitions == []
+      assert solo_view(pid, human).trick_winner_id != nil
+
+      :ok = GameController.unpause(game, human)
+      Process.sleep(150)
+      assert length(GameController.get_game_state(pid).played_cards) == 4
+
+      {:transition_to_end_bid, winner} = message
+      wait_until(fn -> GameController.get_game_state(pid).current_player_id == winner end)
+      assert GameController.get_game_state(pid).played_cards == []
+      Process.sleep(400)
+      assert collect_traced(pid, &(&1 == message)) == 1
+    end
+
+    test "a trick's message already on its way when the pause arrives is held, once" do
+      override_timings(trick_transition: 400)
+      hold_bots()
+      {pid, game, human} = start_solo_game()
+      state = drive!(pid, &(&1.phase == :playing and length(&1.played_cards) == 3))
+      [message] = drive_last_card!(pid, state)
+
+      # The pause is waiting when the trick's timer fires behind it.
+      :sys.suspend(pid)
+      pause = Task.async(fn -> GameController.pause(game, human) end)
+      wait_until(fn -> call_queued?(pid, {:pause, human}) end)
+      wait_until(fn -> message in elem(Process.info(pid, :messages), 1) end)
+
+      {:messages, [{:"$gen_call", _from, {:pause, ^human}}, ^message]} =
+        Process.info(pid, :messages)
+
+      :sys.resume(pid)
+      assert Task.await(pause) == :ok
+
+      state = GameController.get_game_state(pid)
+      assert state.pause.held == [message]
+      assert length(state.played_cards) == 4
+
+      :erlang.trace(pid, true, [:receive])
+      :ok = GameController.unpause(game, human)
+      {:transition_to_end_bid, winner} = message
+      wait_until(fn -> GameController.get_game_state(pid).current_player_id == winner end)
+      Process.sleep(200)
+      assert collect_traced(pid, &(&1 == message)) == 1
+    end
+
+    test "the scores stay up while paused" do
+      override_timings(scoring_display: 300)
+      hold_bots()
+      {pid, game, human} = start_solo_game()
+      drive!(pid, &(&1.phase == :scoring))
+
+      :ok = GameController.pause(game, human)
+      Process.sleep(400)
+      assert GameController.get_game_state(pid).phase == :scoring
+
+      :ok = GameController.unpause(game, human)
+      Process.sleep(100)
+      assert GameController.get_game_state(pid).phase == :scoring
+      wait_until(fn -> GameController.get_game_state(pid).phase == :bidding end)
+    end
+
+    test "pausing takes the seat back from the bot playing it" do
+      hold_bots()
+      {pid, game, human} = start_solo_game()
+      drive!(pid, &(&1.current_player_id == human))
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{human}")
+      send(pid, {:idle_timeout, human, :bidding})
+      assert solo_view(pid, human).auto_playing
+
+      :ok = GameController.pause(game, human)
+      assert_receive :auto_play_disabled
+      state = GameController.get_game_state(pid)
+      refute MapSet.member?(state.auto_play_players, human)
+      assert [%{"e" => "pause"}, %{"e" => "resume"} | _] = state.events
+
+      # Unpausing gives the player a whole turn.
+      :ok = GameController.unpause(game, human)
+
+      assert Process.read_timer(GameController.get_game_state(pid).turn_timer.ref) >
+               GameController.timing(:idle_timeout) - 1_000
+    end
+
+    test "a paused game nobody is at waits for the pause timeout, not the minute" do
+      override_timings(unattended_timeout: 50, pause_timeout: 400)
+      {pid, game, human} = start_solo_game()
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+      join_presence(pid, [human])
+      :ok = GameController.pause(game, human)
+
+      # The phone is locked.
+      leave_presence(pid, [human])
+      assert GameController.get_game_state(pid).unattended_timer == nil
+      refute_receive {:DOWN, ^ref, _, _, _}, 150
+
+      # Coming back to the table does not unpause it.
+      join_presence(pid, [human])
+      leave_presence(pid, [human])
+      state = GameController.get_game_state(pid)
+      assert state.pause
+      assert state.auto_play_players == MapSet.new()
+
+      # Nor does the slot draining end it sooner.
+      send(pid, :slot_draining)
+      assert GameController.get_game_state(pid).pause
+
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 1_000
+
+      assert %GameLog{ended: "abandoned"} =
+               Website45sV3.Repo.get_by(GameLog, game_name: game)
+    end
+
+    test "the all-bot timer does not end a paused game" do
+      {pid, game, human} = start_solo_game()
+      :ok = GameController.pause(game, human)
+      token = make_ref()
+
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | auto_play_players: MapSet.new([human]),
+            all_bot_controlled_timer_ref: {make_ref(), token}
+        }
+      end)
+
+      send(pid, {:all_bot_controlled_timeout, token})
+      assert GameController.get_game_state(pid).pause
+    end
+
+    test "unpausing stops the pause timeout" do
+      override_timings(pause_timeout: 100)
+      {pid, game, human} = start_solo_game()
+      join_presence(pid, [human])
+      :ok = GameController.pause(game, human)
+      %{pause: %{timer: {_ref, token}}} = GameController.get_game_state(pid)
+      :ok = GameController.unpause(game, human)
+
+      send(pid, {:pause_timeout, token})
+      Process.sleep(200)
+      assert Process.alive?(pid)
+    end
+
+    test "leaving a paused game ends it" do
+      {pid, game, human} = start_solo_game()
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+      :ok = GameController.pause(game, human)
+
+      assert GameController.leave(game, human) == :ok
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 1_000
+      assert %GameLog{ended: "abandoned"} = Website45sV3.Repo.get_by(GameLog, game_name: game)
     end
   end
 
@@ -1223,6 +1708,17 @@ defmodule Website45sV3.Game.GameControllerTest do
       end
     end
 
+    test "the other players see a bot in the seat as soon as its player leaves" do
+      pid = start_test_game(@humans)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:human_1")
+      join_presence(pid, ["human_1", "human_3"])
+      assert_receive {:update_state, %{bot_ids: []}}
+
+      send(pid, {:abandon_game, "human_3"})
+
+      assert_receive {:update_state, %{bot_ids: ["human_3"], phase: :bidding}}
+    end
+
     test "an abandoned player cannot resume control of their seat" do
       [{_, quitter_id} | _] = players = unique_players()
       {:ok, pid} = GameController.start_link({unique_game_name(), players})
@@ -1328,6 +1824,20 @@ defmodule Website45sV3.Game.GameControllerTest do
         do: Application.put_env(:website_45s_v3, :max_concurrent_games, previous),
         else: Application.delete_env(:website_45s_v3, :max_concurrent_games)
     end)
+  end
+
+  # Plays the fourth card of the trick in `state`; returns the transitions
+  # the game then has waiting.
+  defp drive_last_card!(pid, state) do
+    send(pid, next_move(state))
+    wait_for_change(pid, state)
+    Enum.map(GameController.get_game_state(pid).transitions, &elem(&1, 1))
+  end
+
+  # Whether a call of `request` waits in the game's mailbox.
+  defp call_queued?(pid, request) do
+    {:messages, messages} = Process.info(pid, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, ^request}, &1))
   end
 
   # Whether `player_id`'s leave/3 call waits in the game's mailbox.

@@ -27,7 +27,10 @@ defmodule Website45sV3.Analytics.Insights do
   # Delay between a trick's last card and the next lead (GameController's
   # :trick_transition), taken off think times that start at a trick.
   @trick_pause_ms 2_000
-  @presence_events ~w(join leave idle resume abandon)
+  # Events that land between turns without starting one. "pause" and
+  # "unpause" (GameController.pause/2) also stop the clock of the move they
+  # interrupt (see `think_times/2`).
+  @presence_events ~w(join leave idle resume abandon pause unpause)
 
   @doc """
   The report for the last `days` days (default 14).
@@ -218,22 +221,51 @@ defmodule Website45sV3.Analytics.Insights do
   end
 
   # How long each of this seat's own moves took: from the moment it became
-  # their turn (the previous event; for discards, the kitty) to the move.
-  # Approximate: animations the log doesn't record are included.
+  # their turn (the previous event; for discards, the kitty) to the move,
+  # less any time the game was paused in between. Approximate: animations
+  # the log doesn't record are included.
   defp think_times(events, seat) do
+    pauses = pauses(events)
+
     events
     |> Enum.with_index()
     |> Enum.flat_map(fn {event, i} ->
       if event["p"] == seat and event["e"] in @actions and event["b"] != true and i > 0 do
-        start = turn_start(events, i, event["e"])
-        [%{action: event["e"], hand: hand_at(events, event["t"]), ms: max(event["t"] - start, 0)}]
+        start = turn_start(events, i, event["e"], pauses)
+        ms = event["t"] - start - paused_ms(pauses, start, event["t"])
+        [%{action: event["e"], hand: hand_at(events, event["t"]), ms: max(ms, 0)}]
       else
         []
       end
     end)
   end
 
-  defp turn_start(events, i, "discard") do
+  # The game's pauses as `{from, to}`, `to` nil for one it ended in.
+  defp pauses(events) do
+    {closed, open} =
+      Enum.reduce(events, {[], nil}, fn
+        %{"e" => "pause", "t" => t}, {closed, nil} ->
+          {closed, t}
+
+        %{"e" => "unpause", "t" => t}, {closed, from} when is_integer(from) ->
+          {[{from, t} | closed], nil}
+
+        _event, acc ->
+          acc
+      end)
+
+    Enum.reverse(closed, if(open, do: [{open, nil}], else: []))
+  end
+
+  # How much of `from..to` the game spent paused.
+  defp paused_ms(pauses, from, to) do
+    pauses
+    |> Enum.map(fn {paused, unpaused} -> min(unpaused || to, to) - max(paused, from) end)
+    |> Enum.filter(&(&1 > 0))
+    |> Enum.sum()
+  end
+
+  defp turn_start(events, i, "discard", _pauses) do
     events
     |> Enum.take(i)
     |> Enum.reverse()
@@ -242,15 +274,27 @@ defmodule Website45sV3.Analytics.Insights do
 
   # Presence events (join, leave, idle, ...) land between turns without
   # starting one.
-  defp turn_start(events, i, _action) do
+  defp turn_start(events, i, _action, pauses) do
     events
     |> Enum.take(i)
     |> Enum.reverse()
     |> Enum.find(&(&1["e"] not in @presence_events))
     |> case do
-      %{"e" => "trick", "t" => t} -> t + @trick_pause_ms
+      %{"e" => "trick", "t" => t} -> next_lead(t, pauses)
       %{"t" => t} -> t
       nil -> 0
+    end
+  end
+
+  # The next trick is led `@trick_pause_ms` after one ends or, when the game
+  # was paused before then, `@trick_pause_ms` after it was unpaused (a
+  # paused game shows the trick for the whole delay again).
+  defp next_lead(t, pauses) do
+    lead = t + @trick_pause_ms
+
+    case Enum.find(pauses, fn {from, to} -> from >= t and from < lead and to != nil and to > t end) do
+      {_from, to} -> next_lead(to, pauses)
+      nil -> lead
     end
   end
 

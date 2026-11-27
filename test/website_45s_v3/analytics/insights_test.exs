@@ -166,6 +166,30 @@ defmodule Website45sV3.Analytics.InsightsTest do
              build([], games).decision_times
   end
 
+  test "time the game spent paused is not counted as thinking" do
+    # Paused for 60 s during their own turn: a 3 s bid.
+    in_turn = [
+      %{"t" => 2_500, "e" => "pause", "p" => 0, "phase" => "Bidding"},
+      %{"t" => 62_500, "e" => "unpause", "p" => 0}
+    ]
+
+    # Paused in the 2 s a finished trick stays on the table: the next lead
+    # came 2 s after unpausing (at 74 s), and the play 1 s after that.
+    after_trick = [
+      %{"t" => 9_000, "e" => "trick", "n" => 1, "w" => 0},
+      %{"t" => 10_000, "e" => "pause", "p" => 0, "phase" => "Playing"},
+      %{"t" => 72_000, "e" => "unpause", "p" => 0}
+    ]
+
+    games = [
+      game(1, "A", "p1", [{65_000, "bid", false}], extra: in_turn),
+      game(2, "B", "p2", [{5_000, "bid", false}, {75_000, "play", false}], extra: after_trick)
+    ]
+
+    times = build([], games).decision_times |> Map.new(&{&1.action, {&1.n, &1.median_ms}})
+    assert times == %{"bid" => {2, 3_000}, "play" => {1, 1_000}}
+  end
+
   test "bot difficulty counts only lone humans who finished" do
     games = [
       game(1, "A", "p1", [{3_000, "bid", false}], winner: "team1"),

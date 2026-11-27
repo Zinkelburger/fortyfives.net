@@ -41,6 +41,20 @@ defmodule Website45sV3.Game.State do
           optional(:deadline) => integer() | nil
         }
 
+  @typedoc """
+  A pause (`GameController.pause/2`): when it runs out (`deadline`, system
+  milliseconds, and the `timer` that ends the game then), the trick and
+  score screens it holds back, and the time left on each idle clock.
+  """
+  @type pause :: %{
+          deadline: integer(),
+          timer: {reference(), reference()},
+          held: [term()],
+          clocks: %{
+            ({:turn, player_id(), Phase.t()} | {:discard, player_id()}) => non_neg_integer()
+          }
+        }
+
   @type t :: %__MODULE__{
           # The hand being played.
           phase: Phase.t(),
@@ -57,6 +71,7 @@ defmodule Website45sV3.Game.State do
           bids: %{player_id() => {non_neg_integer(), Suit.t() | :pass}},
           bids_placed: 0..4,
           received_discards_from: [player_id()],
+          kept: %{player_id() => non_neg_integer()},
           bagged: boolean(),
           suit_led: Suit.t() | nil,
           trump: Suit.t() | nil,
@@ -75,6 +90,8 @@ defmodule Website45sV3.Game.State do
           termination_timer_ref: reference() | nil,
           all_bot_controlled_timer_ref: {reference(), reference()} | nil,
           unattended_timer: {reference(), reference()} | nil,
+          pause: pause() | nil,
+          transitions: [{reference(), term()}],
           # The game as a whole.
           game_name: String.t(),
           team_scores: %{team() => integer()},
@@ -110,6 +127,7 @@ defmodule Website45sV3.Game.State do
     :bids,
     :bids_placed,
     :received_discards_from,
+    :kept,
     :bagged,
     :suit_led,
     :trump,
@@ -127,6 +145,8 @@ defmodule Website45sV3.Game.State do
     :termination_timer_ref,
     :all_bot_controlled_timer_ref,
     :unattended_timer,
+    :pause,
+    :transitions,
     :game_name,
     :team_scores,
     :team_1_history,

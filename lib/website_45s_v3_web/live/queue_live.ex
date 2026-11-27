@@ -166,10 +166,8 @@ defmodule Website45sV3Web.QueueLive do
   defp mount_private(socket, private_id, handoff, rematch) do
     handoff = if handoff && handoff.lobby == private_id, do: handoff
 
-    # The lobby lived on the other slot; open it here under the same id.
-    if handoff || Slot.verify_rematch(rematch, private_id) == :ok do
-      PrivateQueueManager.reopen_queue(private_id, socket.assigns.user_id)
-    end
+    if reopen_lobby?(private_id, handoff, rematch),
+      do: PrivateQueueManager.reopen_queue(private_id, socket.assigns.user_id)
 
     if PrivateQueueManager.queue_exists?(private_id) do
       topic = "private_queue:#{private_id}"
@@ -201,6 +199,13 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
+  # The lobby lived on the other slot and opens here under the same id,
+  # unless the players who got here first already have its table playing.
+  defp reopen_lobby?(private_id, handoff, rematch) do
+    (handoff != nil or Slot.verify_rematch(rematch, private_id) == :ok) and
+      GameController.table_game(private_id) == nil
+  end
+
   defp mount_table(socket, private_id, %{} = table),
     do: {:ok, show_table(socket, private_id, table)}
 
@@ -218,7 +223,15 @@ defmodule Website45sV3Web.QueueLive do
   # The lobby's table is playing: its link shows the table.
   defp show_table(socket, private_id, table) do
     topic = GameController.table_topic(private_id)
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, topic)
+    # The caller read the table before this page heard its changes: read
+    # it again once it does, so none is missed in between.
+    table =
+      if connected?(socket) do
+        Phoenix.PubSub.subscribe(Website45sV3.PubSub, topic)
+        read_table(private_id) || table
+      else
+        table
+      end
 
     socket =
       socket
@@ -483,8 +496,12 @@ defmodule Website45sV3Web.QueueLive do
   # A seat outside 0-3, or a tap on a page with no seats.
   def handle_event("sit", _params, socket), do: {:noreply, socket}
 
-  def handle_event("leave", _params, %{assigns: %{table: %{pid: pid}}} = socket) do
-    unclaim_seat(pid, socket.assigns.user_id)
+  def handle_event("leave", _params, %{assigns: %{table: %{pid: pid} = table}} = socket) do
+    # The table can start its next game while this waits on it, with the
+    # player dealt in: `rematch` finds that seat and gives it up.
+    if unclaim_seat(pid, socket.assigns.user_id) == :gone,
+      do: GameController.leave(table.game, socket.assigns.user_id, table.rematch)
+
     topic = GameController.table_topic(socket.assigns.private_id)
     Presence.untrack(self(), topic, socket.assigns.user_id)
     {:noreply, refresh_table(socket)}
@@ -709,7 +726,7 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_info(:lobby_changed, %{assigns: %{private_id: id}} = socket) when is_binary(id) do
     was_seated = claimed_seat?(socket)
-    socket = read_seating(socket)
+    socket = socket |> read_seating() |> left_on_another_page()
 
     cond do
       Enum.any?(socket.assigns.seating) -> {:noreply, follow_other_tab(socket, was_seated)}
@@ -740,8 +757,7 @@ defmodule Website45sV3Web.QueueLive do
 
   ## Queue helpers
 
-  # Leave means out. At the public queue that is whoever else holds the
-  # place; a private lobby keeps a seat another tab of the player holds.
+  # Leave means out, whichever other pages of the player hold the place.
   defp leave(socket) do
     topic = queue_topic(socket)
     Presence.untrack(self(), topic, socket.assigns.user_id)
@@ -789,7 +805,7 @@ defmodule Website45sV3Web.QueueLive do
   defp unclaim_seat(pid, user_id) do
     GameController.unclaim_seat(pid, user_id)
   catch
-    :exit, _ -> :ok
+    :exit, _ -> :gone
   end
 
   # The lobby the table's players gather in again (`rematch_id`).
@@ -856,6 +872,16 @@ defmodule Website45sV3Web.QueueLive do
     do: assign(socket, seating: PrivateQueueManager.seating(id))
 
   defp read_seating(socket), do: socket
+
+  # The player tapped Leave on another page of theirs: this one is out too.
+  defp left_on_another_page(socket) do
+    if socket.assigns.in_queue and not claimed_seat?(socket) do
+      Presence.untrack(self(), queue_topic(socket), socket.assigns.user_id)
+      socket |> cancel_bot_hint() |> assign(in_queue: false)
+    else
+      socket
+    end
+  end
 
   # Another tab of this player just sat down: this one holds the seat too,
   # as a tab opened after the join does (`retake_seat/1`), and offers Leave
@@ -989,11 +1015,15 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
+  # A tap on Leave: out, whichever pages hold the place.
+  defp release_from_queue(%{assigns: %{live_action: :private_game} = assigns}, "explicit") do
+    PrivateQueueManager.remove_player(assigns.private_id, assigns.user_id)
+  end
+
   defp release_from_queue(%{assigns: %{live_action: :private_game} = assigns}, _reason) do
     PrivateQueueManager.release_player(assigns.private_id, assigns.user_id)
   end
 
-  # A tap on Leave: out, whichever pages hold the place.
   defp release_from_queue(%{assigns: assigns}, "explicit") do
     QueueStarter.remove_player({assigns.display_name, assigns.user_id})
   end

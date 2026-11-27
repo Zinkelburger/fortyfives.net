@@ -565,7 +565,14 @@ defmodule Website45sV3.Game.GameController do
     # its player, who has likely put their phone down, for `:pause_timeout`.
     humans != [] and not paused?(state) and
       not Enum.any?(humans, &(&1 in state.active_players and not abandoned?(state, &1))) and
-      not (awaiting_next_game?(state) and table_presence(state) != %{})
+      not (awaiting_next_game?(state) and claimant_waiting?(state))
+  end
+
+  # A page that lost its claim (the seat's own player came after all) may
+  # still be open on the link; it is not waiting for anything.
+  defp claimant_waiting?(state) do
+    present = table_presence(state)
+    Enum.any?(state.claims, fn {_seat, {_name, id}} -> Map.has_key?(present, id) end)
   end
 
   # Who waits on the page the table's link opens: the players who have
@@ -929,7 +936,11 @@ defmodule Website45sV3.Game.GameController do
   end
 
   def handle_call({:unclaim_seat, user_id}, _from, state) do
-    {:reply, :ok, put_claims(state, drop_claim(state.claims, user_id))}
+    # Without a claim there is nothing to tell the table.
+    case drop_claim(state.claims, user_id) do
+      claims when claims == state.claims -> {:reply, :ok, state}
+      claims -> {:reply, :ok, put_claims(state, claims)}
+    end
   end
 
   def handle_call({pause_or_unpause, _player_id} = message, _from, state)
@@ -961,6 +972,7 @@ defmodule Website45sV3.Game.GameController do
   defp table_view(state) do
     %{
       game: state.game_name,
+      rematch: state.rematch_id,
       playing: state.phase != :final_scoring,
       seats:
         for {id, seat} <- Enum.with_index(state.player_ids) do
@@ -1377,7 +1389,8 @@ defmodule Website45sV3.Game.GameController do
           else: acc
       end)
 
-    state = %{state | seen_players: MapSet.union(state.seen_players, MapSet.new(joined_players))}
+    seen_before = state.seen_players
+    state = %{state | seen_players: MapSet.union(seen_before, MapSet.new(joined_players))}
 
     new_state =
       joined_players
@@ -1403,7 +1416,9 @@ defmodule Website45sV3.Game.GameController do
     end
 
     # A seat stops being open once its player has come (`open_seat?/2`).
-    if new_state.seen_players != state.seen_players, do: announce_table(new_state)
+    if new_state.seen_players != seen_before and new_state.claims == state.claims,
+      do: announce_table(new_state)
+
     {:noreply, new_state}
   end
 

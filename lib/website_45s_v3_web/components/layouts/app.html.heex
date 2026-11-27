@@ -36,9 +36,12 @@
             <.link href={~p"/users/log_out"} method="delete" class="navbar-link">Log out</.link>
           </li>
         <% else %>
+          <%!-- Full page loads: these pages are another live_session, and a
+               private table keeps the seat of a page that closes, not of one
+               that navigates away. --%>
           <li class="navbar-list-element">
             <.link
-              navigate={auth_link(~p"/users/register", assigns[:lobby_path])}
+              href={auth_link(~p"/users/register", assigns[:lobby_path])}
               class="navbar-link"
               aria-current={assigns[:current_uri] == "/users/register" && "page"}
             >
@@ -47,7 +50,7 @@
           </li>
           <li class="navbar-list-element">
             <.link
-              navigate={auth_link(~p"/users/log_in", assigns[:lobby_path])}
+              href={auth_link(~p"/users/log_in", assigns[:lobby_path])}
               class="navbar-link"
               aria-current={assigns[:current_uri] == "/users/log_in" && "page"}
             >

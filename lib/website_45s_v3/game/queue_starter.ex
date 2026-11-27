@@ -254,7 +254,9 @@ defmodule Website45sV3.Game.QueueStarter do
 
     case Matchmaking.start_game(game_players, [queue: "public"] ++ opts) do
       :ok ->
-        settle(state, remaining)
+        # More than one table's worth can be waiting once the server has
+        # been full.
+        state |> settle(remaining) |> maybe_start_game(opts)
 
       {:error, _reason} ->
         ref = make_ref()

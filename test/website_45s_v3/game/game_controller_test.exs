@@ -1437,6 +1437,30 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert :ok = GameController.claim_seat(pid, 1, latecomer("Late"))
     end
 
+    test "a no-show who comes after all closes their seat on the link's page" do
+      {pid, _table_id, [{_, first}, {_, no_show} | _]} = start_linked_table()
+      join_presence(pid, [first])
+      send(pid, :no_show_check)
+      assert %{open: true} = Enum.at(GameController.table(pid).seats, 1)
+      assert_receive :table_changed
+      assert_receive :table_changed
+      refute_received :table_changed
+
+      join_presence(pid, [no_show])
+
+      assert_receive :table_changed
+      assert %{open: false} = Enum.at(GameController.table(pid).seats, 1)
+    end
+
+    test "giving up a claim nobody holds tells the table nothing" do
+      {pid, _table_id, _players} = start_linked_table()
+      {_, late} = latecomer("Late")
+
+      assert :ok = GameController.unclaim_seat(pid, late)
+      GameController.get_game_state(pid)
+      refute_received :table_changed
+    end
+
     test "the next game seats whoever claimed a no-show's seat; other no-shows keep theirs" do
       {pid, _table_id, [{_, starter}, {_, no_show}, {_, unclaimed} | _]} = start_linked_table()
       old_name = GameController.get_game_state(pid).game_name
@@ -1499,6 +1523,20 @@ defmodule Website45sV3.Game.GameControllerTest do
       # Ending writes the game's log.
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
       assert_receive :table_closed, 2_000
+    end
+
+    test "a page on the link that holds no claim does not keep a waiting table" do
+      {pid, table_id, [{_, first} | _]} = start_linked_table()
+      finish_game(pid, %{team1: 1, team2: 0})
+      join_presence(pid, [first])
+      leave_presence(pid, [first])
+      assert {_ref, _token} = GameController.get_game_state(pid).unattended_timer
+
+      {_, onlooker} = latecomer("Onlooker")
+      Website45sV3Web.Presence.track(self(), GameController.table_topic(table_id), onlooker, %{})
+      Process.sleep(50)
+
+      assert {_ref, _token} = GameController.get_game_state(pid).unattended_timer
     end
 
     test "a claim on a bot's seat survives the bot's process joining the game" do

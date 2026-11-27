@@ -278,6 +278,30 @@ defmodule Website45sV3.Game.QueueTest do
       assert QueueStarter.player_count() == 0
     end
 
+    test "two tables' worth of players waiting on the server all get a game" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      players = for n <- 1..8, do: {"P#{n}", unique("queue_user_")}
+      for {_name, id} <- players, do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{id}")
+      at_game_cap()
+
+      capture_log(fn ->
+        for player <- players, do: :ok = QueueStarter.add_player(player)
+        wait_until(fn -> QueueStarter.player_count() == 8 end)
+      end)
+
+      capacity_back()
+
+      games =
+        for _player <- players do
+          assert_receive {:redirect, "/game/" <> game_name}, 2_000
+          game_name
+        end
+
+      for game_name <- Enum.uniq(games), do: kill_game_on_exit(game_name)
+      assert length(Enum.uniq(games)) == 2
+      assert QueueStarter.player_count() == 0
+    end
+
     test "a player's bots leave the queue with them" do
       on_exit(fn ->
         for {_, pid, _, _} <- DynamicSupervisor.which_children(BotSupervisor),

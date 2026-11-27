@@ -621,7 +621,8 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert [%{data: %{"reason" => "explicit"}}] = departures(user)
     end
 
-    test "leaving one tab preserves another tab's membership", %{conn: conn} do
+    test "Leave at a private table is out on every tab; closing one tab is not",
+         %{conn: conn} do
       user = unique("qlt_user_")
       private_id = create_private_lobby(user)
       path = ~p"/play/private/#{private_id}"
@@ -629,9 +630,22 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:ok, tab_b, _} = conn |> anon_conn(user) |> live(path)
       render_click(tab_a, "join")
       render_click(tab_b, "join")
-      render_click(tab_a, "leave")
+      {:ok, tab_c, _} = conn |> anon_conn(user) |> live(path)
+      assert has_element?(tab_c, "#leave-queue-button")
+
+      # A tab closing leaves the seat with the others.
+      close_tab(tab_c)
       assert [{_, ^user}] = PrivateQueueManager.queue_players(private_id)
       assert departures(user) == []
+
+      render_click(tab_a, "leave")
+
+      assert PrivateQueueManager.queue_players(private_id) == []
+      assert [%{data: %{"reason" => "explicit"}}] = departures(user)
+      wait_until(fn -> not has_element?(tab_b, "#leave-queue-button") end)
+      refute has_element?(tab_b, ".seat-mine")
+
+      # Nothing more to record when the tabs close.
       close_tab(tab_a)
       close_tab(tab_b)
       assert length(departures(user)) == 1
@@ -1125,6 +1139,55 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       # The redirect to the game they left is not followed.
       assert render(view) =~ "Join Queue"
+    end
+
+    test "leaving the link as the table starts its next game gives up the seat in it",
+         %{conn: conn} do
+      owner = unique("qlt_user_")
+      late = unique("qlt_user_")
+      {private_id, pid} = start_table(owner)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{owner}")
+      {:ok, view, _html} = conn |> anon_conn(late) |> live(~p"/play/private/#{private_id}")
+      view |> element("#seat-2") |> render_click()
+      finish(pid)
+
+      # The leave reaches the game just behind the next game's start: the
+      # game deals the latecomer in and stops without answering it.
+      ref = Process.monitor(pid)
+      :sys.suspend(pid)
+      send(pid, {:next_game, owner})
+      tap = Task.async(fn -> view |> element("#leave-queue-button") |> render_click() end)
+
+      wait_until(fn ->
+        {:messages, messages} = Process.info(pid, :messages)
+        Enum.any?(messages, &match?({:"$gen_call", _from, {:unclaim_seat, ^late}}, &1))
+      end)
+
+      :sys.resume(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+      assert_receive {:redirect, "/game/" <> next}
+      on_exit(fn -> kill_game(next) end)
+      Task.await(tap)
+
+      assert ActiveGames.find_game(late) == nil
+      state = GameController.get_game_state(game_pid(next))
+      assert MapSet.member?(state.abandoned_players, late)
+      # The redirect into the game they declined is not followed.
+      refute_redirected(view, "/game/#{next}")
+    end
+
+    test "a rematch link opens the table that is playing, not a new lobby under it",
+         %{conn: conn} do
+      {private_id, _pid} = start_table(unique("qlt_user_"))
+      token = Website45sV3.Slot.rematch_token(private_id)
+
+      {:ok, _view, html} =
+        conn
+        |> anon_conn(unique("qlt_user_"))
+        |> live(~p"/play/private/#{private_id}?#{[r: token]}")
+
+      assert html =~ "Game in progress"
+      refute PrivateQueueManager.queue_exists?(private_id)
     end
 
     test "a slot draining under the table gives up a claimed seat and follows its players",

@@ -734,7 +734,7 @@ defmodule Website45sV3Web.AnalysisLive do
   end
 
   # A whole number in `range` from the client, else nil.
-  defp parse_int(value, range) when is_binary(value) do
+  defp parse_int(value, range) when is_binary(value) and byte_size(value) <= 8 do
     case Integer.parse(value) do
       {n, ""} -> if n in range, do: n
       _ -> nil

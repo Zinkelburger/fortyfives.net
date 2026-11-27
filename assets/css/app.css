@@ -1012,7 +1012,6 @@ input[type='checkbox'], input[type='radio'] {
 .game-facts > span + span { margin-left: auto; }
 .facts-main { display: flex; align-items: baseline; gap: .3em; min-width: 0; max-width: 100%; }
 .facts-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.game-facts .trump { color: #d2e8f9; font-weight: 700; }
 .game-live .game-facts { font-size: .875rem; }
 .suit { color: #fff; }
 .suit-red { color: var(--red-suit); }
@@ -1059,17 +1058,11 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .seat-waiting { color: #86a4b8; font-weight: 400; }
 
 .bidding-panel { width: 100%; max-width: 460px; margin: 0 auto; display: grid; gap: 8px; text-align: center; }
-.bid-options { display: grid; gap: 8px; }
 .bid-numbers, .bid-suits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .game .blue-button, .score-overlay .blue-button { min-height: 48px; padding: 8px 16px; border: 2px solid transparent; border-radius: 9px; font-size: 1rem; line-height: 1.25; font-weight: 700; background: #0069d9; color: #fff; }
 .game .blue-button.active { border-color: #d2e8f9; background: #0854a4; }
 .game button:disabled { cursor: default; }
 .game .blue-button:disabled { background: #173449; color: #8eabbf; opacity: 1; }
-.suit-button { min-height: 48px; border: 2px solid transparent; border-radius: 9px; font-size: 1.8rem; line-height: 1; background: #e5eff5; color: #071f31; cursor: pointer; }
-.suit-button.red-suit { color: #b51b32; }
-.suit-button.active { border-color: var(--accent); box-shadow: 0 0 0 2px #0069d9; }
-.suit-button:disabled { opacity: .5; }
-.confirm-bid { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
 .game .pass-button { background: #16374e; border-color: #49677b; }
 .game .pass-button.active { background: #0854a4; border-color: #d2e8f9; }
 
@@ -1179,6 +1172,8 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 }
 @keyframes card-played { from { opacity: 0; transform: translateY(8px) scale(.95); } }
 .game-live .trick img { animation: card-played .18s cubic-bezier(.16, 1, .3, 1); }
+/* With scripts the card travels from its hand or seat instead (card_motion.mjs). */
+:root[data-card-motion] .game-live .trick img { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .game-live .trick img { animation: none; }
   .hand-fan .card-button { transition: none; }
@@ -1450,11 +1445,18 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .board-score { min-height: 44px; padding: 2px 12px; border: 1px solid transparent; border-radius: 9px; background: none; font: inherit; font-size: .75rem; color: var(--muted); cursor: pointer; flex: 1; }
 .board-score:hover { background: #102c40; border-color: var(--line); }
 .board-menu-button { width: 44px; padding: 0; }
+/* Edit deal: its name where the header has room, the pencil alone where a
+   three-digit score needs the width. */
+.board-edit-button .board-icon { display: none; }
+@media (max-width: 359px) {
+  .board-edit-button { width: 44px; padding: 0; }
+  .board-edit-button .board-icon { display: block; }
+  .board-edit-label { display: none; }
+}
 
 /* Status: whose turn, then the facts of the hand. */
 .board-status { gap: 0; }
-.board-turn-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 26px; }
-.board-turn { min-width: 0; font-size: 1.125rem; font-weight: 700; line-height: 1.3; color: #f0f7fc; overflow-wrap: anywhere; }
+.board-status .turn-line { justify-content: space-between; }
 .board-history-tag { flex: none; padding: 1px 10px; border-radius: 999px; border: 1px solid #49677b; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .pts { font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -1470,13 +1472,18 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .card-value, .pill { padding: 1px 7px; border-radius: 999px; background: #071f31e8; color: #d2e8f9; font-size: .75rem; font-weight: 700; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .card-value { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); pointer-events: none; }
 .card-value-best, .pill-best { background: var(--won); color: #071f31; }
+/* In the fanned hand the value sits in the strip of each card left showing. */
+.hand-fan .card-value { left: 3px; transform: none; padding-inline: 5px; }
+.board-game .hand-fan .card-button[aria-pressed="true"] { outline-offset: 0; }
+.board-game .hand-fan .grayed-out { opacity: 1; filter: brightness(.45) saturate(.6); }
+/* Trump in the table's bottom-left corner, whatever the number of seats. */
+.board-game .trump-chip { position: absolute; left: 0; bottom: 0; grid-area: auto; }
 .pill { display: inline-block; vertical-align: 1px; margin-left: 6px; }
 .pill-empty { visibility: hidden; }
-/* With hints on, bid buttons always hold a pill line, so they keep one size
-   whether or not it is your bid. */
-.game .bid-hinted { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 56px; padding: 2px 4px; }
-.bid-suits .bid-hinted { font-size: 28px; }
-.bid-hinted .pill { margin-left: 0; }
+/* With hints on, bid keys always hold a pill line, so they keep one size
+   whether or not it is your bid. Pass spans both rows, as at the live table. */
+.game .bid-hinted { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 56px; padding: 2px; }
+.bid-hinted .pill { margin-left: 0; padding-inline: 5px; }
 
 /* Seats around the table for two to six players. Position 0 is you. */
 .board-seats.seats-2 .pos-1, .board-seats.seats-4 .pos-2 { grid-area: 1 / 1 / 2 / -1; }
@@ -1662,3 +1669,29 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 
 /* Selected choices get a 2px light ring, not colour alone; size never changes. */
 .editor-card-mine::before { content: "✓"; position: absolute; top: -6px; left: -4px; width: 18px; height: 18px; border-radius: 50%; background: #0069d9; color: #fff; font-size: 11px; line-height: 18px; }
+
+/* ---------------------------------------------------------------------
+   Your turn, and a won hand (assets/js/turn_attention.mjs, confetti.mjs).
+   --------------------------------------------------------------------- */
+/* On your turn the line is a bright bar and the hand's border lights up.
+   The bar is painted behind the line, so nothing moves or grows. A bot in
+   your seat keeps its gold line instead. */
+.game-live .turn-line { position: relative; isolation: isolate; }
+.game-live .turn-line::before { content: ""; position: absolute; inset: -3px -8px; z-index: -1; border-radius: 10px; background: var(--accent); opacity: 0; transition: opacity .15s ease-out; }
+.game-live .turn-line[data-your-turn="true"]::before { opacity: 1; }
+/* Short screens keep the gaps the bar would otherwise fill. */
+@media (max-height: 550px) { .game-live .turn-line::before { inset: -1px -6px; border-radius: 8px; } }
+.game-live .turn-line[data-your-turn="true"] .turn-text { color: #071f31; }
+.game-live .hand-panel { transition: border-color .15s ease-out, box-shadow .15s ease-out; }
+.game-live:has(#turn-line[data-your-turn="true"]) .hand-panel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* The draining edge stays readable on the lit border. */
+.game-live:has(#turn-line[data-your-turn="true"]) .turn-edge { background: #f0f7fc; }
+@media (forced-colors: active) {
+  .game-live .turn-line[data-your-turn="true"]::before { background: Highlight; forced-color-adjust: none; }
+  .game-live .turn-line[data-your-turn="true"] .turn-text { color: HighlightText; forced-color-adjust: none; }
+}
+/* Without confetti, the hand or game you won is picked out in gold. */
+@media (prefers-reduced-motion: reduce) {
+  .game-live #scoring-panel[data-hand-result="won"]:not([data-game-result]) .score-history tbody tr:first-child td:first-of-type .score-change,
+  .game-live #scoring-panel[data-game-result="won"] .score-totals > div:first-child strong { color: var(--won); font-weight: 700; }
+}

@@ -1228,4 +1228,170 @@ defmodule Website45sV3Web.GameLiveTest do
       assert render(view) =~ "game-container"
     end
   end
+
+  describe "your turn and won hands" do
+    # Ends a hand with `bid` won by the seat at `bidder` (0 is the viewer,
+    # 2 their partner) and these histories; team 1 is the viewer's team.
+    defp end_hand(pid, phase, bidder, bid, mine, theirs, scores \\ %{team1: 0, team2: 0}) do
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | phase: phase,
+            current_player_id: nil,
+            winning_bid: {bid, Enum.at(state.player_ids, bidder), :hearts},
+            team_1_history: mine,
+            team_2_history: theirs,
+            team_scores: scores
+        }
+      end)
+    end
+
+    # What a seated view gets when the game process broadcasts.
+    defp push_state(view, pid, user) do
+      {:ok, state} = GameController.get_player_view(pid, user)
+      send(view.pid, {:update_state, state})
+      render(view)
+    end
+
+    defp turn_line(html), do: hd(Regex.run(~r/<div[^>]*id="turn-line"[^>]*>/, html))
+
+    defp scoring_panel(html) do
+      case Regex.run(~r/<div[^>]*class="scoring-panel"[^>]*>/, html) do
+        [tag] -> tag
+        nil -> nil
+      end
+    end
+
+    test "the turn line is marked only while the seat is yours to act on", %{conn: conn} do
+      user = unique("turn_user_")
+      {game_name, pid} = start_game(user)
+      [_me, ann | _] = GameController.get_game_state(pid).player_ids
+
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert turn_line(html) =~ ~s(data-your-turn="true")
+      assert turn_line(html) =~ ~s(phx-hook="TurnAttention")
+
+      :sys.replace_state(pid, &%{&1 | current_player_id: ann})
+      assert push_state(view, pid, user) |> turn_line() =~ ~s(data-your-turn="false")
+
+      # A bot holding the seat is not the player's turn, even when it is.
+      :sys.replace_state(
+        pid,
+        &%{&1 | current_player_id: user, auto_play_players: MapSet.new([user])}
+      )
+
+      html = push_state(view, pid, user)
+      assert turn_line(html) =~ ~s(data-your-turn="false")
+      assert html =~ "Bot playing · Tap to resume"
+    end
+
+    test "everyone keeps at once, so the keep is your turn until you confirm", %{conn: conn} do
+      user = unique("turn_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_discard(pid)
+
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert turn_line(html) =~ ~s(data-your-turn="true")
+
+      keep =
+        GameController.get_game_state(pid).hands[user] |> Enum.take(5) |> Enum.map(&Card.encode/1)
+
+      render_hook(view, "confirm_discard", %{"cards" => keep})
+      html = render_hook(view, "refresh_hand", %{})
+      assert turn_line(html) =~ ~s(data-your-turn="false")
+    end
+
+    test "a hand your team bid and made is won; bid and set is lost", %{conn: conn} do
+      user = unique("score_user_")
+      {game_name, pid} = start_game(user)
+
+      end_hand(pid, :scoring, 2, 20, ["25 +25"], ["5 +5"])
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert scoring_panel(html) =~ ~s(data-hand-result="won")
+
+      end_hand(pid, :scoring, 0, 25, ["-25 -25"], ["15 +15"])
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert scoring_panel(html) =~ ~s(data-hand-result="lost")
+    end
+
+    test "setting the other team's bid is a win; letting them make it is not", %{conn: conn} do
+      user = unique("score_user_")
+      {game_name, pid} = start_game(user)
+
+      end_hand(pid, :scoring, 1, 30, ["15 +15"], ["-30 -30"])
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert scoring_panel(html) =~ ~s(data-hand-result="won")
+
+      end_hand(pid, :scoring, 3, 15, ["10 +10"], ["15 +15"])
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert scoring_panel(html) =~ ~s(data-hand-result="lost")
+    end
+
+    test "a won hand is celebrated once, when the view sees the hand end", %{conn: conn} do
+      user = unique("score_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_playing(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      end_hand(pid, :scoring, 0, 20, ["35 +35"], ["-5 -5"])
+      html = push_state(view, pid, user)
+      panel = scoring_panel(html)
+      assert panel =~ ~s(id="scoring-panel")
+      assert panel =~ ~s(phx-hook="Celebrate")
+      assert panel =~ ~s(data-celebrate="hand")
+      assert panel =~ ~s(data-hand="1")
+
+      # Later broadcasts in the same scores keep it; the browser plays it once.
+      assert push_state(view, pid, user) |> scoring_panel() =~ ~s(data-celebrate="hand")
+
+      # The Scores dialog shows the same table, with nothing to celebrate.
+      html = view |> element("#open-scores") |> render_click()
+      assert length(Regex.scan(~r/data-celebrate=/, html)) == 1
+      assert length(Regex.scan(~r/phx-hook="Celebrate"/, html)) == 1
+
+      # Reloading or reconnecting into the scores does not celebrate again.
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert scoring_panel(html) =~ ~s(data-hand-result="won")
+      refute html =~ "data-celebrate"
+    end
+
+    test "a lost hand is not celebrated", %{conn: conn} do
+      user = unique("score_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_playing(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      end_hand(pid, :scoring, 1, 20, ["5 +5"], ["25 +25"])
+      html = push_state(view, pid, user)
+      assert scoring_panel(html) =~ ~s(data-hand-result="lost")
+      refute html =~ "data-celebrate"
+    end
+
+    test "winning the game gets the big celebration; losing it gets none", %{conn: conn} do
+      user = unique("score_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_playing(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      end_hand(pid, :final_scoring, 0, 25, ["125 +30"], ["60 +5"], %{team1: 125, team2: 60})
+      html = push_state(view, pid, user)
+      assert html =~ "Your team wins!"
+      panel = scoring_panel(html)
+      assert panel =~ ~s(data-game-result="won")
+      assert panel =~ ~s(data-celebrate="game")
+
+      # The last hand was theirs to lose, but the game is the opponents'.
+      user = unique("score_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_playing(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      end_hand(pid, :final_scoring, 1, 30, ["100 +10"], ["120 +30"], %{team1: 100, team2: 120})
+      html = push_state(view, pid, user)
+      assert html =~ "Opponents win"
+      assert scoring_panel(html) =~ ~s(data-game-result="lost")
+      refute html =~ "data-celebrate"
+    end
+  end
 end

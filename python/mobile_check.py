@@ -53,9 +53,18 @@ class MobileCheck:
     def capture(self, d, name):
         d.save_screenshot(str(self.out / f'{name}.png'))
 
+    def settled(self, d):
+        # Cards in flight sit away from their places. The turn edge's
+        # quarter-second glide never stops, so it is not waited for.
+        WebDriverWait(d, 5, poll_frequency=.05).until(lambda _: d.execute_script('''
+          return document.getAnimations().every(a => a.playState !== 'running' ||
+            a.effect?.target?.id === 'turn-edge' || a.effect?.getComputedTiming().endTime === Infinity);
+        '''))
+
     def layout(self, d, label, w, h, vertical=True):
         self.viewport(d, w, h)
         time.sleep(.08)
+        self.settled(d)
         result = d.execute_script('''
           const controls = [...document.querySelectorAll(
             '#game-container button, #game-container a, #player-hand img, #table img')];

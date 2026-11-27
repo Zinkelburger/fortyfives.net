@@ -10,9 +10,11 @@ import {LiveSocket} from "phoenix_live_view"
 import topbar from "../vendor/topbar"
 import {record} from "../vendor/rrweb-record"
 import {CardSelection} from "./card_selection.mjs"
-import {CardPreload} from "./card_preload.mjs"
+import {CardMotion, cardMotionPatches} from "./card_motion.mjs"
 import {TurnClock} from "./turn_clock.mjs"
 import {ResumeAnywhere} from "./resume_anywhere.mjs"
+import {TurnAttention} from "./turn_attention.mjs"
+import {Celebrate} from "./confetti.mjs"
 import {Turnstile} from "./turnstile_hook.mjs"
 import {createSessionRecorder} from "./session_recorder.mjs"
 
@@ -79,8 +81,10 @@ Hooks.CopyShareLink = {
 
 Hooks.CardSelection = CardSelection
 Hooks.ResumeAnywhere = ResumeAnywhere
-Hooks.CardPreload = CardPreload
+Hooks.CardMotion = CardMotion
 Hooks.TurnClock = TurnClock
+Hooks.TurnAttention = TurnAttention
+Hooks.Celebrate = Celebrate
 
 // Drains the progress bar of a flash message and then clicks it away. Only
 // real, visible flashes get this hook (see CoreComponents.flash/1); the
@@ -233,7 +237,9 @@ let liveSocket = new LiveSocket("/live", Socket, {
     _vh: window.innerHeight,
     _ref: document.referrer
   },
-  hooks: Hooks
+  hooks: Hooks,
+  // Card motion reads the table around every patch (card_motion.mjs).
+  dom: cardMotionPatches
 })
 
 // A deploy moved the site to the other copy of the app (Website45sV3.Slot):

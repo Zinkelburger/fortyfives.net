@@ -70,6 +70,7 @@ defmodule Website45sV3Web.AnalysisLiveTest do
     assert has_element?(view, ".bid-numbers .bid-hinted .pill")
     assert has_element?(view, ".bid-suits .bid-hinted .pill")
     assert has_element?(view, "#pass-bid-button .pill")
+    assert has_element?(view, ".bid-keys > #pass-bid-button.bid-key.pass-key")
     refute render(view) =~ "bid-best"
 
     if Advisor.available?(Variant.get!("team4")) do
@@ -135,6 +136,62 @@ defmodule Website45sV3Web.AnalysisLiveTest do
     html = render(view)
     assert html =~ "100"
     assert html =~ "110"
+  end
+
+  test "the deal editor ignores cards and seats that are not in the game", %{conn: conn} do
+    {:ok, view, _} = live(conn, game_url("team4"))
+
+    # Nothing happens before the editor is open.
+    render_click(view, "editor_card", %{"card" => "3"})
+    render_click(view, "editor_target", %{"target" => "1"})
+    render_click(view, "editor_apply", %{})
+    refute has_element?(view, ".editor")
+
+    view |> element("#edit-deal-button") |> render_click()
+    assert has_element?(view, ".editor")
+    render_click(view, "editor_clear_all", %{})
+
+    for card <- ["52", "-1", "99999999999999999999", "x", "3.0", " 3", ""] do
+      render_click(view, "editor_card", %{"card" => card})
+    end
+
+    render_click(view, "editor_card", %{"card" => ["3"]})
+
+    for target <- ["4", "-1", "x", "1.0", ""] do
+      render_click(view, "editor_target", %{"target" => target})
+    end
+
+    # Still on your seat, with no cards chosen.
+    assert has_element?(view, ~s(.editor-target-on[phx-value-target="0"]))
+    assert has_element?(view, ".editor-picked .hint-muted")
+
+    render_click(view, "editor_card", %{"card" => "51"})
+    view |> form("#editor-form") |> render_submit()
+    path = assert_patch(view)
+
+    {:ok, setup, _, []} =
+      path
+      |> URI.parse()
+      |> Map.get(:query)
+      |> URI.decode_query()
+      |> Map.fetch!("g")
+      |> Codec.decode()
+
+    deck = setup.decks[1]
+    assert Enum.sort(deck) == Enum.to_list(0..51)
+    assert 51 in Engine.new(setup).dealt[0]
+  end
+
+  test "Pass is a bid key beside the numbers and suits, Confirm is alone under the hand",
+       %{conn: conn} do
+    {:ok, view, _} = live(conn, game_url("team4", [], %Settings{mode: :play}))
+    assert has_element?(view, ".bid-keys #pass-bid-button.pass-key")
+    assert has_element?(view, ".bid-keys .bid-numbers .bid-key")
+    assert has_element?(view, ".bid-keys .bid-suits .bid-key")
+    refute has_element?(view, ".bid-keys .pill")
+    # Under the hand, Confirm alone.
+    refute has_element?(view, "#player-hand #pass-bid-button")
+    assert has_element?(view, "#player-hand #confirm-bid-button")
   end
 
   # Makes your moves (pass, keep the first card, play the first legal card)

@@ -121,8 +121,10 @@ defmodule Website45sV3Web.AnalysisComponents do
                 <.bidding_panel {assigns} />
               <% :discard -> %>
                 <.seat_table state={@state} />
+                <.trump_chip suit={@state.trump} />
               <% :playing -> %>
                 <.trick_table state={@state} />
+                <.trump_chip suit={@state.trump} />
               <% _ -> %>
                 <.results state={@state} settings={@settings} live={@live} />
             <% end %>
@@ -171,6 +173,14 @@ defmodule Website45sV3Web.AnalysisComponents do
         <span class="score-divider" aria-hidden="true">/</span>
         <span>{@score.right} <strong>{@score.right_score}</strong></span>
       </button>
+      <button
+        id="edit-deal-button"
+        type="button"
+        class="score-button board-edit-button"
+        phx-click="edit_deal"
+        aria-label="Edit deal"
+        title="Edit deal"
+      ><.icon d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" /><span class="board-edit-label">Edit deal</span></button>
       <button
         id="open-menu"
         type="button"
@@ -226,8 +236,8 @@ defmodule Website45sV3Web.AnalysisComponents do
     ~H"""
     <div id="game-status" class="game-status board-status">
       <h1 class="sr-only" aria-live="polite">{phase_title(@state.phase)}</h1>
-      <div class="board-turn-line">
-        <p class="board-turn" aria-live="polite">{turn_message(assigns)}</p>
+      <div class="turn-line">
+        <p class="turn-text" aria-live="polite">{turn_message(assigns)}</p>
         <span :if={not @live} class="board-history-tag">Move {@cursor} of {length(@actions)}</span>
       </div>
       <.facts state={@state} />
@@ -248,7 +258,7 @@ defmodule Website45sV3Web.AnalysisComponents do
 
   defp turn_message(%{state: state} = a) do
     if trick_just_won?(a),
-      do: "#{seat_name(state.variant, elem(state.last_trick, 1))} took the trick",
+      do: "#{seat_name(state.variant, elem(state.last_trick, 1))} won the trick",
       else: whose_turn(state, a.hand_seat)
   end
 
@@ -321,8 +331,8 @@ defmodule Website45sV3Web.AnalysisComponents do
       <% phase when phase in [:discard, :playing] -> %>
         <p class="game-facts" aria-live="polite">
           <span class="facts-main">
-            <span class="trump">Trump <.suit suit={@state.trump} /></span>
-            ·<span class="facts-name">{seat_name(@v, @state.bidder)}</span>bid {@state.bid}
+            <span class="facts-name">{seat_name(@v, @state.bidder)}</span>bid {@state.bid}
+            <.suit suit={@state.trump} />
           </span>
           <span :if={phase == :playing}>{tricks_line(@state)}</span>
         </p>
@@ -592,6 +602,26 @@ defmodule Website45sV3Web.AnalysisComponents do
     """
   end
 
+  attr :suit, :integer, default: nil
+
+  # Trump keeps a corner of the table from the keep to the last trick, in the
+  # chip it was bid with, as at the live table.
+  defp trump_chip(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :name,
+        assigns.suit && Enum.at(~w(hearts diamonds clubs spades), assigns.suit)
+      )
+
+    ~H"""
+    <div :if={@suit} id="trump-chip" class={["trump-chip", @suit in [0, 1] && "red-suit"]}>
+      <span class="trump-chip-suit" aria-hidden="true">{suit_symbol(@suit)}</span>
+      <span class="trump-chip-label">Trump<span class="sr-only">{@name}</span></span>
+    </div>
+    """
+  end
+
   ## Bidding
 
   defp bidding_panel(assigns) do
@@ -615,13 +645,28 @@ defmodule Website45sV3Web.AnalysisComponents do
 
     ~H"""
     <div class="bidding-panel">
-      <div class="bid-options">
+      <div class="bid-keys">
+        <button
+          type="button"
+          id="pass-bid-button"
+          class={["bid-key pass-key", @hints && "bid-hinted", @selected_suit == "pass" && "active"]}
+          phx-click="set_bid_pass"
+          aria-pressed={to_string(@selected_suit == "pass")}
+          aria-label={"Pass#{pill_label(@vals, @vals && @vals.pass)}"}
+          title={pill_title(@vals, @vals && @vals.pass, @state.variant)}
+          disabled={not @can or @bagged}
+        >
+          Pass<.pill :if={@hints} vals={@vals} p={@vals && @vals.pass} /><span
+            class="key-check"
+            aria-hidden="true"
+          >✓</span>
+        </button>
         <div class="bid-numbers" role="group" aria-label="Bid amount">
           <button
             :for={bid <- [15, 20, 25, 30]}
             type="button"
             class={[
-              "blue-button",
+              "bid-key",
               @hints && "bid-hinted",
               @selected_bid == Integer.to_string(bid) && "active"
             ]}
@@ -632,7 +677,10 @@ defmodule Website45sV3Web.AnalysisComponents do
             title={pill_title(@vals, @vals && @vals.numbers[bid], @state.variant)}
             disabled={not @can or bid not in @values}
           >
-            {bid}<.pill :if={@hints} vals={@vals} p={@vals && @vals.numbers[bid]} />
+            {bid}<.pill :if={@hints} vals={@vals} p={@vals && @vals.numbers[bid]} /><span
+              class="key-check"
+              aria-hidden="true"
+            >✓</span>
           </button>
         </div>
         <div class="bid-suits" role="group" aria-label="Trump suit">
@@ -640,7 +688,7 @@ defmodule Website45sV3Web.AnalysisComponents do
             :for={{{suit, symbol, color}, i} <- Enum.with_index(@buttons)}
             type="button"
             class={[
-              "suit-button",
+              "bid-key",
               @hints && "bid-hinted",
               color == "red" && "red-suit",
               @selected_suit == suit && "active"
@@ -652,7 +700,10 @@ defmodule Website45sV3Web.AnalysisComponents do
             aria-pressed={to_string(@selected_suit == suit)}
             disabled={not @can}
           >
-            {symbol}<.pill :if={@hints} vals={@vals} p={@vals && @vals.suits[i]} />
+            {symbol}<.pill :if={@hints} vals={@vals} p={@vals && @vals.suits[i]} /><span
+              class="key-check"
+              aria-hidden="true"
+            >✓</span>
           </button>
         </div>
       </div>
@@ -698,7 +749,11 @@ defmodule Website45sV3Web.AnalysisComponents do
       data-selection-version={@version}
     >
       <p :if={@hand_seat != 0} class="hand-owner">{seat_name(@state.variant, @hand_seat)}'s hand</p>
-      <div class={["player-hand", length(@cards) > 5 && "player-hand-eight"]}>
+      <div
+        class={["player-hand", if(length(@cards) > 5, do: "player-hand-eight", else: "hand-fan")]}
+        data-count={length(@cards)}
+      >
+        <span :if={@cards == []} class="hand-placeholder" aria-hidden="true"></span>
         <button
           :for={card <- @cards}
           type="button"
@@ -805,33 +860,15 @@ defmodule Website45sV3Web.AnalysisComponents do
           p={picked_points(@bid_vals, @options, @selected_bid, @selected_suit)}
         />
       </p>
-      <div class="confirm-bid">
-        <button
-          type="button"
-          id="pass-bid-button"
-          class={[
-            "blue-button pass-button",
-            @hints && "bid-hinted",
-            @selected_suit == "pass" && "active"
-          ]}
-          phx-click="set_bid_pass"
-          aria-pressed={to_string(@selected_suit == "pass")}
-          aria-label={"Pass#{pill_label(@bid_vals, @bid_vals && @bid_vals.pass)}"}
-          title={pill_title(@bid_vals, @bid_vals && @bid_vals.pass, @state.variant)}
-          disabled={not @can_bid or Engine.bagged?(@state)}
-        >
-          Pass<.pill :if={@hints} vals={@bid_vals} p={@bid_vals && @bid_vals.pass} />
-        </button>
-        <button
-          type="button"
-          id="confirm-bid-button"
-          class="blue-button"
-          phx-click="confirm_bid"
-          disabled={
-            not @can_bid or not bid_ready?(@selected_bid, @selected_suit, Engine.bagged?(@state))
-          }
-        >{if @selected_suit == "pass", do: "Confirm Pass", else: "Confirm Bid"}</button>
-      </div>
+      <button
+        type="button"
+        id="confirm-bid-button"
+        class="blue-button hand-action"
+        phx-click="confirm_bid"
+        disabled={
+          not @can_bid or not bid_ready?(@selected_bid, @selected_suit, Engine.bagged?(@state))
+        }
+      >{if @selected_suit == "pass", do: "Confirm Pass", else: "Confirm Bid"}</button>
     <% else %>
       <p id="selection-summary" class="selection-summary" aria-live="polite"></p>
       <button

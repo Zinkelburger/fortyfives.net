@@ -116,6 +116,7 @@ defmodule Website45sV3Web.GameLive do
 
     socket
     |> assign(
+      scores_fresh: scores_fresh?(socket.assigns, game_state),
       game_state: game_state,
       current_player_id: game_state.current_player_id,
       confirm_discard_clicked:
@@ -128,6 +129,16 @@ defmodule Website45sV3Web.GameLive do
     )
     |> forget_stale_bid()
   end
+
+  # Whether this view was at the table when the scores came up. A win is
+  # celebrated only then: never on a mount or reconnect straight into them.
+  defp scores_fresh?(%{game_state: %{phase: phase}, scores_fresh: fresh}, %{phase: phase}),
+    do: fresh
+
+  defp scores_fresh?(%{game_state: _}, %{phase: phase}),
+    do: phase in [:scoring, :final_scoring]
+
+  defp scores_fresh?(_assigns, _game_state), do: false
 
   # A selection on the bid keys belongs to the turn it was made on.
   defp forget_stale_bid(socket) do
@@ -562,7 +573,12 @@ defmodule Website45sV3Web.GameLive do
         <div class={["phase-heading", @in_hand && "sr-only"]}>
           <h1 class="phase-title" aria-live="polite">{phase_title(@game_state.phase)}</h1>
         </div>
-        <div class="turn-line">
+        <div
+          id="turn-line"
+          class="turn-line"
+          phx-hook="TurnAttention"
+          data-your-turn={to_string(your_turn?(assigns))}
+        >
           <p class="turn-text" aria-live="polite" title={turn_message(assigns)}>
             {turn_message(assigns)}
           </p>
@@ -593,7 +609,7 @@ defmodule Website45sV3Web.GameLive do
           "game-play-area",
           (@game_state.phase == :discard and length(@game_state.hand) > 5) && "keep-eight"
         ]}
-        phx-hook="CardPreload"
+        phx-hook="CardMotion"
       >
         <section
           class={["phase-area", @in_hand && "hand-area"]}
@@ -830,14 +846,7 @@ defmodule Website45sV3Web.GameLive do
   end
 
   defp turn_message(%{game_state: %{phase: :final_scoring}} = assigns) do
-    teams = team_summary(assigns)
-    {_, bidder, _} = assigns.game_state.winning_bid
-
-    winner =
-      teams.you.score >= 120 and
-        (teams.them.score < 120 or bidder in teams.you.players)
-
-    if winner, do: "Your team wins!", else: "Opponents win"
+    if won_game?(assigns, team_summary(assigns)), do: "Your team wins!", else: "Opponents win"
   end
 
   defp turn_message(%{game_state: %{trick_winner_id: winner}} = assigns)
@@ -852,6 +861,61 @@ defmodule Website45sV3Web.GameLive do
       id -> "#{assigns.game_state.player_map[id]}'s turn"
     end
   end
+
+  # The seat is the viewer's to act on (their bid, their keep or their
+  # card) and no bot is holding it.
+  defp your_turn?(%{auto_playing: true}), do: false
+
+  defp your_turn?(%{game_state: %{phase: :discard}} = assigns),
+    do: not assigns.confirm_discard_clicked
+
+  defp your_turn?(%{game_state: %{phase: phase}} = assigns) when phase in [:bidding, :playing],
+    do: assigns.game_state.current_player_id == assigns.user_id
+
+  defp your_turn?(_assigns), do: false
+
+  defp won_game?(assigns, teams) do
+    {_, bidder, _} = assigns.game_state.winning_bid
+    teams.you.score >= 120 and (teams.them.score < 120 or bidder in teams.you.players)
+  end
+
+  # How the hand just scored went for the viewer's team: won if it made its
+  # bid or set the other team's, read from the bidders' last history entry.
+  defp hand_result(%{game_state: %{winning_bid: {bid, bidder, _}}}, teams) when bid > 0 do
+    ours = bidder in teams.you.players
+    bidders = if ours, do: teams.you, else: teams.them
+
+    case last_change_value(bidders.history) do
+      nil -> nil
+      change -> if change >= 0 == ours, do: "won", else: "lost"
+    end
+  end
+
+  defp hand_result(_assigns, _teams), do: nil
+
+  defp game_result(%{game_state: %{phase: :final_scoring}} = assigns, teams),
+    do: if(won_game?(assigns, teams), do: "won", else: "lost")
+
+  defp game_result(_assigns, _teams), do: nil
+
+  defp last_change_value([_ | _] = history) do
+    with [_total, change] <- history |> List.last() |> String.split(" ", parts: 2),
+         {value, ""} <- Integer.parse(change) do
+      value
+    else
+      _ -> nil
+    end
+  end
+
+  defp last_change_value(_history), do: nil
+
+  # The live table's scores (never the Scores dialog's) ask the browser to
+  # celebrate a win this view saw happen: the game, or else the hand.
+  defp celebrate(%{in_dialog: true}), do: nil
+  defp celebrate(%{scores_fresh: false}), do: nil
+  defp celebrate(%{game_result: "won"}), do: "game"
+  defp celebrate(%{game_result: nil, hand_result: "won"}), do: "hand"
+  defp celebrate(_assigns), do: nil
 
   # The four seats by where they sit from here: you (0), the next to play
   # on your left, your partner across the table, then the player before you.
@@ -1316,9 +1380,20 @@ defmodule Website45sV3Web.GameLive do
         counted = not a.in_dialog and not waiting
         assign(a, :seconds, if(counted, do: countdown_seconds(a.game_state.phase), else: nil))
       end)
+      |> assign(:hand_result, hand_result(assigns, teams))
+      |> assign(:game_result, game_result(assigns, teams))
+      |> then(&assign(&1, :celebrate, celebrate(&1)))
 
     ~H"""
-    <div class="scoring-panel">
+    <div
+      id={if !@in_dialog, do: "scoring-panel"}
+      class="scoring-panel"
+      phx-hook={if !@in_dialog, do: "Celebrate"}
+      data-hand={length(@rows)}
+      data-hand-result={@hand_result}
+      data-game-result={@game_result}
+      data-celebrate={@celebrate}
+    >
       <div class="score-totals">
         <div>
           <span>Your team</span><strong>{@teams.you.score}</strong><small>{@teams.you.names}</small>

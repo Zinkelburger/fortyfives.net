@@ -605,39 +605,24 @@ defmodule Website45sV3Web.AnalysisLive do
     {:noreply, assign(socket, dialog: :editor, editor: editor_from(socket.assigns))}
   end
 
+  # The editor's events do nothing while it is closed.
+  def handle_event("editor_" <> _, _params, %{assigns: %{editor: nil}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("editor_target", %{"target" => target}, socket) do
     editor = socket.assigns.editor
-    target = if target == "kitty", do: :kitty, else: String.to_integer(target)
+    target = if target == "kitty", do: :kitty, else: parse_int(target, 0..(editor.variant.n - 1))
 
-    if target == :kitty or target in 0..(editor.variant.n - 1),
+    if target,
       do: {:noreply, assign(socket, editor: %{editor | target: target})},
       else: {:noreply, socket}
   end
 
   def handle_event("editor_card", %{"card" => card}, socket) do
-    card = String.to_integer(card)
-    editor = socket.assigns.editor
-    owner = Enum.find_value(editor.places, fn {place, cards} -> if card in cards, do: place end)
-    limit = if editor.target == :kitty, do: 3, else: 5
-
-    places =
-      cond do
-        owner == editor.target ->
-          Map.update!(editor.places, owner, &List.delete(&1, card))
-
-        length(Map.get(editor.places, editor.target, [])) >= limit ->
-          editor.places
-
-        owner != nil ->
-          editor.places
-          |> Map.update!(owner, &List.delete(&1, card))
-          |> Map.update(editor.target, [card], &(&1 ++ [card]))
-
-        true ->
-          Map.update(editor.places, editor.target, [card], &(&1 ++ [card]))
-      end
-
-    {:noreply, assign(socket, editor: %{editor | places: places})}
+    case parse_int(card, 0..51) do
+      nil -> {:noreply, socket}
+      card -> {:noreply, toggle_editor_card(socket, card)}
+    end
   end
 
   def handle_event("editor_clear", _params, socket) do
@@ -720,6 +705,43 @@ defmodule Website45sV3Web.AnalysisLive do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   ## Helpers
+
+  # Puts a card in the chosen seat's hand, takes it back out, or moves it there
+  # from another seat; a full hand takes no more.
+  defp toggle_editor_card(socket, card) do
+    editor = socket.assigns.editor
+    owner = Enum.find_value(editor.places, fn {place, cards} -> if card in cards, do: place end)
+    limit = if editor.target == :kitty, do: 3, else: 5
+
+    places =
+      cond do
+        owner == editor.target ->
+          Map.update!(editor.places, owner, &List.delete(&1, card))
+
+        length(Map.get(editor.places, editor.target, [])) >= limit ->
+          editor.places
+
+        owner != nil ->
+          editor.places
+          |> Map.update!(owner, &List.delete(&1, card))
+          |> Map.update(editor.target, [card], &(&1 ++ [card]))
+
+        true ->
+          Map.update(editor.places, editor.target, [card], &(&1 ++ [card]))
+      end
+
+    assign(socket, editor: %{editor | places: places})
+  end
+
+  # A whole number in `range` from the client, else nil.
+  defp parse_int(value, range) when is_binary(value) do
+    case Integer.parse(value) do
+      {n, ""} -> if n in range, do: n
+      _ -> nil
+    end
+  end
+
+  defp parse_int(_value, _range), do: nil
 
   # The seat whose hand is shown, when it is that seat's move and the board
   # plays for it.

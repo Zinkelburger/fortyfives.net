@@ -413,6 +413,18 @@ defmodule Website45sV3Web.QueueLiveTest do
       render_click(view, "leave")
       assert QueueStarter.player_count() == 0
     end
+
+    test "leaves their page in another lobby as it was", %{conn: conn} do
+      user = unique("qlt_user_")
+      private_id = create_private_lobby(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play/private/#{private_id}")
+      render_click(view, "join")
+
+      send(view.pid, :queue_closed)
+
+      assert has_element?(view, "#leave-queue-button")
+      refute render(view) =~ "expired"
+    end
   end
 
   describe "a page that mounts while its player is queued" do
@@ -1204,6 +1216,31 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       assert html =~ "Game in progress"
       refute PrivateQueueManager.queue_exists?(private_id)
+    end
+
+    test "a claim made in one tab is kept by another tab of the player that shows it",
+         %{conn: conn} do
+      owner = unique("qlt_user_")
+      late = unique("qlt_user_")
+      {private_id, pid} = start_table(owner)
+      path = ~p"/play/private/#{private_id}"
+      topic = GameController.table_topic(private_id)
+      {:ok, tab_a, _html} = conn |> anon_conn(late) |> live(path)
+      {:ok, tab_b, _html} = conn |> anon_conn(late) |> live(path)
+
+      tab_a |> element("#seat-2") |> render_click()
+      wait_until(fn -> has_element?(tab_b, "#leave-queue-button") end)
+      wait_until(fn -> length(queue_metas(topic, late)) == 2 end)
+
+      # The tab that made the claim closes: the other still waits there.
+      drop_connection(tab_a)
+      wait_until(fn -> length(queue_metas(topic, late)) == 1 end)
+      assert GameController.get_game_state(pid).claim_timers == %{}
+
+      # Leaving from it gives the seat up and stops waiting.
+      tab_b |> element("#leave-queue-button") |> render_click()
+      assert Enum.at(GameController.table(pid).seats, 2).next == nil
+      assert queue_metas(topic, late) == []
     end
 
     test "a slot draining under the table gives up a claimed seat and follows its players",

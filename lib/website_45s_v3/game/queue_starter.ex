@@ -103,6 +103,9 @@ defmodule Website45sV3.Game.QueueStarter do
 
   @impl true
   def init(state) do
+    # After a restart the queue is empty: pages still showing a place in
+    # the old one hear so at once.
+    Phoenix.PubSub.broadcast(Website45sV3.PubSub, topic(), {:queue_players, state.version, []})
     {:ok, state}
   end
 

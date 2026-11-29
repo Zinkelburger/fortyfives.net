@@ -33,6 +33,7 @@ defmodule Website45sV3Web.GameLive do
   @symbols %{hearts: "♥", diamonds: "♦", clubs: "♣", spades: "♠"}
   # A card's rank where room is short (the high card in the top bar).
   @rank_letters %{1 => "A", 11 => "J", 12 => "Q", 13 => "K"}
+  @pause_double_tap_ms 1_000
 
   # Hands are shown trump first, then the other suits alternating colour.
   @suit_display_order %{
@@ -362,14 +363,28 @@ defmodule Website45sV3Web.GameLive do
   # The game broadcasts the paused (or running) table to every view. A
   # refusal (no longer the only player, already paused, game gone) changes
   # nothing here: the next state to arrive is what the table shows.
-  def handle_event("pause", _params, socket) do
-    _ = GameController.pause(socket.assigns.game_id, socket.assigns.user_id)
-    {:noreply, socket}
-  end
+  #
+  # Pause and Resume are one button. A tap that lands on it again straight
+  # after it changed is ignored: a double tap would pause and resume at
+  # once. It also keeps a client from toggling, and logging, without limit.
+  def handle_event(event, _params, socket) when event in ["pause", "unpause"] do
+    now = System.monotonic_time(:millisecond)
+    window = Application.get_env(:website_45s_v3, :pause_double_tap_ms, @pause_double_tap_ms)
 
-  def handle_event("unpause", _params, socket) do
-    _ = GameController.unpause(socket.assigns.game_id, socket.assigns.user_id)
-    {:noreply, socket}
+    case socket.assigns[:pause_tapped_at] do
+      at when is_integer(at) and now - at < window ->
+        {:noreply, socket}
+
+      _ ->
+        %{game_id: game_id, user_id: user_id} = socket.assigns
+
+        _ =
+          if event == "pause",
+            do: GameController.pause(game_id, user_id),
+            else: GameController.unpause(game_id, user_id)
+
+        {:noreply, assign(socket, pause_tapped_at: now)}
+    end
   end
 
   # A batch of rrweb events from the SessionRecorder hook. `data` is the
@@ -765,7 +780,7 @@ defmodule Website45sV3Web.GameLive do
     <div
       id="game-score"
       class={["game-score", @score.hand && "score-hand"]}
-      role="group"
+      role="img"
       aria-label={score_label(@score)}
     >
       <span :if={@score.hand} class="score-tag" aria-hidden="true">Hand</span>

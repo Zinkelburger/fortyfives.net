@@ -5,11 +5,12 @@ defmodule Website45sV3Web.HomeLive do
   alias Website45sV3Web.PageHTML
 
   def mount(_params, session, socket) do
-    active_game = active_game(session)
-
-    # The card goes when its game does.
-    if connected?(socket) and active_game,
+    # The card goes when its game does. Listening first: a game that ends
+    # between the read and the subscription would be missed.
+    if connected?(socket) and is_binary(session["user_id"]),
       do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{session["user_id"]}")
+
+    active_game = active_game(session)
 
     {:ok,
      assign(socket,

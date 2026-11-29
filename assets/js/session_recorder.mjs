@@ -6,6 +6,11 @@
 // clicked, did it do anything) and sent alongside the batch, which is what
 // the analysis reads: rrweb's own click events only carry node ids.
 export function createSessionRecorder(record) {
+  // rrweb records one page at a time. After Next game the new table's hook
+  // can mount before the old one is destroyed: the old recording ends when
+  // the new one starts, so its late destroy cannot stop the new one.
+  let current = null
+
   return {
     FLUSH_MS: 10000,
     MAX_BUFFER: 400,
@@ -26,6 +31,8 @@ export function createSessionRecorder(record) {
 
     start() {
       if (this.stopRecording || this.el.dataset.record !== "true") return
+      if (current && current !== this) current.stop(true)
+      current = this
       this.seq = 0
       this.buffer = []
       this.clicks = []
@@ -88,9 +95,14 @@ export function createSessionRecorder(record) {
         auto,
         paused,
       }
-      // In the recording for the player, and with the batch for the timeline.
-      record.addCustomEvent("click", click)
+      // With the batch for the timeline, and in the recording for the
+      // player (rrweb throws if it is not recording).
       this.clicks.push({ts: Date.now(), ...click})
+      try {
+        record.addCustomEvent("click", click)
+      } catch (_error) {
+        // The timeline still has the click.
+      }
     },
 
     flush() {
@@ -124,6 +136,7 @@ export function createSessionRecorder(record) {
       if (flush) this.flush()
       this.stopRecording()
       this.stopRecording = null
+      if (current === this) current = null
       this.buffer = []
       this.clicks = []
     },

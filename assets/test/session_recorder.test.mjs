@@ -130,3 +130,27 @@ test("the same tap on a running game is live", t => {
   assert.equal(click.dead, false)
   assert.equal(click.paused, false)
 })
+
+test("the next table's recording survives the old table's late destroy", t => {
+  const {starts, sent} = setup(t, false)
+  const record = (options) => {
+    const session = {options, stopped: false}
+    starts.push(session)
+    return () => { session.stopped = true }
+  }
+  const base = createSessionRecorder(record)
+  const page = () => ({...base, el: {dataset: {record: "true"}}, pushEvent: (event, payload) => sent.push({event, ...payload})})
+  const old = page()
+  const next = page()
+
+  old.mounted()
+  next.mounted()
+  assert.equal(starts.length, 2)
+  assert.equal(starts[0].stopped, true)
+
+  old.destroyed()
+  assert.equal(starts[1].stopped, false)
+
+  next.destroyed()
+  assert.equal(starts[1].stopped, true)
+})

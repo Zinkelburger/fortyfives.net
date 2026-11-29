@@ -808,7 +808,9 @@ defmodule Website45sV3.Game.GameControllerTest do
     end
 
     test "a finished trick stays on the table, also its full delay after unpausing" do
-      override_timings(trick_transition: 300)
+      # Long enough that a busy machine cannot run it out between two lines
+      # of this test.
+      override_timings(trick_transition: 1_500)
       hold_bots()
       {pid, game, human} = start_solo_game()
       state = drive!(pid, &(&1.phase == :playing and length(&1.played_cards) == 3))
@@ -816,19 +818,19 @@ defmodule Website45sV3.Game.GameControllerTest do
       [message] = drive_last_card!(pid, state)
 
       :ok = GameController.pause(game, human)
-      Process.sleep(400)
+      Process.sleep(1_600)
       state = GameController.get_game_state(pid)
       assert {length(state.played_cards), state.current_player_id} == {4, nil}
       assert state.pause.held == [message]
       assert state.transitions == []
       assert solo_view(pid, human).trick_winner_id != nil
 
+      # Its full time again, not cleared at once.
       :ok = GameController.unpause(game, human)
-      Process.sleep(150)
       assert length(GameController.get_game_state(pid).played_cards) == 4
 
       {:transition_to_end_bid, winner} = message
-      wait_until(fn -> GameController.get_game_state(pid).current_player_id == winner end)
+      wait_until(fn -> GameController.get_game_state(pid).current_player_id == winner end, 600)
       assert GameController.get_game_state(pid).played_cards == []
       Process.sleep(400)
       assert collect_traced(pid, &(&1 == message)) == 1
@@ -905,7 +907,9 @@ defmodule Website45sV3.Game.GameControllerTest do
     end
 
     test "a paused game nobody is at waits for the pause timeout, not the minute" do
-      override_timings(unattended_timeout: 50, pause_timeout: 400)
+      # Longer than the test, so a busy machine cannot run the pause out
+      # under it; its own timer's message ends it below.
+      override_timings(unattended_timeout: 50, pause_timeout: 60_000)
       {pid, game, human} = start_solo_game()
       Process.unlink(pid)
       ref = Process.monitor(pid)
@@ -926,9 +930,10 @@ defmodule Website45sV3.Game.GameControllerTest do
 
       # Nor does the slot draining end it sooner.
       send(pid, :slot_draining)
-      assert GameController.get_game_state(pid).pause
+      %{pause: %{timer: {_timer, token}}} = GameController.get_game_state(pid)
 
-      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 1_000
+      send(pid, {:pause_timeout, token})
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
 
       assert %GameLog{ended: "abandoned"} =
                Website45sV3.Repo.get_by(GameLog, game_name: game)

@@ -50,6 +50,7 @@ defmodule Website45sV3Web.QueueLive do
   # How long after finding no table under a link the page looks again
   # before taking it as closed.
   @recheck_table_ms 1_000
+  @between_games_ms 150
 
   @tabs ~w(public private)
 
@@ -198,7 +199,7 @@ defmodule Website45sV3Web.QueueLive do
           {:ok, redirect(socket, to: ~p"/game/#{game_name}")}
 
         nil ->
-          mount_table(socket, private_id, read_table(private_id))
+          mount_table(socket, private_id, read_table(private_id) || read_table_again(private_id))
       end
     end
   end
@@ -239,21 +240,16 @@ defmodule Website45sV3Web.QueueLive do
         table
       end
 
-    socket =
-      socket
-      |> SiteTracking.put_data(%{lobby: PrivateQueueManager.lobby_tag(private_id)})
-      |> assign(
-        private_id: private_id,
-        queue: %{},
-        active_game: ActiveGame.fetch(socket.assigns.user_id),
-        lobby_path: ~p"/play/private/#{private_id}",
-        page_title: @private_title
-      )
-      |> put_table(table)
-
-    # A claimed seat shows as waiting here while this page is open.
-    if connected?(socket) and claimed_seat?(socket), do: wait_at_table(socket)
     socket
+    |> SiteTracking.put_data(%{lobby: PrivateQueueManager.lobby_tag(private_id)})
+    |> assign(
+      private_id: private_id,
+      queue: %{},
+      active_game: ActiveGame.fetch(socket.assigns.user_id),
+      lobby_path: ~p"/play/private/#{private_id}",
+      page_title: @private_title
+    )
+    |> put_table(table)
   end
 
   # The lobby this page shows went away while it was open: its table filled
@@ -273,6 +269,14 @@ defmodule Website45sV3Web.QueueLive do
       {nil, nil} ->
         table_closed(socket)
     end
+  end
+
+  # A table lets go of its link a moment before its next game takes it:
+  # nothing there may be that moment. Only a link about to be called
+  # invalid waits for it.
+  defp read_table_again(private_id) do
+    Process.sleep(@between_games_ms)
+    read_table(private_id)
   end
 
   defp recheck_table(table) do
@@ -301,15 +305,26 @@ defmodule Website45sV3Web.QueueLive do
         %{name: name} -> %{id: nil, name: name, away: false}
       end)
 
-    assign(socket, table: table, seating: seating)
+    socket |> assign(table: table, seating: seating) |> wait_at_table()
   end
 
   defp claimed_seat?(%{assigns: %{seating: seating, user_id: user_id}}),
     do: Enum.any?(seating, &(&1 && &1.id == user_id))
 
+  # A claimed seat is kept while a page of its player is open on the
+  # table's link (see `GameController`'s `claim_grace`). Any page that shows
+  # the claim waits there, whichever tab made it, and one whose claim is
+  # gone no longer does.
   defp wait_at_table(socket) do
     topic = GameController.table_topic(socket.assigns.private_id)
-    Presence.track(self(), topic, socket.assigns.user_id, %{})
+
+    cond do
+      not connected?(socket) -> :ok
+      claimed_seat?(socket) -> Presence.track(self(), topic, socket.assigns.user_id, %{})
+      true -> Presence.untrack(self(), topic, socket.assigns.user_id)
+    end
+
+    socket
   end
 
   # Reads the table again after `:table_changed`. The next game takes the
@@ -395,9 +410,10 @@ defmodule Website45sV3Web.QueueLive do
     joining = handoff.join and not socket.assigns.in_queue
     socket = if joining, do: join_queue(socket, seat: handoff[:seat]), else: socket
 
-    # Only the page that sat the player down brings their bots: another tab
-    # of theirs arrives with the same token and finds them seated.
-    if joining and socket.assigns.in_queue do
+    # Only one page brings the player's bots: another tab of theirs arrives
+    # with the same token, at the same moment after a deploy. The registry
+    # lets one of them through for as long as it lives.
+    if joining and socket.assigns.in_queue and brings_bots?(socket) do
       bots = min(handoff.bots, @max_bots_per_requester) - my_queued_bots(socket)
       spawn_bots(socket, bots, handoff[:bot_seats] || [])
     else
@@ -406,6 +422,11 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   defp take_handoff(socket), do: socket
+
+  defp brings_bots?(socket) do
+    key = {:handoff_bots, socket.assigns.user_id, queue_topic(socket)}
+    match?({:ok, _pid}, Registry.register(Website45sV3.Registry, key, []))
+  end
 
   defp page_path(%{assigns: %{private_id: id}}) when is_binary(id), do: ~p"/play/private/#{id}"
   defp page_path(%{assigns: %{tab: "private"}}), do: ~p"/play?tab=private"
@@ -468,7 +489,6 @@ defmodule Website45sV3Web.QueueLive do
       true ->
         case claim_seat(pid, String.to_integer(seat), {display_name, user_id}) do
           :ok ->
-            wait_at_table(socket)
             SiteTracking.track(socket, "queue_join", %{data: %{queue: "private", table: true}})
 
           _refused ->
@@ -699,17 +719,21 @@ defmodule Website45sV3Web.QueueLive do
     {:noreply, assign(socket, bot_hint: hint, bot_hint_timer: nil)}
   end
 
-  # A private lobby of this player expired. Sent to every page of theirs:
-  # one on the public queue keeps its place there.
-  def handle_info(:queue_closed, %{assigns: %{live_action: action}} = socket)
-      when action != :private_game,
-      do: {:noreply, socket}
-
+  # A private lobby of this player expired. Sent to every page of theirs,
+  # without saying which lobby: only a page showing a lobby that is gone
+  # acts on it. One on the public queue, at a playing table or in another
+  # lobby stays as it is.
   def handle_info(:queue_closed, socket) do
-    {:noreply,
-     socket
-     |> assign(in_queue: false)
-     |> put_flash(:error, "This game lobby has expired. Please create a new one.")}
+    %{live_action: action, private_id: id, table: table} = socket.assigns
+
+    if action == :private_game and table == nil and not PrivateQueueManager.queue_exists?(id) do
+      {:noreply,
+       socket
+       |> assign(in_queue: false)
+       |> put_flash(:error, "This game lobby has expired. Please create a new one.")}
+    else
+      {:noreply, socket}
+    end
   end
 
   # The user's running game ended or crashed while they were on the lobby

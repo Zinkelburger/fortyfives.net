@@ -972,14 +972,20 @@ defmodule Website45sV3Web.GameLiveTest do
       view |> element("#partners-button") |> render_click()
       assert has_element?(view, "#game-dialog-title", "Partners")
 
-      # Two pairs of partners: your own seat is marked, the others are buttons.
-      assert has_element?(view, "#partner-seat-0.seat-mine", "You")
-      refute has_element?(view, "button#partner-seat-0")
+      # The three ways to pair up, each with the pair it plays; the one
+      # the next game has now is marked and does nothing when tapped.
+      for {seat, pair, against, chosen} <- [
+            {1, "You and Ann", "vs Ben and Cat", "false"},
+            {2, "You and Ben", "vs Ann and Cat", "true"},
+            {3, "You and Cat", "vs Ann and Ben", "false"}
+          ] do
+        option = "#partner-option-#{seat}[aria-pressed=#{chosen}]"
+        assert has_element?(view, "#{option} .partner-pair", pair)
+        assert has_element?(view, "#{option} .partner-against", against)
+      end
 
-      for {position, name} <- [{1, "Ann"}, {2, "Ben"}, {3, "Cat"}],
-          do: assert(has_element?(view, "button#partner-seat-#{position}", name))
-
-      assert view |> element("#partner-seats .seat-pair:first-child") |> render() =~ "Ben"
+      refute has_element?(view, "#partner-option-2[phx-click]")
+      refute has_element?(view, "#partner-option-0")
 
       # The slot drains: no next game here, so no partners for it.
       wait_until(fn -> user in GameController.get_game_state(pid).active_players end)
@@ -992,7 +998,8 @@ defmodule Website45sV3Web.GameLiveTest do
       refute has_element?(view, "#partners-button")
     end
 
-    test "a seat tapped in Partners trades places, on every page at the table", %{conn: conn} do
+    test "a pairing tapped in Partners is the next game's, on every page at the table",
+         %{conn: conn} do
       user = unique("table_user_")
       {game_name, pid} = start_game(user)
       finish_private_table(pid)
@@ -1006,14 +1013,16 @@ defmodule Website45sV3Web.GameLiveTest do
       refute has_element?(ann_view, "#next-partner")
 
       view |> element("#partners-button") |> render_click()
-      view |> element("button#partner-seat-1") |> render_click()
+      view |> element("#partner-option-3") |> render_click()
       GameController.get_game_state(pid)
 
-      # Ann's dialog stayed open and shows her in the first place, across
-      # from Ben; the player is across from Cat.
-      assert has_element?(ann_view, "#partner-seat-0.seat-mine", "You")
-      assert has_element?(ann_view, "button#partner-seat-1", "Me")
-      assert has_element?(view, "#partner-seat-1.seat-mine", "You")
+      # The player is with Cat now. Ann's dialog stayed open and shows her
+      # with Ben, the pair the player left.
+      assert has_element?(view, "#partner-option-3[aria-pressed=true]", "You and Cat")
+      assert has_element?(view, "#partner-option-3 .partner-against", "vs Ann and Ben")
+      assert has_element?(view, "#partner-option-2[aria-pressed=false]")
+      assert has_element?(ann_view, "#partner-option-2[aria-pressed=true]", "You and Ben")
+      assert has_element?(ann_view, "#partner-option-2 .partner-against", "vs Me and Cat")
       assert has_element?(view, "#game-dialog-title", "Partners")
 
       view |> element("#close-score-overlay") |> render_click()
@@ -1023,8 +1032,10 @@ defmodule Website45sV3Web.GameLiveTest do
 
       # Back as they were: no line.
       view |> element("#partners-button") |> render_click()
-      view |> element("button#partner-seat-0") |> render_click()
+      view |> element("#partner-option-2") |> render_click()
       GameController.get_game_state(pid)
+      assert has_element?(view, "#partner-option-2[aria-pressed=true]", "You and Ben")
+      view |> element("#close-score-overlay") |> render_click()
       refute has_element?(view, "#next-partner")
 
       view |> element("#next-game-button") |> render_click()

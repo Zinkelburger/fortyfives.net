@@ -702,6 +702,17 @@ input[type='checkbox'], input[type='radio'] {
         align-self: stretch;
 }
 
+/* The label takes its own height; the seats under it stay equal. */
+.seat-pair:has(.seat-pair-label) { grid-template-rows: auto; }
+
+.seat-pair-label {
+        margin: 0;
+        font-size: 0.8125rem;
+        line-height: 1.2;
+        text-align: center;
+        color: #9fc3dc;
+}
+
 .seat-pair:first-child { grid-column: 1; }
 .seat-pair:nth-child(2) { grid-column: 3; }
 
@@ -1339,12 +1350,20 @@ dialog.score-overlay::backdrop { background: transparent; }
 .table-tally strong { padding: 0 3px; font-size: 1.125rem; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .final-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 /* The table's dialogs (beside the live game, not the analysis board's):
-   the next game's seats as the lobby's pairs of partners, where every seat
-   but your own is a button, and the table's link. */
-.game-live ~ .score-overlay .partner-seats { margin: 0 auto; }
-.game-live ~ .score-overlay .partner-seats .player-card { text-align: center; }
-.game-live ~ .score-overlay .partner-seats button.player-card { width: 100%; border: 1px solid #4d7491; font: inherit; color: #d2e8f9; cursor: pointer; }
-.game-live ~ .score-overlay .partner-seats button.player-card:hover { border-color: #d2e8f9; }
+   the three ways its players can pair up for the next game, one of them
+   chosen, and the table's link. */
+.partner-options { display: grid; gap: 8px; }
+.partner-option { position: relative; display: grid; gap: 2px; width: 100%; min-height: 60px; align-content: center; padding: 10px 52px 10px 14px; border: 1px solid #4d7491; border-radius: 10px; background: #071f31; font: inherit; color: #d2e8f9; text-align: left; overflow-wrap: anywhere; cursor: pointer; transition: background-color .16s cubic-bezier(.16, 1, .3, 1), border-color .16s cubic-bezier(.16, 1, .3, 1), box-shadow .16s cubic-bezier(.16, 1, .3, 1); }
+.partner-pair { font-size: 1.0625rem; font-weight: 700; line-height: 1.3; color: #f0f7fc; }
+.partner-against { font-size: .875rem; line-height: 1.4; color: var(--muted, #a9c7db); }
+/* A ring to fill: one of the three is always chosen. */
+.partner-mark { position: absolute; right: 14px; top: 50%; width: 24px; height: 24px; margin-top: -12px; border: 2px solid #4d7491; border-radius: 50%; color: transparent; font-size: 15px; font-weight: 700; line-height: 20px; text-align: center; transition: inherit; }
+.partner-option[aria-pressed="true"] { border-color: var(--accent, #81cbf8); background: #0f3147; box-shadow: inset 0 0 0 1px var(--accent, #81cbf8); cursor: default; }
+.partner-option[aria-pressed="true"] .partner-mark { border-color: var(--accent, #81cbf8); background: var(--accent, #81cbf8); color: #041624; }
+.partner-option[aria-pressed="false"]:active { background: #0b2a40; }
+.partner-option.phx-click-loading .partner-mark { border-color: var(--accent, #81cbf8); }
+@media (hover: hover) { .partner-option[aria-pressed="false"]:hover { border-color: #d2e8f9; } .partner-option[aria-pressed="false"]:hover .partner-mark { border-color: #d2e8f9; } }
+@media (prefers-reduced-motion: reduce) { .partner-option { transition: none; } }
 .game-live ~ .score-overlay .pass-button { justify-self: center; background: #16374e; border-color: #49677b; }
 .game[data-phase="Final Scoring"] .turn-text { font-size: 1.5rem; }
 .game[data-phase="Scoring"] .game-play-area, .game[data-phase="Final Scoring"] .game-play-area { grid-template-rows: 1fr; }

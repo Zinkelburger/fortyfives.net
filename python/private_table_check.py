@@ -79,7 +79,8 @@ def pairs(driver):
     """The names in each pair of partners' seats; an open seat reads "Sit"."""
     return driver.execute_script(
         "return [...document.querySelectorAll('.seat-pair')].map(pair =>"
-        " [...pair.children].map(seat => seat.innerText.trim().split('\\n')[0]))"
+        " [...pair.querySelectorAll(':scope > :not(.seat-pair-label)')]"
+        ".map(seat => seat.innerText.trim().split('\\n')[0]))"
     )
 
 

@@ -1287,6 +1287,7 @@ defmodule Website45sV3Web.QueueLive do
     ~H"""
     <div class="queue-cards table-seats">
       <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
+        <p class="seat-pair-label" aria-hidden="true">Partners</p>
         <%= for {seat, player} <- pair do %>
           <div
             :if={player}

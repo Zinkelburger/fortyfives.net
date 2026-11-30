@@ -349,22 +349,21 @@ class MobileCheck:
                 self.wait(lambda: self.state(current).get('phase') != 'Playing' or current.find_element(By.ID, 'player-hand').get_attribute('data-selection-version') != version)
         raise AssertionError('Game did not finish in ten minutes')
 
-    def my_place(self, d):
-        """Where the player sits in the next game's seats shown in Partners (0-3)."""
-        return d.execute_script("const m = document.querySelector('#partner-seats .seat-mine');"
-                                "return m ? Number(m.id.split('-').pop()) : null")
-
     def partners(self, d):
-        """Trades places in Partners for a new partner, and returns the partner's name."""
+        """Picks another pairing in Partners, and returns the new partner's name."""
         self.click(d, '#partners-button')
-        self.wait(lambda: bool(d.find_elements(By.ID, 'partner-seats')))
+        self.wait(lambda: bool(d.find_elements(By.ID, 'partner-options')))
         assert d.execute_script("return document.activeElement.id") == 'close-score-overlay'
+        options = d.find_elements(By.CSS_SELECTOR, '.partner-option')
+        chosen = [o.get_attribute('aria-pressed') for o in options]
+        assert sorted(chosen) == ['false', 'false', 'true'], chosen
         self.dialog_matrix(d, 'partners', fits=True, targets=True)
         self.capture(d, 'partners-390')
-        place = (self.my_place(d) + 1) % 4
-        self.click(d, f'button#partner-seat-{place}')
-        self.wait(lambda: self.my_place(d) == place)
-        partner = d.find_element(By.CSS_SELECTOR, f'#partner-seat-{(place + 2) % 4} p').text
+        option = d.find_element(By.CSS_SELECTOR, '.partner-option[aria-pressed="false"]')
+        option_id, partner = option.get_attribute('id'), option.get_attribute('data-partner')
+        self.click(d, f'#{option_id}')
+        self.wait(lambda: d.find_element(By.ID, option_id).get_attribute('aria-pressed') == 'true')
+        assert len(d.find_elements(By.CSS_SELECTOR, '.partner-option[aria-pressed="true"]')) == 1
         self.dialog_matrix(d, 'partners-traded', fits=True, targets=True)
         self.capture(d, 'partners-traded-390')
         self.click(d, '#close-score-overlay')

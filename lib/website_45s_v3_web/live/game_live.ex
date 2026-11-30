@@ -741,7 +741,7 @@ defmodule Website45sV3Web.GameLive do
               </div>
             <% else %>
               <%= if @partners do %>
-                <.partner_seats seats={@partners} />
+                <.partner_options seats={@partners} />
               <% else %>
                 {render_scoring(Map.put(assigns, :in_dialog, true))}
               <% end %>
@@ -854,35 +854,49 @@ defmodule Website45sV3Web.GameLive do
 
   attr :seats, :list, required: true
 
-  # The next game's seats as its two pairs of partners. Tapping another
-  # seat trades places with it.
-  defp partner_seats(assigns) do
-    pairs =
-      for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(assigns.seats, &1)})
+  # Four players pair up three ways, and each is one choice here: the
+  # viewer's partner on the first line, the pair they would play on the
+  # second, the pairing the next game has now marked. A tap takes the
+  # viewer to the seat across from the partner they chose, so only they
+  # move; the choices keep this game's seat order whoever picks what.
+  defp partner_options(assigns) do
+    seats = Enum.with_index(assigns.seats)
+    {_me, mine} = Enum.find(seats, fn {seat, _position} -> seat.you end)
 
-    assigns = assign(assigns, :pairs, pairs)
+    others =
+      seats
+      |> Enum.reject(fn {seat, _position} -> seat.you end)
+      |> Enum.sort_by(fn {seat, _position} -> seat.seat end)
+
+    options =
+      for {seat, position} <- others do
+        %{
+          seat: seat.seat,
+          partner: seat.joining || seat.name,
+          against: for({other, at} <- others, at != position, do: other.joining || other.name),
+          chosen: position == rem(mine + 2, 4),
+          move_to: rem(position + 2, 4)
+        }
+      end
+
+    assigns = assign(assigns, :options, options)
 
     ~H"""
-    <div id="partner-seats" class="table-seats partner-seats">
-      <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
-        <%= for {position, seat} <- pair do %>
-          <div :if={seat.you} id={"partner-seat-#{position}"} class="player-card seat-mine">
-            <p>You</p>
-          </div>
-          <button
-            :if={!seat.you}
-            id={"partner-seat-#{position}"}
-            type="button"
-            class="player-card"
-            phx-click="swap_seat"
-            phx-value-position={position}
-          >
-            <p>{seat.joining || seat.name}</p>
-            <p :if={seat.bot} class="player-card-note">bot</p>
-          </button>
-        <% end %>
-      </div>
-      <span class="seat-vs" aria-hidden="true">vs</span>
+    <div id="partner-options" class="partner-options" role="group" aria-label="Partners">
+      <button
+        :for={option <- @options}
+        id={"partner-option-#{option.seat}"}
+        type="button"
+        class="partner-option"
+        aria-pressed={to_string(option.chosen)}
+        data-partner={option.partner}
+        phx-click={!option.chosen && "swap_seat"}
+        phx-value-position={option.move_to}
+      >
+        <span class="partner-pair">You and {option.partner}</span>
+        <span class="partner-against">vs {Enum.join(option.against, " and ")}</span>
+        <span class="partner-mark" aria-hidden="true">✓</span>
+      </button>
     </div>
     """
   end

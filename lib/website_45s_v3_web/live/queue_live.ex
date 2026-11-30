@@ -816,6 +816,10 @@ defmodule Website45sV3Web.QueueLive do
       else: {:noreply, catch_up(socket)}
   end
 
+  # Anything else a game tells its player (`{:next_game_failed, _}`, say)
+  # is for the page at its table, not this one.
+  def handle_info(_message, socket), do: {:noreply, socket}
+
   ## Queue helpers
 
   # Leave means out, whichever other pages of the player hold the place.
@@ -1176,12 +1180,10 @@ defmodule Website45sV3Web.QueueLive do
         {:error, :table_full} ->
           {:halt, socket |> track_refused("bot", :table_full) |> put_flash(:error, "Table full")}
 
+        # The lobby went as the tap came in: its last seat filled and the
+        # game started (this player may be in it), or it closed.
         {:error, :queue_not_found} ->
-          {:halt,
-           socket
-           |> track_refused("bot", :queue_not_found)
-           |> put_flash(:error, @invalid_link_message)
-           |> push_navigate(to: ~p"/play")}
+          {:halt, socket |> track_refused("bot", :queue_not_found) |> lobby_gone()}
 
         {:error, reason} ->
           {:halt,

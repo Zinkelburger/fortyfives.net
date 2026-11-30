@@ -581,18 +581,13 @@ defmodule Website45sV3.Game.GameController do
     # its player, who has likely put their phone down, for `:pause_timeout`.
     humans != [] and not paused?(state) and
       not Enum.any?(humans, &(&1 in state.active_players and not abandoned?(state, &1))) and
-      not (awaiting_next_game?(state) and claimant_waiting?(state))
+      not (awaiting_next_game?(state) and latecomer_waiting?(state))
   end
 
-  # A page that lost its claim (the seat's own player came after all) may
-  # still be open on the link; it is not waiting for anything.
-  defp claimant_waiting?(state) do
-    present = table_presence(state)
-    Enum.any?(state.claims, fn {_seat, {_name, id}} -> Map.has_key?(present, id) end)
-  end
-
-  # As `claimant_waiting?/1`, for a claim that still stands
-  # (`live_claims/1`): its player sits down in the next game.
+  # Someone whose claim still stands (`live_claims/1`) is on the page the
+  # table's link opens. A page that lost its claim (the seat's own player
+  # came after all, or its player sat down elsewhere) may still be open
+  # there; it is not waiting for anything.
   defp latecomer_waiting?(state) do
     present = table_presence(state)
     Enum.any?(live_claims(state), fn {_seat, {_name, id}} -> Map.has_key?(present, id) end)

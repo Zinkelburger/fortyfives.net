@@ -1010,6 +1010,61 @@ defmodule Website45sV3Web.QueueLiveTest do
                assert_redirect(watcher)
     end
 
+    test "Add a bot tapped as the last seat fills takes the seated player to the game",
+         %{conn: conn} do
+      on_exit(&kill_all_bots/0)
+      mom = unique("qlt_user_")
+      private_id = create_private_lobby(mom)
+      test = self()
+
+      # Sits in the lobby as `user` and holds the seat.
+      sit = fn user ->
+        spawn(fn ->
+          send(test, {:seated, PrivateQueueManager.add_player(private_id, {user, user}, nil)})
+          Process.sleep(:infinity)
+        end)
+
+        assert_receive {:seated, :ok}
+      end
+
+      {:ok, view, _html} = conn |> anon_conn(mom) |> live(~p"/play/private/#{private_id}")
+      render_click(view, "join")
+      sit.(unique("qlt_user_"))
+      sit.(unique("qlt_user_"))
+
+      # Her tap reaches the page just before the fourth player's join does.
+      # The page answers a tap this test's client never sent, so the test
+      # reads where it went from the page itself.
+      Process.flag(:trap_exit, true)
+      ref = Process.monitor(view.pid)
+      :sys.suspend(view.pid)
+
+      send(view.pid, %Phoenix.Socket.Message{
+        topic: "lv:#{view.id}",
+        event: "event",
+        ref: "add-a-bot",
+        payload: %{"type" => "click", "event" => "request_bot", "value" => %{}}
+      })
+
+      sit.(unique("qlt_user_"))
+      wait_until(fn -> ActiveGames.find_game(mom) != nil end)
+      game = ActiveGames.find_game(mom)
+      on_exit(fn -> kill_game(game) end)
+      :sys.resume(view.pid)
+
+      assert_receive {:DOWN, ^ref, :process, _pid, {:shutdown, {:redirect, %{to: to}}}}, 2_000
+      assert to == "/game/#{game}"
+    end
+
+    test "a page in the lobby ignores what a game tells its player's table page", %{conn: conn} do
+      user = unique("qlt_user_")
+      private_id = create_private_lobby(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play/private/#{private_id}")
+
+      Phoenix.PubSub.broadcast(Website45sV3.PubSub, "user:#{user}", {:next_game_failed, "ABC"})
+      assert render(view) =~ "Copy"
+    end
+
     test "the link of a table that started takes a seated player to the game", %{conn: conn} do
       on_exit(&kill_all_bots/0)
       user = unique("qlt_user_")

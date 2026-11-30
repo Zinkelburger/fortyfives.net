@@ -122,6 +122,8 @@ defmodule Website45sV3Web.Router do
   scope "/", Website45sV3Web do
     pipe_through [:browser]
 
+    get "/learn", RedirectController, :rules
+
     # default session for “play”
     live_session :default,
       on_mount: [
@@ -132,7 +134,8 @@ defmodule Website45sV3Web.Router do
       ],
       root_layout: {Website45sV3Web.Layouts, :root} do
       live "/", HomeLive, :index
-      live "/learn", LearnLive, :index
+      live "/rules", LearnLive, :index
+      live "/rules/cheat-sheet", CheatSheetLive, :index
       live "/play", QueueLive, :new
       live "/play/private/:id", QueueLive, :private_game
     end

@@ -350,7 +350,7 @@ defmodule Website45sV3Web.UserAuth do
   It comes from a query string, so anything else (another site, a path we did
   not issue) is refused.
   """
-  def lobby_path(path) when path in ["/", "/play", "/learn"], do: path
+  def lobby_path(path) when path in ["/", "/play", "/rules"], do: path
 
   def lobby_path("/play/private/" <> id = path) do
     if id =~ ~r/\A[A-Za-z0-9_-]{1,64}\z/, do: path

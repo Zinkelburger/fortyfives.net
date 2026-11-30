@@ -26,7 +26,8 @@ VIEWPORTS = {"desktop": (1400, 900), "phone": (390, 844), "small-phone": (320, 5
 # name -> path; "play-joined" joins the public queue first.
 PAGES = {
     "home": "/",
-    "learn": "/learn",
+    "learn": "/rules",
+    "cheat-sheet": "/rules/cheat-sheet",
     "play": "/play",
     "play-joined": "/play",
     "play-private": "/play?tab=private",

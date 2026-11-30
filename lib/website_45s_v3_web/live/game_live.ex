@@ -19,6 +19,7 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3Web.Presence
+  alias Website45sV3Web.RulesComponents
   alias Website45sV3Web.SiteTracking
 
   require Logger
@@ -720,25 +721,7 @@ defmodule Website45sV3Web.GameLive do
           </header>
           <div class="dialog-body">
             <%= if @rules_visible do %>
-              <div class="quick-rules">
-                <p>
-                  <strong>Bid</strong>
-                  15, 20, 25 or 30, then name trump. The dealer may hold the high bid. If everyone passes, the dealer is bagged at 15.
-                </p>
-                <p>
-                  <strong>Keep</strong>
-                  1–5 cards; you're dealt back up to 5. The bid winner also gets the kitty.
-                </p>
-                <p>
-                  <strong>Play</strong>
-                  Follow suit or play trump. The 5, J and A♥ may renege when a lower trump is led.
-                </p>
-                <p>
-                  <strong>Score</strong>
-                  5 a trick, 5 for the highest trump. Miss your bid and lose it. First to 120; if both teams get there, the bidders win.
-                </p>
-                <a href="/learn" target="_blank" rel="noopener">Full rules ↗</a>
-              </div>
+              <RulesComponents.quick_rules />
             <% else %>
               <%= if @partners do %>
                 <.partner_options seats={@partners} />

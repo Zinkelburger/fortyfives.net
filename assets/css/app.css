@@ -548,40 +548,2043 @@ input[type='checkbox'], input[type='radio'] {
         gap: .5rem;
 }
 
-.learn-container {
-        max-width: 800px;
+/* Rules page (/rules, page_html/learn.html.heex)
+   A reading page: one column of about 70 characters, in parts (h2, under a
+   heavy rule) that hold sections (h3, under a hairline). The parts and
+   their sections are listed two ways. Wide screens keep the list in a
+   rail beside the text. Narrower ones have a Contents bar under the site's
+   header; it stays at the top of the window, names the section being read
+   and opens the list on a tap (assets/js/rules_nav.mjs). Cards are drawn as
+   small faces so a rank row reads the way a hand does. On paper the page
+   is the rules alone ("Rules page on paper", below). */
+
+.learn-page {
+        --learn-line: #284457;
+        --learn-panel: #071f31;
+        --learn-quiet: #9fc3dc;
+        --learn-bar: 48px;
+        /* Three text sizes: reading, notes inside a block, and labels. */
+        --learn-text: 0.9rem;
+        --learn-note: 0.8rem;
+        --learn-small: 0.7rem;
+        padding: 0 16px 72px;
+        color: #d2e8f9;
+        font-size: var(--learn-text);
+        font-weight: 400;
+        line-height: 1.65;
+}
+
+.learn-page ::selection {
+        background: #81cbf8;
+        color: #041624;
+}
+
+.learn-layout {
+        /* About 70 characters of Roboto a line at 18px. */
+        max-width: 31rem;
+        margin: 0 auto;
+}
+
+.learn-body {
+        min-width: 0;
 }
 
 .learn-hero {
-        text-align: center;
-        background: #041624;
-        border-radius: 20px;
-        font-weight: 200;
-        font-size: 120%;
-        color: #d2e8f9;
+        padding: 48px 0 4px;
 }
 
-.learn-start {
+/* The title, with Print at the far end of its line: a tool of the page,
+   set quiet on the title's baseline. */
+.learn-title {
         display: flex;
-        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+}
+
+.learn-page h1 {
+        margin: 0;
+        font-size: 3rem;
+        font-weight: 700;
+        line-height: 1.05;
+        letter-spacing: -0.025em;
+        text-wrap: balance;
+}
+
+.learn-lead {
+        margin: 0;
+        font-size: 1.1rem;
+        line-height: 1.5;
+}
+
+/* One button, Play Online, where the page ends. */
+.learn-page .btn {
+        padding: 0.6rem 1.3rem;
+        font-size: 1.2rem;
+}
+
+.learn-print {
+        display: inline-flex;
+        flex: none;
         align-items: center;
-        justify-content: center;
-        gap: 1rem 2rem;
+        gap: 8px;
+        min-height: 48px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: none;
+        color: var(--learn-quiet);
+        font: inherit;
+        font-size: 1rem;
+        font-weight: 500;
+        line-height: 1;
+        cursor: pointer;
+        transition: color 0.14s ease-out;
 }
 
-.learn-toc {
+.learn-print:hover {
+        color: #ffffff;
+}
+
+.learn-print svg {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+}
+
+/* A part of the page opens under a heavy rule with the largest heading
+   after the title; a section inside it opens under a hairline. */
+.learn-page section {
+        /* A jump to a section stops with its rule just under the bar. */
+        scroll-margin-top: var(--learn-bar);
+}
+
+.learn-body > section {
+        margin-top: 88px;
+        padding-top: 22px;
+        border-top: 2px solid #d2e8f9;
+}
+
+/* The first part sits close under the title block. */
+.learn-body > .learn-hero + section {
+        margin-top: 40px;
+}
+
+/* A way to the page's other form, under the lead. */
+.learn-page .learn-also {
+        margin: 14px 0 0;
+}
+
+/* The cheat sheet (page_html/cheat_sheet.html.heex): the rules page's
+   blocks alone, close together, in one column with no contents. */
+.learn-sheet .learn-layout {
+        display: block;
+        max-width: 31rem;
+}
+
+.learn-sheet .learn-body > section {
+        margin-top: 40px;
+}
+
+.learn-page .learn-sheet-note {
+        margin: -8px 0 0;
+        color: var(--learn-quiet);
+        font-size: var(--learn-note);
+}
+
+/* A term beside its line. */
+.learn-facts-rows {
+        display: block;
+}
+
+.learn-facts.learn-facts-rows > div {
+        grid-template-columns: 5.5em minmax(0, 1fr);
+        gap: 0 14px;
+        align-items: baseline;
+        border-left: 0;
+}
+
+.learn-facts.learn-facts-rows > div:nth-child(2) {
+        border-top: 1px solid var(--learn-line);
+}
+
+.learn-facts-rows dd {
+        font-size: var(--learn-note);
+        line-height: 1.5;
+}
+
+.learn-body > section > section {
+        margin-top: 44px;
+        padding-top: 24px;
+        border-top: 1px solid var(--learn-line);
+}
+
+.learn-page h2 {
+        margin: 0 0 18px;
+        font-size: 1.9rem;
+        font-weight: 700;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+}
+
+.learn-page h3 {
+        margin: 0 0 10px;
+        font-size: 1.3rem;
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+}
+
+.learn-page h4 {
+        margin: 26px 0 8px;
+        font-size: 1em;
+        font-weight: 700;
+        line-height: 1.35;
+        letter-spacing: normal;
+}
+
+.learn-page p {
+        margin: 0 0 16px;
+}
+
+.learn-page ol,
+.learn-page ul,
+.learn-page dl {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+}
+
+.learn-page li,
+.learn-page dt,
+.learn-page dd,
+.learn-page button {
+        margin: 0;
+}
+
+/* The site colours every heading and paragraph itself; here they take the
+   page's colour, which paper changes in one place. */
+.learn-page h1,
+.learn-page h2,
+.learn-page h3,
+.learn-page h4,
+.learn-page p,
+.learn-page ul,
+.learn-page li,
+.learn-page dt,
+.learn-page dd {
+        color: inherit;
+}
+
+.learn-body p a,
+.learn-page .learn-list a,
+.learn-page .learn-terms a {
+        color: #81cbf8;
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+}
+
+.learn-body p a:hover,
+.learn-page .learn-list a:hover,
+.learn-page .learn-terms a:hover {
+        color: #a9d6f5;
+        opacity: 1;
+}
+
+.learn-page p a.btn {
+        color: #040b12;
+        text-decoration: none;
+}
+
+.learn-end {
+        margin-top: 28px;
+}
+
+/* Only paper carries this line. */
+.learn-paper {
+        display: none;
+}
+
+/* The contents lists: a part, then the sections inside it. */
+
+.learn-page .learn-nav-title {
+        margin: 0;
+        color: var(--learn-quiet);
+        font-size: var(--learn-small);
+        font-weight: 700;
+}
+
+.learn-page .learn-rail a,
+.learn-page .learn-bar-list a {
+        position: relative;
         display: flex;
-        gap: 1.5rem;
-        font-size: 1.125rem;
+        align-items: center;
+        color: #d2e8f9;
+        text-decoration: none;
+        transition: color 0.15s ease;
+}
+
+.learn-rail {
+        display: none;
+}
+
+.learn-rail > ol {
+        margin-top: 6px;
+}
+
+.learn-page .learn-rail a {
+        min-height: 34px;
+        padding-left: 16px;
+        font-size: 0.8rem;
+        font-weight: 500;
+        line-height: 1.3;
+}
+
+.learn-rail ol ol {
+        margin: 2px 0 8px 2px;
+        border-left: 1px solid var(--learn-line);
+}
+
+.learn-page .learn-rail ol ol a {
+        min-height: 30px;
+        padding-left: 14px;
+        color: var(--learn-quiet);
+        font-size: 0.72rem;
         font-weight: 400;
 }
 
-.learn-toc a {
+.learn-page .learn-rail a:hover,
+.learn-page .learn-bar-list a:hover {
+        color: #ffffff;
+        opacity: 1;
+        text-decoration: none;
+}
+
+/* The section being read: brighter, bolder and marked with a dot. In the
+   rail a section's dot sits on its part's line. */
+.learn-page .learn-rail a[aria-current],
+.learn-page .learn-bar-list a[aria-current] {
+        color: #81cbf8;
+        font-weight: 700;
+}
+
+.learn-page .learn-rail a[data-within],
+.learn-page .learn-bar-list a[data-within] {
+        color: #ffffff;
+        font-weight: 700;
+}
+
+.learn-rail a[aria-current]::before,
+.learn-bar-list a[aria-current]::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 50%;
+        width: 6px;
+        height: 6px;
+        margin-top: -3px;
+        border-radius: 50%;
+        background: #81cbf8;
+}
+
+.learn-rail ol ol a[aria-current]::before {
+        left: -3.5px;
+}
+
+/* Narrow screens: the Contents bar. It is the first thing under the
+   site's header and stays at the top of the window from there on. Its
+   words line up with the text; its ground runs the width of the window. */
+.learn-bar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+}
+
+.learn-bar::before,
+.learn-bar::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        clip-path: inset(0 -100vmax);
+}
+
+.learn-bar::before {
+        inset: 0;
+        background: var(--learn-panel);
+        box-shadow: 0 0 0 100vmax var(--learn-panel);
+}
+
+.learn-bar::after {
+        inset: auto 0 0 0;
+        height: 1px;
+        background: #4d7491;
+        box-shadow: 0 0 0 100vmax #4d7491;
+}
+
+.learn-bar-toggle {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        min-height: var(--learn-bar);
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #d2e8f9;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+}
+
+.learn-bar-toggle:focus-visible {
+        outline-offset: -3px;
+}
+
+.learn-bar-icon,
+.learn-bar-chevron {
+        flex: none;
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+}
+
+.learn-bar-icon {
+        color: #81cbf8;
+}
+
+.learn-bar-chevron {
+        transition: transform 0.18s ease-out;
+}
+
+.learn-bar-toggle[aria-expanded="true"] .learn-bar-chevron {
+        transform: rotate(180deg);
+}
+
+.learn-bar-title {
+        flex: none;
+        font-weight: 700;
+}
+
+/* The section being read, at the far end by the chevron, as plain to
+   read as the bar's name. */
+.learn-bar-current {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        font-weight: 700;
+        text-align: right;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+}
+
+/* The list opens under the bar, no taller than the window below it
+   (rules_nav.mjs sets the height). */
+.learn-bar-list {
+        position: absolute;
+        top: calc(100% + 6px);
+        left: 0;
+        right: 0;
+        max-height: min(70vh, 34rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 6px 0;
+        border: 1px solid #4d7491;
+        border-radius: 12px;
+        background: var(--learn-panel);
+        box-shadow: 0 18px 30px -10px rgba(0, 0, 0, 0.9);
+}
+
+.learn-page .learn-bar-list a {
+        min-height: 46px;
+        padding: 0 16px 0 46px;
+        font-weight: 500;
+}
+
+.learn-page .learn-bar-list ol ol a {
+        min-height: 44px;
+        padding-left: 66px;
+        color: var(--learn-quiet);
+        font-size: var(--learn-note);
+        font-weight: 400;
+}
+
+.learn-bar-list a[aria-current]::before {
+        left: 22px;
+}
+
+.learn-bar-list ol ol a[aria-current]::before {
+        left: 42px;
+}
+
+/* Cards */
+
+.learn-card {
         display: inline-flex;
         align-items: center;
+        justify-content: center;
+        gap: 1px;
+        min-width: 1.75em;
+        height: 2.2em;
+        padding: 0 0.3em;
+        border-radius: 5px;
+        background: #f1f6fa;
+        color: #0b1b27;
+        font-size: var(--learn-note);
+        font-weight: 700;
+        line-height: 1;
+        font-variant-numeric: lining-nums;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+        vertical-align: middle;
+}
+
+.learn-card-red {
+        color: #b3261e;
+}
+
+.learn-pip {
+        flex: none;
+        width: 0.8em;
+        height: 0.8em;
+        fill: currentColor;
+}
+
+.learn-page .learn-cards {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 5px;
+        vertical-align: middle;
+}
+
+/* Card orders: a rule after the top three trumps, and off suit a ring on
+   the 5, the Jack and the Ace, the cards that sit somewhere else as trump. */
+.learn-cards-break {
+        margin-right: 5px;
+        padding-right: 10px;
+        border-right: 1px solid #4d7491;
+}
+
+.learn-card-mark {
+        outline: 2px solid #81cbf8;
+        outline-offset: 1px;
+}
+
+/* A line under a row of cards, on what is missing from it. */
+.learn-page .learn-rank-note {
+        margin: 0;
+        color: var(--learn-quiet);
+        font-size: var(--learn-small);
+}
+
+/* Reference blocks: seats, facts, card orders, renege cases, scores, the
+   example */
+
+.learn-seats,
+.learn-facts,
+.learn-ranks,
+.learn-cases,
+.learn-table-wrap,
+.learn-tricks {
+        margin-bottom: 18px;
+        border: 1px solid var(--learn-line);
+        border-radius: 12px;
+        background: var(--learn-panel);
+}
+
+.learn-facts > div,
+.learn-rank,
+.learn-cases > li,
+.learn-trick {
+        padding: 13px 16px;
+        border-top: 1px solid var(--learn-line);
+}
+
+.learn-facts > div:first-child,
+.learn-rank:first-child,
+.learn-cases > li:first-child,
+.learn-trick:first-child {
+        border-top: 0;
+}
+
+/* The table of a partners game as it is dealt (PageHTML.seats/1): five
+   cards at each seat, three in the kitty, your side filled and the other
+   outlined, and the turn going round to the left. */
+.learn-seats {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px 22px;
+        margin: 0 0 12px;
+        padding: 16px;
+}
+
+.learn-page .learn-seats-title {
+        flex: 0 0 100%;
+        margin: 0 0 -6px;
+}
+
+.learn-seats-table {
+        position: relative;
+        flex: 1 1 13rem;
+        max-width: 17rem;
+        aspect-ratio: 300 / 212;
+        margin: 0 auto;
+        border-radius: 10px;
+        background: #041624;
+}
+
+.learn-seats-table svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+}
+
+.learn-seats-turn {
+        stroke: var(--learn-quiet);
+        stroke-width: 1.5;
+}
+
+.learn-seat {
+        position: absolute;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        font-size: var(--learn-small);
+        font-weight: 700;
+        line-height: 1.3;
+        white-space: nowrap;
+}
+
+.learn-seat-name {
+        padding: 0.3em 0.75em;
+        border: 1px solid #4d7491;
+        border-radius: 999px;
+        background: #071f31;
+}
+
+.learn-seat-us .learn-seat-name {
+        border-color: #81cbf8;
+        background: #81cbf8;
+        color: #041624;
+}
+
+.learn-seat-label {
+        color: var(--learn-quiet);
+        font-weight: 400;
+}
+
+.learn-seat-cards {
+        display: flex;
+        gap: 2px;
+}
+
+.learn-seat-card {
+        width: 9px;
+        height: 13px;
+        border-radius: 2px;
+        background: #f1f6fa;
+}
+
+.learn-seat-top { top: 5%; left: 50%; transform: translateX(-50%); }
+.learn-seat-you { bottom: 5%; left: 50%; transform: translateX(-50%); }
+.learn-seat-left { top: 50%; left: 4%; transform: translateY(-50%); }
+.learn-seat-right { top: 50%; right: 4%; transform: translateY(-50%); }
+.learn-seat-kitty { top: 50%; left: 50%; gap: 2px; transform: translate(-50%, -50%); }
+
+.learn-seats figcaption {
+        flex: 1 1 11rem;
+        font-size: var(--learn-note);
+        line-height: 1.5;
+}
+
+/* Each label sits over its fact. */
+.learn-facts > div {
+        display: grid;
+        gap: 2px;
+        align-content: start;
+}
+
+.learn-facts dt,
+.learn-seats-title,
+.learn-rank-suit,
+.learn-case-label,
+.learn-trick-title {
+        color: var(--learn-quiet);
+        font-size: var(--learn-small);
+        font-weight: 700;
+}
+
+/* Wide screens: the four facts two by two. */
+@media screen and (min-width: 601px) {
+        .learn-facts {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+        }
+
+        .learn-facts > div:nth-child(2) {
+                border-top: 0;
+        }
+
+        .learn-facts > div:nth-child(even) {
+                border-left: 1px solid var(--learn-line);
+        }
+}
+
+.learn-rank {
+        display: grid;
+        gap: 8px;
+}
+
+.learn-page .learn-rank-suit {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin: 0;
+}
+
+/* A suit symbol on the dark page sits on a card-white chip, so hearts and
+   diamonds are red and clubs and spades are black, as they are on a card. */
+.learn-rank-suit .learn-pip,
+.play-status .learn-pip {
+        width: 1.5em;
+        height: 1.5em;
+        padding: 0.24em;
+        border-radius: 4px;
+        background: #f1f6fa;
+        fill: #0b1b27;
+}
+
+.learn-rank-suit .learn-pip[data-suit="hearts"],
+.learn-rank-suit .learn-pip[data-suit="diamonds"],
+.play-status .learn-pip[data-suit="hearts"],
+.play-status .learn-pip[data-suit="diamonds"] {
+        fill: #b3261e;
+}
+
+.learn-terms > div {
+        margin-bottom: 12px;
+}
+
+.learn-terms dt {
+        font-weight: 700;
+}
+
+.learn-page .learn-list {
+        margin: 0 0 16px;
+        padding-left: 1.4em;
+        list-style: decimal outside;
+}
+
+.learn-page .learn-list li {
+        margin-bottom: 8px;
+        padding-left: 0.2em;
+}
+
+/* The same list with bullets, for points that are not steps. */
+.learn-page .learn-points {
+        list-style: disc outside;
+}
+
+.learn-cases > li {
+        display: grid;
+        gap: 8px;
+}
+
+.learn-case-cards {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 22px;
+}
+
+.learn-case-part {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+}
+
+.learn-table-wrap {
+        overflow-x: auto;
+}
+
+.learn-table {
+        width: 100%;
+        margin: 0;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums lining-nums;
+}
+
+.learn-table th,
+.learn-table td {
+        padding: 11px 16px;
+        border: 0;
+        border-top: 1px solid var(--learn-line);
+        color: #d2e8f9;
+        text-align: right;
+}
+
+.learn-table th {
+        border-top: 0;
+        color: var(--learn-quiet);
+        font-size: var(--learn-small);
+        font-weight: 700;
+        line-height: 1.3;
+        vertical-align: bottom;
+}
+
+.learn-table th:first-child,
+.learn-table td:first-child {
+        text-align: left;
+}
+
+.learn-page .learn-trick-title {
+        margin: 0 0 8px;
+}
+
+.learn-page .learn-plays {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+        margin-bottom: 10px;
+}
+
+.learn-play {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 2px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        font-size: var(--learn-note);
+        line-height: 1.2;
+}
+
+/* The winning card: outlined and labelled, not only tinted. */
+/* The reader's five cards, shown before the example hand's first trick. */
+.learn-page .learn-hand {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+}
+
+/* A seat's name over its card. Where four of them are too wide for the
+   row, a name takes two lines and every card still sits level. */
+.learn-play-name {
+        font-size: var(--learn-small);
+        line-height: 1.3;
+        text-align: center;
+}
+
+@media screen and (max-width: 480px) {
+        .learn-play-name {
+                display: grid;
+                align-items: center;
+                min-height: 2.6em;
+        }
+}
+
+.learn-play-wins {
+        border-color: #81cbf8;
+        background: rgba(129, 203, 248, 0.1);
+}
+
+.learn-play-mark {
+        color: #81cbf8;
+        font-size: var(--learn-small);
+        font-weight: 700;
+}
+
+.learn-page .learn-trick-note {
+        margin: 0;
+        font-size: var(--learn-note);
+}
+
+/* Questions and the steps of playing online: headings one step over the
+   text, not a section's. */
+.learn-page .learn-question h3,
+.learn-page .learn-step h3 {
+        font-size: 1.1em;
+        letter-spacing: normal;
+}
+
+.learn-question + .learn-question {
+        margin-top: 22px;
+}
+
+.learn-page .learn-question h3 {
+        margin: 0 0 4px;
+        line-height: 1.35;
+}
+
+.learn-page .learn-question p {
+        margin: 0;
+}
+
+.learn-page .learn-steps {
+        counter-reset: learn-step;
+        margin-top: 20px;
+}
+
+.learn-step {
+        position: relative;
+        counter-increment: learn-step;
+        padding: 0 0 18px 46px;
+}
+
+.learn-step::before {
+        content: counter(learn-step);
+        position: absolute;
+        left: 0;
+        top: 0;
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border: 1px solid #4d7491;
+        border-radius: 50%;
+        font-size: var(--learn-small);
+        font-weight: 700;
+        line-height: 1;
+}
+
+.learn-page .learn-step h3 {
+        margin: 0 0 2px;
+        line-height: 30px;
+}
+
+.learn-page .learn-step p {
+        margin: 0;
+}
+
+/* Play along (components/play_along_components.ex): a row under a section
+   that opens into a small table. Four seats in a diamond with the reader's
+   partner across, the reader's cards below, and the real table's two
+   steps: tap, then confirm. */
+
+.play {
+        margin-top: 24px;
+        border: 1px solid #4d7491;
+        border-radius: 12px;
+        background: var(--learn-panel);
+        /* A jump from one scene to the next lands with the title in view. */
+        scroll-margin-top: calc(var(--learn-bar) + 12px);
+}
+
+.play-head {
+        display: flex;
+}
+
+.play-toggle {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 52px;
+        padding: 0 16px 0 14px;
+        border: 0;
+        border-radius: 11px;
+        background: none;
+        color: #d2e8f9;
+        font: inherit;
+        font-weight: 700;
+        text-align: left;
+        transition: color 0.14s ease-out;
+}
+
+.play-toggle:hover {
+        color: #ffffff;
+}
+
+.play-toggle:focus-visible {
+        outline-offset: -3px;
+}
+
+.play-toggle-icon,
+.play-toggle-chevron {
+        flex: none;
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+}
+
+.play-toggle-icon {
+        fill: var(--learn-panel);
+        stroke: #81cbf8;
+        stroke-width: 1.6;
+}
+
+.play-toggle-chevron {
+        margin-left: auto;
+        color: var(--learn-quiet);
+        transition: transform 0.18s ease-out;
+}
+
+.play-toggle[aria-expanded="true"] .play-toggle-chevron {
+        transform: rotate(180deg);
+}
+
+.play-body {
+        padding: 2px 16px 16px;
+}
+
+.play-try {
+        margin-top: 0;
+}
+
+.play-try .play-body {
+        padding-top: 14px;
+}
+
+/* Under a scene once it is begun: the way on, and the way back. */
+.play-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0 16px;
+        margin-top: 10px;
+}
+
+.play-reset {
+        flex: none;
         min-height: 44px;
+        margin-left: auto;
+        padding: 0 2px;
+        border: 0;
+        background: none;
+        color: #81cbf8;
+        font: inherit;
+        font-size: var(--learn-note);
         text-decoration: underline;
-        text-underline-offset: 0.2em;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+}
+
+.learn-page .play-status {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 16px;
+        margin: 0 0 10px;
+        color: var(--learn-quiet);
+        font-size: 0.85em;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums lining-nums;
+}
+
+.play-status span {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+}
+
+
+/* The partner's seat at the top and the reader's at the bottom share the
+   middle column; the two opponents sit beside them, half way down. Two
+   rows instead of three leave room for larger cards. */
+.play-table {
+        --play-card: 60px;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-areas:
+                "left top right"
+                "left you right";
+        align-items: center;
+        gap: 10px 4px;
+        margin: 0 auto 14px;
+        max-width: 22rem;
+        padding: 10px 6px;
+        border-radius: 10px;
+        background: #041624;
+}
+
+.play-seat {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        padding: 6px 2px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        font-size: 0.85em;
+        line-height: 1.2;
+}
+
+.play-seat-top { grid-area: top; }
+.play-seat-left { grid-area: left; }
+.play-seat-right { grid-area: right; }
+.play-seat-you { grid-area: you; }
+
+.play-seat-wins {
+        border-color: #81cbf8;
+        background: rgba(129, 203, 248, 0.1);
+}
+
+/* A seat's name stays on one line; what it did (dealer, led, wins) goes
+   under its card. */
+.play-name {
+        font-weight: 700;
+        white-space: nowrap;
+}
+
+.play-seat-turn .play-name {
+        color: #81cbf8;
+}
+
+.play-tag {
+        color: var(--learn-quiet);
+        font-size: 0.85em;
+        font-weight: 400;
+        text-align: center;
+}
+
+/* A side seat is centred on the table by its name and card alone, so the
+   two opponents' cards sit level; what one of them did hangs under it. */
+.play-seat-left,
+.play-seat-right {
+        position: relative;
+}
+
+.play-seat-left > .play-tag,
+.play-seat-right > .play-tag {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+}
+
+/* Whose card began the trick: it decides what the others may play. */
+.play-tag-first {
+        color: #d2e8f9;
+        font-weight: 700;
+}
+
+@media (max-width: 379px) {
+        .play-seat {
+                font-size: 0.76em;
+        }
+}
+
+.play-wins {
+        color: #81cbf8;
+        font-size: 0.9em;
+        font-weight: 700;
+}
+
+.play-card,
+.play-slot {
+        display: block;
+        width: var(--play-card);
+        aspect-ratio: 160 / 245;
+        border-radius: 5px;
+}
+
+.play-slot {
+        border: 1px dashed #36566d;
+}
+
+.play-card img,
+.play-hand-card img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 5px;
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
+}
+
+.play-bid {
+        display: grid;
+        place-items: center;
+        min-width: 3.4em;
+        min-height: 2.6em;
+        padding: 2px 8px;
+        border-radius: 8px;
+        background: #0e2a40;
+        font-weight: 700;
+        text-align: center;
+}
+
+.play-bid-waiting {
+        background: none;
+        border: 1px dashed #36566d;
+        color: var(--learn-quiet);
+        font-weight: 400;
+}
+
+/* The reader's cards sit in the middle, over the button, however many are
+   left. */
+.play-hand {
+        display: flex;
+        justify-content: center;
+        gap: 6px;
+}
+
+.play-hand-card {
+        flex: 0 1 64px;
+        min-width: 0;
+}
+
+/* The note under the cards: what was led and why that leaves the cards it
+   does, then what came of the card played. It is the part to read, so it
+   is set off as a panel with a bar down its side. */
+.play-why {
+        margin-top: 16px;
+        padding: 12px 14px;
+        border-left: 4px solid #81cbf8;
+        border-radius: 8px;
+        background: #0e2a40;
+        transition: background-color 0.16s ease-out, box-shadow 0.16s ease-out;
+}
+
+.learn-page .play-why p {
+        margin: 0 0 8px;
+}
+
+.learn-page .play-why p:last-child {
+        margin-bottom: 0;
+}
+
+.play-why strong {
+        color: #ffffff;
+}
+
+/* What a tap that was not the one wanted is answered with. */
+.learn-page .play-why .play-why-hint {
+        color: #ffffff;
+        font-weight: 700;
+}
+
+/* A card that cannot be played lights the note up. The ring is drawn
+   outside the box, so nothing under or over it moves. */
+.play-why-marked {
+        background: #17456a;
+        box-shadow: 0 0 0 2px #81cbf8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+        .play-why {
+                transition: none;
+        }
+}
+
+/* What the trick is worth, beside who took it. */
+.play-points {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: rgba(129, 203, 248, 0.16);
+        color: #81cbf8;
+        font-size: 0.9em;
+        font-weight: 700;
+        font-variant-numeric: lining-nums;
+        white-space: nowrap;
+}
+
+/* The card that took the trick, over the three it beat. */
+.learn-page .play-order {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+}
+
+.play-order-beats {
+        padding: 0 2px;
+        color: var(--learn-quiet);
+        font-weight: 700;
+}
+
+/* Eight cards, the hand and the kitty: two rows of four on a phone. */
+.play-hand-wide {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 64px));
+        gap: 8px 6px;
+}
+
+.play-hand-card {
+        position: relative;
+        display: block;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+}
+
+/* A chosen card: outlined and ticked. It stays where it is. */
+.play-hand-card[aria-pressed="true"] {
+        outline: 3px solid #81cbf8;
+        outline-offset: 2px;
+}
+
+.play-hand-card[aria-pressed="true"]::after {
+        content: "";
+        position: absolute;
+        top: -8px;
+        right: -6px;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: #81cbf8 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.5l3 3 6-7' fill='none' stroke='%23041624' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+}
+
+.play-hand-card-dim img {
+        opacity: 0.5;
+}
+
+.play-mark {
+        display: block;
+        margin-top: 3px;
+        color: var(--learn-quiet);
+        font-size: 0.75em;
+        font-weight: 700;
+        line-height: 1.2;
+        text-align: center;
+}
+
+.play-bidding {
+        display: grid;
+        gap: 8px;
+        margin-top: 14px;
+}
+
+.play-keys {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+        gap: 6px;
+}
+
+.play-key {
+        display: grid;
+        place-items: center;
+        min-height: 46px;
+        padding: 0 4px;
+        border: 1px solid #4d7491;
+        border-radius: 8px;
+        background: #071f31;
+        color: #d2e8f9;
+        font: inherit;
+        font-weight: 700;
+        font-variant-numeric: lining-nums;
+        transition: background-color 0.14s ease-out, border-color 0.14s ease-out;
+}
+
+.play-key:hover:not(:disabled) {
+        background: #0e2a40;
+}
+
+/* The key picked keeps its colours and gets a ring and a tint. */
+.play-key[aria-pressed="true"] {
+        border-color: #81cbf8;
+        background: rgba(129, 203, 248, 0.24);
+        box-shadow: inset 0 0 0 2px #81cbf8;
+}
+
+.play-key:disabled {
+        border-color: #284457;
+        color: #6f8ea5;
+        cursor: not-allowed;
+}
+
+.play-key .learn-pip {
+        width: 1.15em;
+        height: 1.15em;
+}
+
+/* A suit key is a card face: red hearts and diamonds, black clubs and
+   spades, picked or not. The one picked gets a ring round it. */
+.play-key-suit {
+        border-color: #f1f6fa;
+        background: #f1f6fa;
+        color: #0b1b27;
+}
+
+.play-key-suit.play-key-red {
+        color: #b3261e;
+}
+
+.play-key-suit:hover:not(:disabled) {
+        background: #ffffff;
+}
+
+.play-key-suit[aria-pressed="true"] {
+        border-color: #f1f6fa;
+        background: #f1f6fa;
+        box-shadow: 0 0 0 3px #041624, 0 0 0 6px #81cbf8;
+}
+
+.play-actions {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        margin-top: 14px;
+}
+
+.play-confirm {
+        min-height: 48px;
+        padding: 0 22px;
+        border: 0;
+        border-radius: 10px;
+        background: #81cbf8;
+        color: #040b12;
+        font: inherit;
+        font-weight: 700;
+        transition: background-color 0.14s ease-out, transform 0.14s ease-out;
+}
+
+.play-confirm:hover:not(:disabled) {
+        background: #a9d6f5;
+}
+
+.play-confirm:active:not(:disabled) {
+        transform: translateY(1px);
+}
+
+.play-confirm:disabled {
+        background: #1c3a50;
+        color: #8fb0c8;
+        cursor: not-allowed;
+}
+
+.play-count {
+        color: var(--learn-quiet);
+        font-size: 0.9em;
+        font-variant-numeric: tabular-nums lining-nums;
+}
+
+.learn-page a.play-next {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 48px;
+        color: #81cbf8;
+        font-weight: 700;
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+}
+
+.play-next svg {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+}
+
+@media (min-width: 601px) {
+        .play-body {
+                padding: 2px 20px 20px;
+        }
+
+        .play-table {
+                --play-card: 68px;
+        }
+
+        .play-hand-wide {
+                grid-template-columns: repeat(8, minmax(0, 60px));
+        }
+}
+
+/* The other players' cards land one after another once yours is down. */
+@media (prefers-reduced-motion: no-preference) {
+        .play-card[data-late] {
+                animation: play-land 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+        }
+
+        .play-card[data-late="1"] { animation-delay: 0.25s; }
+        .play-card[data-late="2"] { animation-delay: 0.6s; }
+        .play-card[data-late="3"] { animation-delay: 0.95s; }
+
+        .play-seat-wins {
+                animation: play-win 0.3s ease-out 1.2s both;
+        }
+
+        .play-wins {
+                animation: play-settle 0.3s ease-out 1.2s both;
+        }
+}
+
+@keyframes play-land {
+        from { opacity: 0; transform: translateY(-10px) scale(0.92); }
+        to { opacity: 1; transform: none; }
+}
+
+@keyframes play-win {
+        from { border-color: transparent; background-color: transparent; }
+}
+
+@keyframes play-settle {
+        from { opacity: 0; }
+        to { opacity: 1; }
+}
+
+@media (min-width: 1024px) {
+        .learn-page {
+                --learn-bar: 0px;
+        }
+
+        .learn-layout {
+                display: grid;
+                grid-template-columns: 10.5rem minmax(0, 31rem);
+                justify-content: center;
+                gap: 3.5rem;
+                max-width: none;
+        }
+
+        .learn-rail {
+                display: block;
+                position: sticky;
+                top: 24px;
+                align-self: start;
+                max-height: calc(100vh - 48px);
+                overflow-y: auto;
+                margin-top: 60px;
+        }
+
+        .learn-bar {
+                display: none;
+        }
+}
+
+/* Phones: the site's rem is 16px here (see "Public pages remain document
+   layouts"), so the text is set a little over it. */
+@media (max-width: 600px) {
+        .learn-page {
+                --learn-text: 1.0625rem;
+                --learn-note: 0.9375rem;
+                --learn-small: 0.8125rem;
+                line-height: 1.6;
+        }
+
+        .learn-hero {
+                padding-top: 28px;
+        }
+
+        .learn-page h1 {
+                font-size: 2.75rem;
+        }
+
+        .learn-lead {
+                font-size: 1.1875rem;
+        }
+
+        .learn-page .btn {
+                font-size: 1.25rem;
+        }
+
+        .learn-page h2 {
+                font-size: 1.875rem;
+        }
+
+        .learn-page h3 {
+                font-size: 1.3125rem;
+        }
+
+        .learn-body > section {
+                margin-top: 64px;
+        }
+
+        .learn-body > section > section {
+                margin-top: 36px;
+        }
+
+        .learn-table th,
+        .learn-table td {
+                padding: 10px 8px;
+        }
+
+        .learn-table th:first-child,
+        .learn-table td:first-child {
+                padding-left: 14px;
+        }
+
+        .learn-table th:last-child,
+        .learn-table td:last-child {
+                padding-right: 14px;
+        }
+}
+
+@media (max-width: 359px) {
+        .learn-page h1 {
+                font-size: 2.4rem;
+        }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+        html:has(.learn-page) {
+                scroll-behavior: smooth;
+        }
+}
+
+@media (prefers-reduced-motion: reduce) {
+        .learn-bar-chevron {
+                transition: none;
+        }
+}
+
+/* Rules page on paper: the rules alone, black on white, in two columns.
+   The site's header and footer, the contents lists, the tricks to try, the
+   play-along rows, the Questions (they repeat the rules) and the Playing
+   online part stay on the screen. */
+@media print {
+        @page {
+                margin: 10mm 11mm;
+        }
+
+        html:has(.learn-page),
+        html:has(.learn-page) body {
+                display: block;
+                height: auto;
+                font-size: 9pt;
+        }
+
+        html:has(.learn-page) body {
+                background: #ffffff !important;
+        }
+
+        html:has(.learn-page) .site-header,
+        html:has(.learn-page) footer,
+        html:has(.learn-page) #flash-group,
+        .learn-bar,
+        .learn-rail,
+        .learn-print,
+        .learn-page .play,
+        .learn-page #try,
+        .learn-page #more,
+        .learn-page #questions,
+        .learn-page .learn-screen,
+        .learn-page #online {
+                display: none !important;
+        }
+
+        html:has(.learn-page) main {
+                padding: 0;
+        }
+
+        .learn-page {
+                --learn-line: #9aa3a9;
+                --learn-panel: transparent;
+                --learn-quiet: #3d4a54;
+                --learn-text: 8.8pt;
+                --learn-note: 8pt;
+                --learn-small: 7pt;
+                padding: 0;
+                color: #000000;
+                line-height: 1.34;
+        }
+
+        .learn-layout {
+                display: block;
+                max-width: none;
+        }
+
+        .learn-body {
+                columns: 2;
+                column-gap: 8mm;
+        }
+
+        .learn-hero {
+                position: relative;
+                column-span: all;
+                padding: 0 0 2.5mm;
+                margin-bottom: 3.5mm;
+                border-bottom: 1.5pt solid #000000;
+        }
+
+        .learn-title {
+                margin-bottom: 1.5mm;
+        }
+
+        .learn-page h1 {
+                font-size: 22pt;
+        }
+
+        .learn-lead {
+                margin: 0;
+                font-size: 10pt;
+        }
+
+        .learn-body > section {
+                margin-top: 4.5mm;
+                padding-top: 1.5mm;
+                border-top: 1.5pt solid #000000;
+        }
+
+        .learn-body > .learn-hero + section {
+                margin-top: 0;
+                padding-top: 0;
+                border-top: 0;
+        }
+
+        /* The sheet has the page to itself, so it is set larger than the
+           rules: read across a table. A card order still fits a column. */
+        .learn-sheet {
+                --learn-text: 10pt;
+                --learn-note: 9.2pt;
+                --learn-small: 8pt;
+                line-height: 1.4;
+        }
+
+        .learn-sheet .learn-card {
+                font-size: 8.4pt;
+        }
+
+        .learn-sheet .learn-layout {
+                max-width: none;
+        }
+
+        .learn-sheet .learn-body > section {
+                margin-top: 4.5mm;
+                break-inside: avoid;
+        }
+
+        .learn-sheet .learn-body > .learn-hero + section {
+                margin-top: 0;
+        }
+
+        .learn-page .learn-sheet-note {
+                margin: -1.5mm 0 0;
+        }
+
+        .learn-facts.learn-facts-rows > div {
+                grid-template-columns: 17mm minmax(0, 1fr);
+                border-top-color: var(--learn-line);
+        }
+
+        .learn-body > section > section {
+                margin-top: 3mm;
+                padding-top: 2mm;
+                border-top: 0.5pt solid var(--learn-line);
+        }
+
+        .learn-page h2 {
+                margin-bottom: 2mm;
+                font-size: 14pt;
+        }
+
+        .learn-page h3 {
+                margin-bottom: 1mm;
+                font-size: 11pt;
+        }
+
+        .learn-page h4 {
+                margin: 3mm 0 1.5mm;
+        }
+
+        /* A heading stays with what it heads. Not every browser keeps
+           break-after: avoid in columns, so a heading also takes the room
+           of the lines under it, and a card order is one piece with its
+           heading. */
+        .learn-page h2,
+        .learn-page h3,
+        .learn-page h4 {
+                break-after: avoid;
+                break-inside: avoid;
+        }
+
+        .learn-page h2::after,
+        .learn-page h3::after,
+        .learn-page h4::after {
+                content: "";
+                display: block;
+                height: 12mm;
+                margin-bottom: -12mm;
+        }
+
+        .learn-page h4::after {
+                height: 17mm;
+                margin-bottom: -17mm;
+        }
+
+        .learn-page #trump-order,
+        .learn-page #off-suit-order,
+        .learn-page #deal,
+        .learn-page #winning {
+                break-inside: avoid;
+        }
+
+        /* Paragraphs are short: each stays in one column. */
+        .learn-page p {
+                margin-bottom: 2mm;
+                break-inside: avoid;
+        }
+
+        .learn-body p a,
+        .learn-page .learn-list a,
+        .learn-page .learn-terms a {
+                color: inherit;
+                text-decoration: none;
+        }
+
+        .learn-seats,
+        .learn-facts,
+        .learn-ranks,
+        .learn-cases,
+        .learn-table-wrap,
+        .learn-tricks {
+                margin-bottom: 3mm;
+                border-width: 0.5pt;
+                border-radius: 2mm;
+        }
+
+        .learn-seats,
+        .learn-facts,
+        .learn-ranks,
+        .learn-table-wrap,
+        .learn-cases > li,
+        .learn-trick,
+        .learn-question,
+        .learn-terms > div,
+        .learn-list li {
+                break-inside: avoid;
+        }
+
+        .learn-facts > div,
+        .learn-rank,
+        .learn-cases > li,
+        .learn-trick {
+                padding: 1.3mm 2.5mm;
+                border-top-width: 0.5pt;
+        }
+
+        /* Lists long enough to run on to the next column are boxed case by
+           case, so no box is left open at the foot of one. */
+        .learn-cases,
+        .learn-tricks {
+                border: 0;
+        }
+
+        .learn-cases > li,
+        .learn-cases > li:first-child,
+        .learn-page .learn-trick {
+                margin-bottom: 1.2mm;
+                border: 0.5pt solid var(--learn-line);
+                border-radius: 2mm;
+        }
+
+        .learn-cases > li {
+                gap: 1mm;
+        }
+
+        .learn-page .learn-tricks {
+                margin-bottom: 3mm;
+        }
+
+        .learn-page .learn-trick-title {
+                margin-bottom: 0.5mm;
+        }
+
+        .learn-facts > div {
+                grid-template-columns: 19mm minmax(0, 1fr);
+                gap: 0 3mm;
+        }
+
+        .learn-rank {
+                gap: 1mm;
+        }
+
+        .learn-card {
+                border: 0.6pt solid #55606a;
+                background: #ffffff;
+                color: #000000;
+                box-shadow: none;
+                min-width: 1.6em;
+                height: 1.9em;
+                padding: 0 0.2em;
+                border-radius: 1mm;
+        }
+
+        .learn-page .learn-cards {
+                gap: 1mm 0.8mm;
+        }
+
+        .learn-cards-break {
+                margin-right: 0.8mm;
+                padding-right: 1.6mm;
+                border-right: 0.5pt solid #55606a;
+        }
+
+        .learn-card-mark {
+                border: 1.5pt solid #000000;
+                outline: 0;
+        }
+
+        /* The three steps of a hand, set close. */
+        .learn-page .learn-steps {
+                margin-top: 2mm;
+        }
+
+        .learn-step {
+                padding: 0 0 1.2mm 7mm;
+                break-inside: avoid;
+        }
+
+        .learn-step::before {
+                width: 5mm;
+                height: 5mm;
+                border-color: #55606a;
+        }
+
+        .learn-page .learn-step h3 {
+                margin: 0;
+                font-size: 1em;
+                line-height: 5mm;
+        }
+
+        .learn-rank-suit .learn-pip {
+                width: 1em;
+                height: 1em;
+                padding: 0;
+                background: none;
+                fill: #000000;
+        }
+
+        .learn-card-red,
+        .learn-rank-suit .learn-pip[data-suit="hearts"],
+        .learn-rank-suit .learn-pip[data-suit="diamonds"] {
+                color: #b3261e;
+                fill: #b3261e;
+        }
+
+        .learn-seats {
+                padding: 2.5mm;
+                gap: 2mm 4mm;
+        }
+
+        /* The table and its caption stay side by side in a column of A4. */
+        .learn-seats-table {
+                flex-basis: 42mm;
+                max-width: 54mm;
+                background: none;
+        }
+
+        .learn-seats-turn {
+                stroke: #000000;
+        }
+
+        .learn-seat-name {
+                border: 0.6pt solid #000000;
+                background: #ffffff;
+                color: #000000;
+        }
+
+        .learn-seat-label {
+                color: #000000;
+        }
+
+        .learn-seat {
+                gap: 0.9mm;
+        }
+
+        .learn-seat-cards {
+                gap: 0.4mm;
+        }
+
+        .learn-seat-card {
+                width: 1.4mm;
+                height: 2mm;
+                border: 0.5pt solid #000000;
+                border-radius: 0.3mm;
+                background: #ffffff;
+        }
+
+        .learn-seats figcaption {
+                flex-basis: 28mm;
+        }
+
+        .learn-seat-us .learn-seat-name {
+                border-color: #000000;
+                background: #000000;
+                color: #ffffff;
+                print-color-adjust: exact;
+                -webkit-print-color-adjust: exact;
+        }
+
+        .learn-table th,
+        .learn-table td {
+                padding: 1.3mm 2.5mm;
+                border-top-width: 0.5pt;
+                color: #000000;
+        }
+
+        .learn-table th {
+                color: var(--learn-quiet);
+        }
+
+        .learn-terms > div,
+        .learn-page .learn-list li {
+                margin-bottom: 1.5mm;
+        }
+
+        .learn-page .learn-plays {
+                margin-bottom: 1mm;
+        }
+
+        /* A play is the seat's name over its card, with "wins" under it. */
+        .learn-play {
+                padding: 0.8mm 0.5mm;
+                gap: 0.6mm;
+        }
+
+        .learn-play-name {
+                white-space: nowrap;
+        }
+
+        .learn-play-wins {
+                border-color: #000000;
+                background: none;
+        }
+
+        .learn-play-mark {
+                color: #000000;
+        }
+
+        .learn-question + .learn-question {
+                margin-top: 2mm;
+        }
+
+        .learn-page .learn-question h3 {
+                margin-bottom: 0.5mm;
+                font-size: 1em;
+        }
+
+        .learn-page .learn-paper {
+                display: block;
+                position: absolute;
+                top: 3mm;
+                right: 0;
+                margin: 0;
+                color: var(--learn-quiet);
+                font-size: var(--learn-note);
+        }
 }
 
 /* Lobby / queue page */
@@ -1569,10 +3572,6 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .admin-table-scroll { overflow-x: auto; max-width: 100%; margin-bottom: 1.5rem; }
 .admin-table-scroll table { margin-bottom: 0; }
 .admin-table th, .admin-table td { min-width: 5rem; }
-.learn-steps { display: grid; gap: 16px; }
-.learn-step { padding: 20px; border: 1px solid #284457; border-radius: 12px; background: #071f31; }
-.learn-step h3 { margin: 0 0 8px; font-size: 1.2rem; font-weight: 700; letter-spacing: normal; }
-.learn-step p { margin: 0; font-size: 1rem; }
 @media (max-width: 600px) {
   .site-logo { width: 112px; }
   .home-hero { margin-bottom: 1rem; }

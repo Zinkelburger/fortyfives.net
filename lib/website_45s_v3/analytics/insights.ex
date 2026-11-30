@@ -491,18 +491,18 @@ defmodule Website45sV3.Analytics.Insights do
     }
   end
 
-  ## Learn page
+  ## Rules page (`/rules`; it was `/learn` in older events)
 
   defp learn(site_events, seats) do
     learners =
       site_events
-      |> Enum.filter(&(&1.name == "page_view" and &1.path == "/learn"))
+      |> Enum.filter(&(&1.name == "page_view" and &1.path in ["/rules", "/learn"]))
       |> MapSet.new(& &1.visitor_id)
 
     tracked = Enum.filter(seats, & &1.visitor_id)
     {saw, didnt} = Enum.split_with(tracked, &MapSet.member?(learners, &1.visitor_id))
 
-    for {label, group} <- [{"Visited /learn", saw}, {"Never visited /learn", didnt}] do
+    for {label, group} <- [{"Visited /rules", saw}, {"Never visited /rules", didnt}] do
       %{
         label: label,
         games: length(group),

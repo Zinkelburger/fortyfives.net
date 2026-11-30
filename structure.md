@@ -10,7 +10,9 @@ anonymous `user_id` (so anonymous visitors can queue and play).
 | Path | Module | Notes |
 | --- | --- | --- |
 | `/` | `HomeLive` | Landing page |
-| `/learn` | `LearnLive` | Rules and a walkthrough of playing online |
+| `/rules` | `LearnLive` | Rules and a walkthrough of playing online |
+| `/rules/cheat-sheet` | `CheatSheetLive` | The card orders, a hand and the scoring on one printable page |
+| `/learn` | `RedirectController` | The rules page's old address: a permanent redirect to `/rules` |
 | `/play` | `QueueLive` (`:new`) | Public matchmaking queue; `?tab=private` opens the "Play a Friend" tab. Bots can be added to fill seats. |
 | `/play/private/:id` | `QueueLive` (`:private_game`) | A private lobby; the link is what players share. Canonicalises to `/play` and is not indexed. |
 | `/game/:id` | `GameLive` | The game table. Lives in its own `live_session` with the `game_root` layout (no site navigation). |

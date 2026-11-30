@@ -17,7 +17,7 @@ defmodule Website45sV3Web.UserWelcomeLiveTest do
       assert user.username_pending
       assert "player_" <> _ = user.username
 
-      for path <- [~p"/", ~p"/learn"] do
+      for path <- [~p"/", ~p"/rules"] do
         assert {:error, {:redirect, %{to: to}}} = live(conn, path)
         assert to == ~p"/users/welcome?#{[return_to: path]}"
       end
@@ -25,12 +25,12 @@ defmodule Website45sV3Web.UserWelcomeLiveTest do
 
     test "leave everyone else alone", %{conn: conn} do
       conn = log_in_user(conn, user_fixture())
-      assert {:ok, _lv, _html} = live(conn, ~p"/learn")
+      assert {:ok, _lv, _html} = live(conn, ~p"/rules")
     end
 
     test "stop sending them once they keep the generated name", %{conn: conn, user: user} do
       {:ok, _user} = Accounts.keep_username(user)
-      assert {:ok, _lv, _html} = live(conn, ~p"/learn")
+      assert {:ok, _lv, _html} = live(conn, ~p"/rules")
     end
   end
 
@@ -45,14 +45,14 @@ defmodule Website45sV3Web.UserWelcomeLiveTest do
     end
 
     test "saves a chosen name and returns to the lobby page", %{conn: conn, user: user} do
-      {:ok, lv, _html} = live(conn, ~p"/users/welcome?return_to=/learn")
+      {:ok, lv, _html} = live(conn, ~p"/users/welcome?return_to=/rules")
       name = "Chosen_#{System.unique_integer([:positive])}"
 
       assert {:ok, conn} =
                lv
                |> form("#welcome_form", %{"user" => %{"username" => name}})
                |> render_submit()
-               |> follow_redirect(conn, "/learn")
+               |> follow_redirect(conn, "/rules")
 
       assert html_response(conn, 200) =~ "You&#39;re playing as #{name}."
       user = Accounts.get_user!(user.id)
@@ -61,9 +61,9 @@ defmodule Website45sV3Web.UserWelcomeLiveTest do
     end
 
     test "keeps the generated name", %{conn: conn, user: user} do
-      {:ok, lv, _html} = live(conn, ~p"/users/welcome?return_to=/learn")
+      {:ok, lv, _html} = live(conn, ~p"/users/welcome?return_to=/rules")
 
-      assert {:error, {:redirect, %{to: "/learn"}}} =
+      assert {:error, {:redirect, %{to: "/rules"}}} =
                lv |> element("#keep_username") |> render_click()
 
       kept = Accounts.get_user!(user.id)

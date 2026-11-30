@@ -85,6 +85,9 @@
         "genre": "Card Game"
       }
     </script>
+    <script :if={assigns[:json_ld]} nonce={assigns[:csp_nonce]} type="application/ld+json">
+      <%= raw(@json_ld) %>
+    </script>
   </head>
   <body style="background: #041624;">
     <div class="content">

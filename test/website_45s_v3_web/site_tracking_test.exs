@@ -15,7 +15,7 @@ defmodule Website45sV3Web.SiteTrackingTest do
     assert {:ok, _} = Ecto.UUID.cast(visitor_id)
     assert max_age >= 60 * 60 * 24 * 300
 
-    again = conn |> recycle() |> get(~p"/learn")
+    again = conn |> recycle() |> get(~p"/rules")
     assert again.resp_cookies["ff_vid"].value == visitor_id
   end
 
@@ -34,12 +34,12 @@ defmodule Website45sV3Web.SiteTrackingTest do
         "_ref" => "https://www.Google.com/search?q=45s"
       })
 
-    {:ok, _view, _html} = live(conn, ~p"/learn")
+    {:ok, _view, _html} = live(conn, ~p"/rules")
 
     assert [
              %SiteEvent{
                name: "page_view",
-               path: "/learn",
+               path: "/rules",
                device: "mobile",
                viewport_w: 390,
                viewport_h: 844,
@@ -65,7 +65,7 @@ defmodule Website45sV3Web.SiteTrackingTest do
         |> put_req_header("user-agent", chrome)
         |> put_connect_params(%{"_vw" => vw, "_vh" => vh, "_ref" => ref})
 
-      {:ok, _view, _html} = live(conn, ~p"/learn")
+      {:ok, _view, _html} = live(conn, ~p"/rules")
     end
 
     assert events() == []
@@ -76,13 +76,13 @@ defmodule Website45sV3Web.SiteTrackingTest do
       |> put_req_header("user-agent", chrome)
       |> put_connect_params(%{"_vw" => 1280, "_vh" => 720, "_ref" => "https://www.facebook.com/"})
 
-    {:ok, _view, _html} = live(conn, ~p"/learn")
+    {:ok, _view, _html} = live(conn, ~p"/rules")
     assert [%SiteEvent{referrer: "facebook.com"}] = events()
   end
 
   test "crawlers are not recorded", %{conn: conn} do
     conn = put_req_header(conn, "user-agent", "Mozilla/5.0 (compatible; Googlebot/2.1)")
-    {:ok, _view, _html} = live(conn, ~p"/learn")
+    {:ok, _view, _html} = live(conn, ~p"/rules")
 
     assert events() == []
   end

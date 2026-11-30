@@ -2,15 +2,60 @@ defmodule Website45sV3Web.LearnLive do
   use Website45sV3Web, :live_view
 
   alias Website45sV3Web.PageHTML
+  alias Website45sV3Web.PlayAlong
+  alias Website45sV3Web.RulesGuide
 
   def mount(_params, _session, socket) do
     {:ok,
      assign(socket,
-       page_title: "How to Play 45s | Forty Fives Card Game Rules",
+       page_title: "45s Rules: How to Play the 45s Card Game (Forty Fives)",
        meta_description:
-         "Learn how to play the 45s card game online for free. Complete Forty Fives rules — card rankings, bidding, tricks, scoring, and reneging. Play 45s at fortyfives.net."
+         "45s rules for the partners game (Forty Fives): card ranks, bidding 15 to 30, the kitty, reneging and scoring to 120. Printable, with an example hand.",
+       json_ld: RulesGuide.questions_json_ld(),
+       sections: RulesGuide.sections(),
+       questions: RulesGuide.questions(),
+       quick_rules: RulesGuide.quick_rules(),
+       trump_rows: RulesGuide.trump_rows(),
+       off_suit_rows: RulesGuide.off_suit_rows(),
+       renege_cases: RulesGuide.renege_cases(),
+       score_rows: RulesGuide.score_rows(),
+       example: RulesGuide.example(),
+       play_along: PlayAlong.new(),
+       play_open: MapSet.new()
      )}
   end
+
+  # A play-along scene is a closed row under its section until it is opened.
+  def handle_event("play_along_show", %{"scene" => name}, socket) do
+    open = socket.assigns.play_open
+
+    open =
+      case scene(name) do
+        nil -> open
+        scene -> if scene in open, do: MapSet.delete(open, scene), else: MapSet.put(open, scene)
+      end
+
+    {:noreply, assign(socket, play_open: open)}
+  end
+
+  # A tap in one of the play-along scenes (see `PlayAlong`). Finishing a
+  # scene opens the next, which its "Next" link jumps to.
+  def handle_event("play_along", params, socket) do
+    scenes = PlayAlong.handle(socket.assigns.play_along, params)
+    scene = scene(params["scene"])
+
+    open =
+      with %{stage: :done} <- scenes[scene],
+           next when next != nil <- PlayAlong.next_scene(scene) do
+        MapSet.put(socket.assigns.play_open, next)
+      else
+        _ -> socket.assigns.play_open
+      end
+
+    {:noreply, assign(socket, play_along: scenes, play_open: open)}
+  end
+
+  defp scene(name), do: Enum.find(PlayAlong.scenes(), &(Atom.to_string(&1) == name))
 
   def render(assigns), do: PageHTML.learn(assigns)
 end

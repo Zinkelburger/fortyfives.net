@@ -25,24 +25,72 @@ defmodule Website45sV3Web.HomeLiveTest do
                ~s(<meta name="robots" content="noindex")
     end
 
-    refute conn |> get(~p"/learn") |> html_response(200) =~ ~s(content="noindex")
+    refute conn |> get(~p"/rules") |> html_response(200) =~ ~s(content="noindex")
   end
 
   test "the rules page leads to a table", %{conn: conn} do
-    {:ok, view, _html} = live(conn, ~p"/learn")
+    {:ok, view, _html} = live(conn, ~p"/rules")
 
-    assert has_element?(view, ~s(.learn-hero a.btn[href="/play"]), "Play Online")
+    assert has_element?(view, ~s(.learn-end a.btn[href="/play"]), "Play Online")
+    refute has_element?(view, ~s(.learn-hero a[href="/play"]))
+    refute has_element?(view, ~s(.learn-bar a[href="/play"]))
     assert has_element?(view, ~s(.learn-step a[href="/play?tab=private"]), "Play a Friend")
   end
 
+  test "the rules page's old address moves to the new one for good", %{conn: conn} do
+    assert conn |> get("/learn") |> redirected_to(301) == "/rules"
+  end
+
+  test "the cheat sheet has the card orders, a hand and the scoring", %{conn: conn} do
+    {:ok, view, html} = live(conn, ~p"/rules/cheat-sheet")
+
+    assert html =~ "45s Cheat Sheet"
+    assert has_element?(view, "#trump-order .learn-rank")
+    assert has_element?(view, "#off-suit-order .learn-card-mark")
+    assert has_element?(view, ".learn-facts-rows dt", "Renege")
+    assert has_element?(view, ".learn-table td", "−25")
+    assert has_element?(view, ~s(.learn-end a.btn[href="/play"]), "Play Online")
+  end
+
+  test "the rules and the cheat sheet link to each other", %{conn: conn} do
+    {:ok, rules, _html} = live(conn, ~p"/rules")
+    assert has_element?(rules, ~s(.learn-hero a[href="/rules/cheat-sheet"]))
+
+    {:ok, sheet, _html} = live(conn, ~p"/rules/cheat-sheet")
+    assert has_element?(sheet, ~s(.learn-hero a[href="/rules"]))
+
+    assert conn |> get(~p"/") |> html_response(200) =~ ~s(href="/rules/cheat-sheet")
+  end
+
+  test "the cheat sheet has its own title, address and place under the rules", %{conn: conn} do
+    response = conn |> get(~p"/rules/cheat-sheet") |> html_response(200)
+
+    assert response =~ "45s Cheat Sheet: Trump Order, Card Ranks and Scoring (Forty Fives)"
+    assert response =~ ~s(<link rel="canonical" href="https://fortyfives.net/rules/cheat-sheet")
+    assert response =~ ~s("@type":"BreadcrumbList")
+    refute response =~ ~s(content="noindex")
+  end
+
+  test "the sitemap lists every page a search should find, and each one loads", %{conn: conn} do
+    sitemap = File.read!(Application.app_dir(:website_45s_v3, "priv/static/sitemap.xml"))
+
+    paths =
+      Regex.scan(~r{<loc>https://fortyfives\.net([^<]*)</loc>}, sitemap, capture: :all_but_first)
+
+    assert List.flatten(paths) == ["/", "/rules", "/rules/cheat-sheet"]
+    for [path] <- paths, do: assert(conn |> get(path) |> html_response(200))
+  end
+
   test "the page description feeds the social previews", %{conn: conn} do
-    response = conn |> get(~p"/learn") |> html_response(200)
+    response = conn |> get(~p"/rules") |> html_response(200)
+
+    assert response =~ "45s Rules: How to Play the 45s Card Game (Forty Fives)"
 
     assert response =~
-             ~s(<meta property="og:description" content="Learn how to play the 45s card game)
+             ~s(<meta property="og:description" content="45s rules for the partners game)
 
     assert response =~
-             ~s(<meta name="twitter:description" content="Learn how to play the 45s card game)
+             ~s(<meta name="twitter:description" content="45s rules for the partners game)
   end
 
   test "the home page links to the private lobby tab", %{conn: conn} do

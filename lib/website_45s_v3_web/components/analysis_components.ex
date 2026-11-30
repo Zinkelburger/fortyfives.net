@@ -18,6 +18,7 @@ defmodule Website45sV3Web.AnalysisComponents do
   alias Website45sV3.Analysis.Engine
   alias Website45sV3.Analysis.Variant
   alias Website45sV3.Game.Card
+  alias Website45sV3Web.RulesComponents
 
   @symbols %{0 => "♥", 1 => "♦", 2 => "♣", 3 => "♠"}
   @letters %{1 => "A", 11 => "J", 12 => "Q", 13 => "K"}
@@ -1602,31 +1603,17 @@ defmodule Website45sV3Web.AnalysisComponents do
 
   defp rules(assigns) do
     ~H"""
-    <div class="quick-rules">
-      <p :if={not @variant.teams}><strong>Cutthroat</strong> {Variant.summary(@variant)}</p>
-      <p>
-        <strong>Bid</strong>
-        15, 20, 25 or 30, then name trump. The dealer may hold the high bid. If everyone passes, the dealer is bagged at 15.
-      </p>
-      <p>
-        <strong>Keep</strong> {if @variant.min_keep > 1, do: "2–5 cards", else: "1–5 cards"}; you're dealt back up to 5. The bid winner also gets the kitty.
-      </p>
-      <p>
-        <strong>Play</strong>
-        Follow suit or play trump. The 5, J and A♥ may renege when a lower trump is led.
-      </p>
-      <p>
-        <strong>Score</strong>
-        5 a trick, 5 for the highest trump. Miss your bid and lose it. First to 120; if several get there, the bidder wins.
-      </p>
+    <RulesComponents.quick_rules teams={@variant.teams} min_keep={@variant.min_keep}>
+      <:lead>
+        <p :if={not @variant.teams}><strong>Cutthroat</strong> {Variant.summary(@variant)}</p>
+      </:lead>
       <p>
         <strong>Hints</strong>
         Points are what the trained bot expects for the hand: {if @variant.teams,
           do: "your team's score change minus theirs",
           else: "your score change minus the average of the others'"}. ?! inaccuracy (1.5+ points lost), ? mistake (4+), ?? blunder (8+).
       </p>
-      <a href="/learn" target="_blank" rel="noopener">Full rules ↗</a>
-    </div>
+    </RulesComponents.quick_rules>
     """
   end
 

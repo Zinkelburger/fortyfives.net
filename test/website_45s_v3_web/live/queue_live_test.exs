@@ -174,7 +174,7 @@ defmodule Website45sV3Web.QueueLiveTest do
     end
 
     test "other pages' links carry no lobby", %{conn: conn} do
-      {:ok, _lv, html} = live(conn, ~p"/learn")
+      {:ok, _lv, html} = live(conn, ~p"/rules")
       assert html =~ ~s(href="/users/log_in")
     end
   end

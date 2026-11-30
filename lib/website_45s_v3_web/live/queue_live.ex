@@ -50,7 +50,11 @@ defmodule Website45sV3Web.QueueLive do
   # How long after finding no table under a link the page looks again
   # before taking it as closed.
   @recheck_table_ms 1_000
-  @between_games_ms 150
+
+  # How often, and how many times, a link whose table is between two games
+  # is read again (`read_settled_table/2`).
+  @between_games_ms 50
+  @between_games_tries 40
 
   @tabs ~w(public private)
 
@@ -199,7 +203,7 @@ defmodule Website45sV3Web.QueueLive do
           {:ok, redirect(socket, to: ~p"/game/#{game_name}")}
 
         nil ->
-          mount_table(socket, private_id, read_table(private_id) || read_table_again(private_id))
+          mount_table(socket, private_id, read_settled_table(private_id))
       end
     end
   end
@@ -259,7 +263,7 @@ defmodule Website45sV3Web.QueueLive do
     %{private_id: private_id, user_id: user_id} = socket.assigns
     Phoenix.PubSub.unsubscribe(Website45sV3.PubSub, "private_queue:#{private_id}")
 
-    case {game_from_lobby(user_id, private_id), read_table(private_id)} do
+    case {game_from_lobby(user_id, private_id), read_settled_table(private_id)} do
       {game_name, _table} when is_binary(game_name) ->
         redirect(socket, to: ~p"/game/#{game_name}")
 
@@ -271,12 +275,20 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
-  # A table lets go of its link a moment before its next game takes it:
-  # nothing there may be that moment. Only a link about to be called
-  # invalid waits for it.
-  defp read_table_again(private_id) do
-    Process.sleep(@between_games_ms)
-    read_table(private_id)
+  # A table lets go of its link a moment before its next game takes it
+  # (`GameController.table_moving?/1`), and its last game no longer answers
+  # by then: nothing there may be that moment. A link about to be called
+  # invalid waits for the next game, and reads once more after the move in
+  # case it finished in between.
+  defp read_settled_table(private_id, tries \\ @between_games_tries) do
+    with nil <- read_table(private_id) do
+      if is_binary(private_id) and tries > 0 and GameController.table_moving?(private_id) do
+        Process.sleep(@between_games_ms)
+        read_settled_table(private_id, tries - 1)
+      else
+        read_table(private_id)
+      end
+    end
   end
 
   defp recheck_table(table) do
@@ -691,7 +703,7 @@ defmodule Website45sV3Web.QueueLive do
   def handle_info(:table_changed, socket), do: {:noreply, refresh_table(socket)}
 
   def handle_info(:recheck_table, %{assigns: %{table: %{}, private_id: id}} = socket) do
-    case read_table(id) do
+    case read_settled_table(id) do
       %{} = table -> {:noreply, put_table(socket, table)}
       nil -> handle_info(:table_closed, socket)
     end

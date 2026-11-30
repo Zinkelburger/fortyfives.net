@@ -701,6 +701,32 @@ defmodule Website45sV3.Game.GameControllerTest do
       refute GameController.get_game_state(pid).pause
     end
 
+    test "the last human still playing may pause once the other has left" do
+      n = System.unique_integer([:positive])
+      {stayer, leaver} = {"stay_#{n}", "gone_#{n}"}
+      hold_bots()
+
+      pid =
+        start_test_game([
+          {"Me", stayer},
+          {"Ann", "bot_#{n}_a"},
+          {"You", leaver},
+          {"Ben", "bot_#{n}_b"}
+        ])
+
+      game = GameController.get_game_state(pid).game_name
+      refute solo_view(pid, stayer).can_pause
+      assert GameController.pause(game, stayer) == {:error, :not_allowed}
+
+      # The seat is a bot's from here on: one human is left at the table.
+      assert GameController.leave(game, leaver) == :ok
+      assert solo_view(pid, stayer).can_pause
+      assert GameController.pause(game, leaver) == {:error, :not_allowed}
+      assert GameController.pause(game, stayer) == :ok
+      assert %{paused: true, can_pause: true} = solo_view(pid, stayer)
+      assert GameController.unpause(game, stayer) == :ok
+    end
+
     test "nothing moves while paused; moves are refused and unpausing goes on" do
       hold_bots()
       {pid, game, human} = start_solo_game()
@@ -1249,6 +1275,92 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert [{new_pid, _}] = Registry.lookup(Website45sV3.Registry, name)
       assert GameController.table_game(table_id) == new_pid
       refute_received :table_closed
+    end
+
+    test "the last player leaving a finished table starts the next game for a waiting latecomer" do
+      {pid, table_id, [{_, first}, {_, second}, {_, third}, _bot]} = start_linked_table()
+      {_, late} = latecomer("Late")
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{late}")
+      assert :ok = claim_from_link(pid, 3, {"Late", late})
+      finish_game(pid, %{team1: 1, team2: 0})
+      join_presence(pid, [first, second, third])
+      old_name = GameController.get_game_state(pid).game_name
+
+      # The table waits while a player is still at it.
+      assert GameController.leave(old_name, first) == :ok
+      assert GameController.leave(old_name, second) == :ok
+      assert Process.alive?(pid)
+      refute_received {:redirect, _}
+
+      ref = Process.monitor(pid)
+      assert GameController.leave(old_name, third) == :ok
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+
+      {name, state} = next_game_of(late)
+      assert ["bot_" <> _, "bot_" <> _, "bot_" <> _, ^late] = state.player_ids
+      assert state.auto_play_players == MapSet.new()
+      assert {state.table_id, state.claims, state.tally} == {table_id, %{}, %{team1: 0, team2: 0}}
+      assert [{new_pid, _}] = Registry.lookup(Website45sV3.Registry, name)
+      assert GameController.table_game(table_id) == new_pid
+      for id <- [first, second, third], do: assert(ActiveGames.find_game(id) == nil)
+      refute_received :table_closed
+    end
+
+    test "the last player leaving closes a finished table whose latecomer is not on its link" do
+      {pid, table_id, [{_, first}, {_, second}, {_, third}, _bot]} = start_linked_table()
+      {_, late} = latecomer("Late")
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{late}")
+      assert :ok = claim_from_link(pid, 3, {"Late", late})
+      Website45sV3Web.Presence.untrack(self(), GameController.table_topic(table_id), late)
+      finish_game(pid, %{team1: 1, team2: 0})
+      old_name = GameController.get_game_state(pid).game_name
+
+      ref = Process.monitor(pid)
+      for id <- [first, second, third], do: GameController.leave(old_name, id)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+
+      assert_receive :table_closed
+      refute_received {:redirect, _}
+      wait_until(fn -> GameController.table_game(table_id) == nil end)
+    end
+
+    @tag :capture_log
+    test "a next game that cannot start leaves the table as it was and tells its players" do
+      {pid, table_id, [{_, starter}, {_, partner}, {_, quitter}, _bot]} = start_linked_table()
+
+      for id <- [starter, partner, quitter],
+          do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{id}")
+
+      finish_game(pid, %{team1: 1, team2: 0})
+      join_presence(pid, [starter])
+      send(pid, {:abandon_game, quitter})
+      name = GameController.get_game_state(pid).game_name
+
+      # One player in two seats: no game starts with that.
+      :sys.replace_state(pid, &%{&1 | next_order: [0, 0, 1, 3]})
+      send(pid, {:next_game, starter})
+
+      assert_receive {:next_game_failed, ^name}
+      assert_receive {:next_game_failed, ^name}
+      refute_received {:next_game_failed, _}
+      refute_received {:redirect, _}
+      refute_received :table_closed
+
+      # The link still opens this game, and its players are still seated.
+      assert %{phase: :final_scoring, continued: false} = GameController.get_game_state(pid)
+      assert GameController.table_game(table_id) == pid
+      refute GameController.table_moving?(table_id)
+      assert ActiveGames.find_game(starter) == name
+      assert ActiveGames.find_game(partner) == name
+
+      # The next tap works.
+      :sys.replace_state(pid, &%{&1 | next_order: [0, 1, 2, 3]})
+      ref = Process.monitor(pid)
+      send(pid, {:next_game, starter})
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+      {_name, state} = next_game_of(starter)
+      assert state.table_id == table_id
+      wait_until(fn -> not GameController.table_moving?(table_id) end)
     end
 
     test "a claim is dropped once its player has sat down at another table" do

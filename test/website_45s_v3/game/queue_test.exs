@@ -248,7 +248,10 @@ defmodule Website45sV3.Game.QueueTest do
       {tab_a, :ok} = tab(fn -> QueueStarter.add_player({"Alice", user_id}) end)
       {tab_b, :ok} = tab(fn -> QueueStarter.add_player({"Alice", user_id}) end)
 
+      # The queue hears of the closed tab on its own time: only once it has
+      # is the other tab the last one.
       Process.exit(tab_a, :kill)
+      wait_until(fn -> not Map.has_key?(:sys.get_state(QueueStarter).holders, tab_a) end)
       assert :ok = in_tab(tab_b, fn -> QueueStarter.release_player(user_id) end)
       assert QueueStarter.player_count() == before
       assert :not_queued = in_tab(tab_b, fn -> QueueStarter.release_player(user_id) end)

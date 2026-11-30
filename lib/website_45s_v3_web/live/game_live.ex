@@ -195,6 +195,9 @@ defmodule Website45sV3Web.GameLive do
   end
 
   # The table's own status line says a bot has the seat; no toast.
+  def handle_info({:next_game_failed, game}, %{assigns: %{game_id: game}} = socket),
+    do: {:noreply, put_flash(socket, :error, "Could not start the next game. Try again.")}
+
   def handle_info(:auto_playing, socket), do: {:noreply, assign(socket, :auto_playing, true)}
 
   def handle_info(:auto_play_disabled, socket),

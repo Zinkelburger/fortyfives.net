@@ -1118,6 +1118,22 @@ defmodule Website45sV3Web.GameLiveTest do
       assert flash == %{}
     end
 
+    @tag :capture_log
+    test "a Next game that cannot start says so and leaves the button", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      # One player in two seats: no game starts with that.
+      :sys.replace_state(pid, &%{&1 | next_order: [0, 0, 1, 2]})
+      render_click(view, "next_game")
+
+      wait_until(fn -> render(view) =~ "Could not start the next game. Try again." end)
+      assert has_element?(view, "#next-game-button")
+      assert Process.alive?(pid)
+    end
+
     test "the Games tally puts the player's own team first on team 2", %{conn: conn} do
       user = unique("table_user_")
       {game_name, pid} = start_game(user)

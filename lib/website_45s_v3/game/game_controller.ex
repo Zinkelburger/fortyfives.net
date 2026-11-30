@@ -179,6 +179,13 @@ defmodule Website45sV3.Game.GameController do
   end
 
   @doc """
+  Whether the table whose link is lobby `id` is between two games: the last
+  one has let go of the link and the next one is about to take it, so
+  `table_game/1` may find neither for a moment.
+  """
+  def table_moving?(id), do: Registry.lookup(Website45sV3.Registry, {:table_moving, id}) != []
+
+  @doc """
   A private table as someone opening its link sees it: the four seats in
   order, each `%{name:, open:, next:}`. An `open` seat is played by a bot
   and can be claimed for the table's next game; `next` is the `{name, id}`
@@ -584,6 +591,13 @@ defmodule Website45sV3.Game.GameController do
     Enum.any?(state.claims, fn {_seat, {_name, id}} -> Map.has_key?(present, id) end)
   end
 
+  # As `claimant_waiting?/1`, for a claim that still stands
+  # (`live_claims/1`): its player sits down in the next game.
+  defp latecomer_waiting?(state) do
+    present = table_presence(state)
+    Enum.any?(live_claims(state), fn {_seat, {_name, id}} -> Map.has_key?(present, id) end)
+  end
+
   # Who waits on the page the table's link opens: the players who have
   # claimed a seat there (`claim_seat/3`).
   defp table_presence(%{table_id: nil}), do: %{}
@@ -789,7 +803,7 @@ defmodule Website45sV3.Game.GameController do
 
   ## Pausing
   #
-  # The only human at a table of bots can pause the game (`pause/2`). While
+  # The only human left at a table of bots can pause the game (`pause/2`). While
   # `state.pause` is set, `ensure_timers/1` runs no clock and no bot, moves
   # are ignored, and the trick and score screens are held: a transition
   # that was waiting is cancelled and kept in `pause.held` (or kept there
@@ -801,10 +815,11 @@ defmodule Website45sV3.Game.GameController do
 
   defp paused?(state), do: state.pause != nil
 
-  # Whether `player_id` may pause and unpause the game now: they hold its
-  # only human seat, and a hand is being played or scored.
+  # Whether `player_id` may pause and unpause the game now: they are the
+  # only human still playing (a seat its player left for good is a bot's
+  # from then on), and a hand is being played or scored.
   defp can_pause?(state, player_id) do
-    human_seats(state) == [player_id] and not abandoned?(state, player_id) and
+    Enum.reject(human_seats(state), &abandoned?(state, &1)) == [player_id] and
       state.phase in [:bidding, :discard, :playing, :scoring]
   end
 
@@ -1494,7 +1509,14 @@ defmodule Website45sV3.Game.GameController do
       # The other players see the bot in the seat (`bot_ids`) right away,
       # and a waiting table's players see it in the seat for the next game.
       broadcast_state(new_state)
-      {:noreply, announce_table(new_state)}
+      new_state = announce_table(new_state)
+
+      # Nobody is left to start the next game for a latecomer waiting on
+      # the table's link: it starts now, with bots in the empty seats. If
+      # it cannot, the table closes as any deserted one does.
+      if awaiting_next_game?(new_state) and deserted?(new_state) and latecomer_waiting?(new_state),
+        do: start_next_game(new_state),
+        else: {:noreply, new_state}
     else
       {:noreply, state}
     end
@@ -1719,8 +1741,7 @@ defmodule Website45sV3.Game.GameController do
     here = state.active_players ++ Map.keys(table_presence(state))
     away = for {_name, id} <- players, not String.starts_with?(id, "bot_"), id not in here, do: id
 
-    # The link opens one game at a time: the next one takes it over.
-    if state.table_id, do: Registry.unregister(Website45sV3.Registry, {:table, state.table_id})
+    release_link(state)
 
     case Matchmaking.start_game(players,
            rematch_id: state.rematch_id,
@@ -1745,16 +1766,44 @@ defmodule Website45sV3.Game.GameController do
         {:stop, :normal, %{state | continued: true}}
 
       {:error, _reason} ->
-        if state.table_id,
-          do: Registry.register(Website45sV3.Registry, {:table, state.table_id}, [])
+        retake_link(state)
 
         # A next game that started and was then stopped took its players'
         # seat records with it: the ones still seated here get theirs back.
         here = for {_name, id} <- players, seated?(state, id), do: id
         if here != [], do: ActiveGames.register_game(self(), state.game_name, here)
 
+        # The table stays as it was; its players are told their tap did
+        # nothing (`Matchmaking.start_game/2` logged why).
+        for id <- state.player_ids,
+            seated?(state, id),
+            do:
+              Phoenix.PubSub.broadcast(
+                Website45sV3.PubSub,
+                "user:#{id}",
+                {:next_game_failed, state.game_name}
+              )
+
         {:noreply, state}
     end
+  end
+
+  # The link opens one game at a time: the next one takes it over. Until
+  # it has, the link says so (`table_moving?/1`); the mark goes with this
+  # game's process.
+  defp release_link(%{table_id: nil}), do: :ok
+
+  defp release_link(%{table_id: id}) do
+    Registry.register(Website45sV3.Registry, {:table_moving, id}, [])
+    Registry.unregister(Website45sV3.Registry, {:table, id})
+  end
+
+  # No next game took the link: it opens this one again.
+  defp retake_link(%{table_id: nil}), do: :ok
+
+  defp retake_link(%{table_id: id}) do
+    Registry.register(Website45sV3.Registry, {:table, id}, [])
+    Registry.unregister(Website45sV3.Registry, {:table_moving, id})
   end
 
   # A claim goes stale if its player has sat down since, at another table

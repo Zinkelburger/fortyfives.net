@@ -1109,6 +1109,49 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert_redirect(watcher, "/play")
     end
 
+    test "a link opened while its table is between two games waits for the next one",
+         %{conn: conn} do
+      {private_id, pid} = start_table(unique("qlt_user_"))
+      registry = Website45sV3.Registry
+      test = self()
+
+      # The last game has let go of the link and the next has not taken it.
+      last_game =
+        spawn_link(fn ->
+          Registry.register(registry, {:table_moving, private_id}, [])
+          send(test, :moving)
+
+          receive do
+            :stop -> :ok
+          end
+        end)
+
+      assert_receive :moving
+
+      :sys.replace_state(pid, fn state ->
+        Registry.unregister(registry, {:table, private_id})
+        state
+      end)
+
+      assert GameController.table_game(private_id) == nil
+
+      spawn_link(fn ->
+        Process.sleep(300)
+
+        :sys.replace_state(pid, fn state ->
+          Registry.register(registry, {:table, private_id}, [])
+          state
+        end)
+
+        send(last_game, :stop)
+      end)
+
+      assert {:ok, _view, html} =
+               conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play/private/#{private_id}")
+
+      assert html =~ "Game in progress"
+    end
+
     test "a claimed seat is kept while its player is briefly away, and the link takes them to the game",
          %{conn: conn} do
       owner = unique("qlt_user_")

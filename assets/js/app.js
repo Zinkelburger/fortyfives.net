@@ -21,6 +21,7 @@ import {Celebrate} from "./confetti.mjs"
 import {Turnstile} from "./turnstile_hook.mjs"
 import {RulesNav} from "./rules_nav.mjs"
 import {HandReplay} from "./hand_replay.mjs"
+import {KeepDeal} from "./keep_deal.mjs"
 import {createSessionRecorder} from "./session_recorder.mjs"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
@@ -123,6 +124,7 @@ Hooks.ScoringCountdown = ScoringCountdown
 Hooks.PauseClock = PauseClock
 Hooks.RulesNav = RulesNav
 Hooks.HandReplay = HandReplay
+Hooks.KeepDeal = KeepDeal
 
 Hooks.GameDialog = {
   mounted() {

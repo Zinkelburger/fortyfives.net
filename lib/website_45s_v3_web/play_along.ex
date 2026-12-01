@@ -321,6 +321,12 @@ defmodule Website45sV3Web.PlayAlong do
     bid in Rules.bid_values() and Rules.bid_allowed?(bid, before)
   end
 
+  @doc "The players from the dealer's left, the dealer last: the order they are dealt to."
+  def deal_order do
+    start = Enum.find_index(@players, &(&1 == @dealer)) + 1
+    for at <- 0..(length(@players) - 1), do: Enum.at(@players, rem(start + at, length(@players)))
+  end
+
   @doc "The bids a reader may pick in the bidding scene, as `{bid, allowed?}`."
   def bid_options, do: for(bid <- Rules.bid_values(), do: {bid, bid_allowed?(bid)})
 

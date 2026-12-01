@@ -1066,11 +1066,10 @@ defmodule Website45sV3Web.GameLive do
   end
 
   attr :suit, :atom, required: true
-  attr :bid, :integer, required: true
-  attr :bidder, :string, required: true
 
-  # The bid keeps one corner of the table from the keep to the last trick:
-  # the bid and trump on one line. Who bid it is under their name.
+  # Trump keeps one corner of the table from the keep to the last trick, in
+  # the same light chip the suit was bid with. Who bid is under their name,
+  # and the bid is in the top bar during play.
   defp trump_chip(assigns) do
     assigns = assign(assigns, :symbol, @symbols[assigns.suit])
 
@@ -1080,8 +1079,8 @@ defmodule Website45sV3Web.GameLive do
       id="trump-chip"
       class={["trump-chip", @suit in [:hearts, :diamonds] && "red-suit"]}
     >
-      <span class="trump-chip-bid" aria-hidden="true">{@bid}<span class="trump-chip-suit">{@symbol}</span></span>
-      <span class="sr-only">{@bidder} bid {@bid}, trump {@suit}</span>
+      <span class="trump-chip-suit" aria-hidden="true">{@symbol}</span>
+      <span class="trump-chip-label">Trump<span class="sr-only">{@suit}</span></span>
     </div>
     """
   end
@@ -1220,10 +1219,10 @@ defmodule Website45sV3Web.GameLive do
   defp on_turn?(state, id), do: id == state.current_player_id
 
   # What sits under a player's name. While bidding: their bid or pass, or
-  # that they deal (the dealer bids last). After it, only the bid that won
-  # stays, and while everyone keeps, how many cards a player kept. The deal
-  # shows each count on the table once more; after it, as at a real table,
-  # nobody's count is written down.
+  # that they deal (the dealer bids last). After it, Bidder in place of
+  # Dealer on whoever won the bid, and while everyone keeps, how many cards
+  # a player kept. The deal shows each count on the table once more; after
+  # it, as at a real table, nobody's count is written down.
   defp seat_status(%{phase: :bidding} = state, id) do
     {_high, bidder, _suit} = state.winning_bid
 
@@ -1238,7 +1237,7 @@ defmodule Website45sV3Web.GameLive do
   defp seat_status(state, id) do
     bid =
       case state.winning_bid do
-        {bid, ^id, suit} when bid > 0 -> [{:bid, bid, suit, true}]
+        {bid, ^id, _suit} when bid > 0 -> [:bidder]
         _ -> []
       end
 
@@ -1262,6 +1261,8 @@ defmodule Website45sV3Web.GameLive do
             <span>Pass</span>
           <% :dealer -> %>
             <span class="seat-note">Dealer</span>
+          <% :bidder -> %>
+            <span class="seat-note">Bidder</span>
           <% {:kept, kept} -> %>
             <span class="seat-note">Kept {kept}</span>
           <% :waiting -> %>
@@ -1370,11 +1371,7 @@ defmodule Website45sV3Web.GameLive do
             <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
         <% end %>
       </div>
-      <.trump_chip
-        suit={@game_state.trump}
-        bid={elem(@game_state.winning_bid, 0)}
-        bidder={who(assigns, elem(@game_state.winning_bid, 1))}
-      />
+      <.trump_chip suit={@game_state.trump} />
       <%!-- Cards in flight (deal.mjs), under the counts kept. --%>
       <div :if={@deal} id="deal-layer" class="deal-layer" phx-update="ignore" aria-hidden="true">
       </div>

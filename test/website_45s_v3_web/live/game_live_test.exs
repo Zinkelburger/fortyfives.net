@@ -671,7 +671,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ ~r/id="seat-chip-2".*Ben.*partner.*Pass/s
     end
 
-    test "the winning bid stays under its bidder for the rest of the hand", %{conn: conn} do
+    test "Bidder replaces Dealer under the bidder's name once the bid is won", %{conn: conn} do
       user = unique("info_user_")
       {game_name, pid} = start_game(user)
       [_me, ann, ben, _cat] = GameController.get_game_state(pid).player_ids
@@ -682,9 +682,10 @@ defmodule Website45sV3Web.GameLiveTest do
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       assert html =~ ~s(data-phase="Discard")
-      assert html =~ ~r/id="seat-chip-1".*Ann.*20.*♠.*id="seat-chip-2"/s
-      # Passes are not kept once the bidding is over.
+      assert html =~ ~r/id="seat-chip-1".*Ann.*Bidder.*id="seat-chip-2"/s
+      # Passes, bids and Dealer are not kept once the bidding is over.
       refute html =~ "Pass"
+      refute html =~ ~r/seat-note">\s*Dealer/
       # The trick's places and trump are set out before the first card.
       assert html =~ ~s(id="table")
       assert html =~ ~s(id="trump-chip")
@@ -697,15 +698,15 @@ defmodule Website45sV3Web.GameLiveTest do
       # While everyone keeps, a seat shows how many cards it kept.
       assert render(view) =~ ~r/id="seat-chip-2".*Ben.*Kept 5.*id="seat-chip-3"/s
 
-      # In the tricks only the bid that won stays.
+      # In the tricks only Bidder stays.
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert html =~ ~r/id="seat-chip-1".*Ann.*20.*♠.*id="seat-chip-2"/s
+      assert html =~ ~r/id="seat-chip-1".*Ann.*Bidder.*id="seat-chip-2"/s
       refute html =~ "Kept"
     end
 
-    test "your own bid shows above your hand", %{conn: conn} do
+    test "Bidder shows above your hand when the bid is yours", %{conn: conn} do
       user = unique("info_user_")
       {game_name, pid} = start_game(user)
 
@@ -714,7 +715,7 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_playing(pid)
 
       {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      assert html =~ ~r/class="hand-seat".*You.*25.*♦/s
+      assert html =~ ~r/class="hand-seat".*You.*Bidder/s
       # The top bar has this hand's points; the hand panel does not repeat them.
       refute html =~ "Tricks:"
     end
@@ -758,13 +759,13 @@ defmodule Website45sV3Web.GameLiveTest do
       # other suits alternating colour.
       assert order == ["5_spades", "11_spades", "1_hearts", "2_clubs", "13_diamonds"]
 
-      # The bid is a chip on the table, with trump, on one line; who bid it
-      # is under their name, not on the chip. The hand's order is the only
-      # thing that sets its trump cards apart.
+      # Trump is a chip on the table: the suit and the word, no bid and no
+      # bidder. The hand's order is the only thing that sets its trump
+      # cards apart.
       assert html =~
-               ~r/id="trump-chip"[^>]*>\s*<span class="trump-chip-bid"[^>]*>\d+<span class="trump-chip-suit">♠<\/span><\/span>\s*<span class="sr-only">/
+               ~r/id="trump-chip"[^>]*>\s*<span class="trump-chip-suit"[^>]*>♠<\/span>\s*<span class="trump-chip-label">Trump/
 
-      refute html =~ "trump-chip-label"
+      refute html =~ "trump-chip-bid"
 
       refute html =~ ~s(class="trump-chip red-suit")
       refute html =~ "trump-card"
@@ -1695,8 +1696,8 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_discard(pid)
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      # Before the keep: the bidder's bid, a dash for the others.
-      assert seat_chip(html, 1) =~ "20"
+      # Before the keep: Bidder for the bidder, a dash for the others.
+      assert seat_chip(html, 1) =~ "Bidder"
       assert seat_chip(html, 2) =~ ~s(aria-label="Not yet")
       refute html =~ "Kept"
 
@@ -1704,8 +1705,8 @@ defmodule Website45sV3Web.GameLiveTest do
       send(pid, {:confirm_discard, ann, Enum.map(keep, &Card.encode/1)})
       wait_until(fn -> ann in GameController.get_game_state(pid).received_discards_from end)
       html = render(view)
-      # One line: the bid, then the count.
-      assert seat_chip(html, 1) =~ ~r/class="seat-line">.*20.*♠.*Kept 2.*<\/p>/s
+      # One line: Bidder, then the count.
+      assert seat_chip(html, 1) =~ ~r/class="seat-line">.*Bidder.*Kept 2.*<\/p>/s
       assert seat_chip(html, 2) =~ ~s(aria-label="Not yet")
 
       mine = GameController.get_game_state(pid).hands[user] |> Enum.take(3)
@@ -1717,7 +1718,7 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert seat_chip(html, 1) =~ "20"
+      assert seat_chip(html, 1) =~ "Bidder"
       refute html =~ "Kept"
     end
 

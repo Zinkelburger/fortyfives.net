@@ -65,6 +65,63 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert tap(kept, :discarding, "confirm").discarding.stage == :done
     end
 
+    test "the deal goes from the dealer's left round to the dealer" do
+      assert PlayAlong.deal_order() == ["Opponent 2", "You", "Opponent 1", "Partner"]
+    end
+
+    test "the table holds five a seat before the keep and after the deal" do
+      render = fn state ->
+        html =
+          render_component(&Website45sV3Web.PlayAlongComponents.play_along/1,
+            scene: :discarding,
+            state: state,
+            open: true
+          )
+
+        LazyHTML.from_fragment(html)
+      end
+
+      keys = fn doc, selector ->
+        doc |> LazyHTML.query(selector) |> LazyHTML.attribute("data-flip")
+      end
+
+      attr = fn doc, selector, name ->
+        doc |> LazyHTML.query(selector) |> LazyHTML.attribute(name)
+      end
+
+      before = render.(PlayAlong.new().discarding)
+      assert attr.(before, "#play-discarding", "phx-hook") == ["KeepDeal"]
+      assert before |> LazyHTML.query(".play-seat-top [data-deck]") |> Enum.count() == 1
+      assert length(keys.(before, ".play-back")) == 15
+      assert length(keys.(before, ".play-hand-card")) == 8
+      assert attr.(before, "[data-deal]", "data-deal") == []
+
+      kept =
+        Enum.reduce([code(5, :spades), code(1, :hearts)], PlayAlong.new(), fn card, scenes ->
+          tap(scenes, :discarding, "toggle", card)
+        end)
+
+      after_deal = render.(tap(kept, :discarding, "confirm").discarding)
+
+      for place <- ~w(left top right) do
+        assert length(keys.(after_deal, ".play-seat-#{place} .play-back")) == 5
+      end
+
+      # What each kept keeps its key; Opponent 2 (right) is dealt first, the
+      # reader second, Opponent 1 (left) third and Partner, who deals, last.
+      assert keys.(after_deal, ".play-seat-right .play-back") ==
+               ~w(opponent-2-0 opponent-2-1 opponent-2-2 opponent-2-d0 opponent-2-d1)
+
+      assert attr.(after_deal, ".play-seat-right [data-deal]", "data-deal") == ~w(0 0)
+      assert attr.(after_deal, ".play-hand [data-deal]", "data-deal") == ~w(1 1 1)
+      assert attr.(after_deal, ".play-hand [data-deal]", "data-deal-card") == ~w(0 1 2)
+      assert attr.(after_deal, ".play-seat-left [data-deal]", "data-deal") == ~w(2 2 2 2)
+      assert attr.(after_deal, ".play-seat-top [data-deal]", "data-deal") == ~w(3 3 3)
+
+      assert keys.(after_deal, ".play-hand-card") ==
+               Enum.map(PlayAlong.script().keep ++ PlayAlong.script().drawn, &Card.encode/1)
+    end
+
     test "no more than five cards can be kept, and only cards that are held" do
       scenes = PlayAlong.new()
       held = PlayAlong.script().dealt ++ PlayAlong.script().kitty

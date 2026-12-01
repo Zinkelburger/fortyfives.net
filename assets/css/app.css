@@ -2331,6 +2331,57 @@ input[type='checkbox'], input[type='radio'] {
         font-weight: 400;
 }
 
+/* The keep: the others' cards face down, fanned, and the dealer's deck. */
+.play-backs {
+        display: flex;
+        justify-content: center;
+}
+
+.play-back,
+.play-deck {
+        flex: none;
+        width: calc(var(--play-card) * 0.36);
+        aspect-ratio: 160 / 245;
+        border-radius: 3px;
+        background: #b51b32 url("/images/cards/back-red.png") center / 100% 100% no-repeat;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.play-back + .play-back {
+        margin-left: calc(var(--play-card) * -0.16);
+}
+
+.play-deck {
+        display: inline-block;
+        width: calc(var(--play-card) * 0.24);
+        margin-right: 5px;
+        vertical-align: middle;
+        box-shadow: 2px 2px 0 #7a1222, 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* A discard on its way out, over where it was. */
+.play-body {
+        position: relative;
+}
+
+.play-body > .play-gone {
+        position: absolute;
+        z-index: 1;
+        margin: 0;
+        pointer-events: none;
+}
+
+/* Until the deal is done, the note and the way on wait. */
+.play[data-dealing] .play-why,
+.play[data-dealing] .play-foot {
+        visibility: hidden;
+        opacity: 0;
+}
+
+.play-foot {
+        transition: opacity 0.3s ease-out;
+}
+
 /* The reader's cards sit in the middle, over the button, however many are
    left. */
 .play-hand {
@@ -2353,7 +2404,7 @@ input[type='checkbox'], input[type='radio'] {
         border-left: 4px solid #81cbf8;
         border-radius: 8px;
         background: #0e2a40;
-        transition: background-color 0.16s ease-out, box-shadow 0.16s ease-out;
+        transition: background-color 0.16s ease-out, box-shadow 0.16s ease-out, opacity 0.3s ease-out;
 }
 
 .learn-page .play-why p {
@@ -3985,12 +4036,6 @@ input[type='checkbox'], input[type='radio'] {
 .trump-chip-suit { font-size: 2.75em; line-height: .95; }
 .trump-chip.red-suit .trump-chip-suit { color: #b51b32; }
 .trump-chip-label { font-size: .75em; font-weight: 700; line-height: 1.3; }
-/* At the live table the chip is the bid and trump on one line, a dark pill
-   that sits on the table; who bid it is under their name. */
-.game-live .trump-chip { --chip-h: 1.95; --chip-w: 3.7; min-width: 0; padding: .3125em .75em; border: 1px solid #ffffff29; border-radius: 999px; background: #0f1722d9; color: #f8fafc; }
-.trump-chip-bid { display: flex; align-items: baseline; gap: .1em; font-size: 1.125em; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
-.trump-chip .trump-chip-bid .trump-chip-suit { font-size: 1em; line-height: inherit; }
-.game-live .trump-chip.red-suit .trump-chip-suit { color: var(--red-suit); }
 .game-hint { font-size: .875rem; color: var(--muted); line-height: 1.45; }
 
 /* One table for the whole hand. The other three players sit in a row that
@@ -4180,7 +4225,6 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
   .trick .trump-chip { font-size: 1rem; min-width: 2.5em; padding: .1875em .375em .125em; }
   .trick .trump-chip-suit { font-size: 1.25em; }
   .trick .trump-chip-label { font-size: .625em; }
-  .game-live .trick .trump-chip { min-width: 0; padding: .1875em .5em; }
 }
 @keyframes card-played { from { opacity: 0; transform: translateY(8px) scale(.95); } }
 .game-live .trick img { animation: card-played .18s cubic-bezier(.16, 1, .3, 1); }

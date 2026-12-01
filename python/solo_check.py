@@ -97,7 +97,7 @@ class Solo:
     def score(self):
         return self.d.execute_script('''
           const s = document.querySelector('#game-score');
-          const n = [...s.querySelectorAll('.score-side strong')].map(e => Number(e.textContent));
+          const n = [...s.querySelectorAll('.score-side strong')].map(e => parseInt(e.textContent, 10));
           return {label: s.getAttribute('aria-label'), hand: s.classList.contains('score-hand'),
                   you: n[0], them: n[1], high: s.querySelector('#high-card strong')?.textContent.trim() || null};
         ''')

@@ -43,7 +43,12 @@ defmodule Website45sV3Web.PlayAlongComponents do
       )
 
     ~H"""
-    <div id={"play-#{@scene}"} class={["play", @open && "play-open"]} data-stage={@state.stage}>
+    <div
+      id={"play-#{@scene}"}
+      class={["play", @open && "play-open"]}
+      data-stage={@state.stage}
+      phx-hook={@scene == :discarding && "KeepDeal"}
+    >
       <div class="play-head">
         <button
           type="button"
@@ -178,11 +183,27 @@ defmodule Website45sV3Web.PlayAlongComponents do
     done = assigns.state.stage == :done
     script = assigns.script
 
+    # Who is dealt what after the keep, as {{place in the deal, card's
+    # place in what that seat is dealt}, card}; the others' cards are nil.
+    dealt =
+      PlayAlong.deal_order()
+      |> Enum.with_index()
+      |> Map.new(fn {player, round} ->
+        cards =
+          if player == "You",
+            do: script.drawn,
+            else: List.duplicate(nil, 5 - script.kept[player])
+
+        {player, cards |> Enum.with_index() |> Enum.map(fn {card, at} -> {{round, at}, card} end)}
+      end)
+
     assigns =
       assign(assigns,
         done: done,
         cards: if(done, do: script.keep ++ script.drawn, else: script.dealt ++ script.kitty),
-        count: length(assigns.state.selected)
+        count: length(assigns.state.selected),
+        backs: Map.new(script.players, &{&1, backs(&1, script.kept[&1], done && dealt[&1])}),
+        deal: if(done, do: Map.new(dealt["You"], fn {at, card} -> {card, at} end), else: %{})
       )
 
     ~H"""
@@ -192,8 +213,26 @@ defmodule Website45sV3Web.PlayAlongComponents do
         <PageHTML.pip suit={@script.trump} /><span class="sr-only">{PageHTML.suit_name(@script.trump)}</span>
       </span>
     </p>
+    <%!-- After Confirm Keep the discards go and the dealer deals each seat
+         back up to five (assets/js/keep_deal.mjs). --%>
+    <.table script={@script} deck>
+      <:seat :let={player}>
+        <span :if={player != "You"} class="play-backs">
+          <span
+            :for={{key, at} <- @backs[player]}
+            class="play-back"
+            data-flip={key}
+            data-deal={at && elem(at, 0)}
+            data-deal-card={at && elem(at, 1)}
+          ></span>
+          <span class="sr-only">5 cards</span>
+        </span>
+      </:seat>
+    </.table>
     <.hand
       cards={@cards}
+      flip
+      deal={@deal}
       scene={!@done && :discarding}
       action="toggle"
       selected={@state.selected}
@@ -336,6 +375,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :turn, :any, default: nil
   attr :winner, :any, default: nil
   attr :leader, :any, default: nil
+  attr :deck, :boolean, default: false
   slot :seat, required: true
 
   defp table(assigns) do
@@ -351,7 +391,9 @@ defmodule Website45sV3Web.PlayAlongComponents do
       >
         <span class="play-name">{player}</span>
         {render_slot(@seat, player)}
-        <span :if={player == @script.dealer} class="play-tag">dealer</span>
+        <span :if={player == @script.dealer} class="play-tag">
+          <span :if={@deck} class="play-deck" data-deck></span>dealer
+        </span>
         <span :if={player == @leader} class="play-tag play-tag-first">First card played</span>
         <span :if={@winner == player} class="play-wins">wins</span>
       </div>
@@ -367,6 +409,9 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :dimmed, :list, default: []
   attr :marks, :map, default: %{}
   attr :wide, :boolean, default: false
+  # For the keep's deal: every card keyed, and those dealt with their place.
+  attr :flip, :boolean, default: false
+  attr :deal, :map, default: %{}
 
   defp hand(assigns) do
     ~H"""
@@ -377,12 +422,19 @@ defmodule Website45sV3Web.PlayAlongComponents do
           type="button"
           class={["play-hand-card", card in @dimmed && "play-hand-card-dim"]}
           aria-pressed={to_string(card in @selected)}
+          data-flip={@flip && Card.encode(card)}
           {on_tap(@scene, @action, Card.encode(card))}
         >
           <.face card={card} />
           <span :if={@marks[card]} class="play-mark">{@marks[card]}</span>
         </button>
-        <span :if={!@scene} class="play-hand-card">
+        <span
+          :if={!@scene}
+          class="play-hand-card"
+          data-flip={@flip && Card.encode(card)}
+          data-deal={@deal[card] && elem(@deal[card], 0)}
+          data-deal-card={@deal[card] && elem(@deal[card], 1)}
+        >
           <.face card={card} />
           <span :if={@marks[card]} class="play-mark">{@marks[card]}</span>
         </span>
@@ -462,6 +514,16 @@ defmodule Website45sV3Web.PlayAlongComponents do
       <PageHTML.rule_card :for={card <- @beaten} card={card} />
     </p>
     """
+  end
+
+  # A seat's face-down cards in the keep, each keyed: the five it holds, or
+  # once dealt (`dealt`, as {place in the deal, nil}) the ones it kept and
+  # then the ones dealt to it.
+  defp backs(player, _kept, false), do: for(at <- 0..4, do: {"#{seat_id(player)}-#{at}", nil})
+
+  defp backs(player, kept, dealt) do
+    held = for at <- 0..(kept - 1)//1, do: {"#{seat_id(player)}-#{at}", nil}
+    held ++ for {at, _card} <- dealt, do: {"#{seat_id(player)}-d#{elem(at, 1)}", at}
   end
 
   defp on_tap(scene, action, arg \\ nil) do

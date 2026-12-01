@@ -1351,6 +1351,9 @@ defmodule Website45sV3Web.GameLive do
         <% end %>
       </div>
       <.trump_chip suit={@game_state.trump} />
+      <%!-- Cards in flight (deal.mjs), under the counts kept. --%>
+      <div :if={@deal} id="deal-layer" class="deal-layer" phx-update="ignore" aria-hidden="true">
+      </div>
       <span
         :if={@deal}
         id="deal-clock"

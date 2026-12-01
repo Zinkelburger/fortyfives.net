@@ -15,8 +15,10 @@
 // so a page that joins halfway shows the deal from where it is. The cards
 // themselves are always there: without scripts, with reduced motion's
 // fades, or after a resize, they simply show. Only transform and opacity
-// are animated, and a copy of each card travels in a layer of its own over
-// the page, as in card_motion.mjs.
+// are animated, and a copy of each card travels in a layer of its own, as
+// in card_motion.mjs. The layer is inside the table, under the counts kept,
+// so a card in flight passes beneath them; the table sits over your hand
+// while the deal is on, so a card for you still lands over its place.
 
 export const DEAL = {
   turn: 80, // the face-down card closing over its place in your hand
@@ -197,13 +199,23 @@ export const Deal = {
   },
 
   // The hands picked up as the deal ends; the server then clears the table.
+  // Started only when it is due: Chrome lifts an element with an animation
+  // waiting on it into a layer of its own, and a place lifted that way would
+  // carry its count kept under the cards in flight.
   end() {
-    for (const spot of document.querySelectorAll('.deal-spot')) {
-      const keyframes = this.reduced
-        ? [{opacity: 1}, {opacity: 0}]
-        : [{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translateY(-4%) scale(.94)'}]
-      this.play(spot, keyframes, {duration: DEAL.out, delay: this.total - DEAL.out - this.now(), easing: LIFT, fill: 'forwards'})
+    const start = this.total - DEAL.out
+    const run = () => {
+      if (this.still) return
+      for (const spot of document.querySelectorAll('.deal-spot')) {
+        const keyframes = this.reduced
+          ? [{opacity: 1}, {opacity: 0}]
+          : [{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translateY(-4%) scale(.94)'}]
+        this.play(spot, keyframes, {duration: DEAL.out, delay: start - this.now(), easing: LIFT, fill: 'forwards'})
+      }
     }
+    const wait = start - this.now()
+    if (wait > 0) this.endTimer = setTimeout(run, wait)
+    else run()
   },
 
   play(el, keyframes, timing) {
@@ -219,14 +231,16 @@ export const Deal = {
     node.draggable = false
     node.className = 'deal-ghost'
     node.setAttribute('aria-hidden', 'true')
+    const layer = this.ensureLayer()
+    const origin = layer.getBoundingClientRect()
     Object.assign(node.style, {
-      position: 'absolute', left: `${to.x - to.w / 2}px`, top: `${to.y - to.h / 2}px`,
+      position: 'absolute', left: `${to.x - origin.left - to.w / 2}px`, top: `${to.y - origin.top - to.h / 2}px`,
       width: `${to.w}px`, height: `${to.h}px`, margin: '0', pointerEvents: 'none', userSelect: 'none',
       borderRadius: `${Math.max(3, to.w * .06)}px`,
       boxShadow: '0 2px 3px #0007, 0 10px 18px -6px #000b',
       willChange: 'transform, opacity',
     })
-    this.ensureLayer().appendChild(node)
+    layer.appendChild(node)
     const animation = node.animate(keyframes, {...timing, fill: 'both'})
     const ghost = {node, animation}
     const remove = () => this.dropGhost(ghost)
@@ -240,11 +254,15 @@ export const Deal = {
     if (!this.ghosts.delete(ghost)) return
     clearTimeout(ghost.timer)
     ghost.node.remove()
-    if (this.layer && !this.ghosts.size) { this.layer.remove(); this.layer = null }
+    if (this.layer && !this.ghosts.size && !this.layer.id) { this.layer.remove(); this.layer = null }
   },
 
   ensureLayer() {
     if (this.layer?.isConnected) return this.layer
+    // The table's own layer, under the counts kept; the page's top layer
+    // only if the table has none.
+    const own = document.getElementById('deal-layer')
+    if (own) return (this.layer = own)
     const layer = document.createElement('div')
     layer.className = 'deal-layer'
     layer.setAttribute('aria-hidden', 'true')
@@ -256,13 +274,14 @@ export const Deal = {
   // Every card in its place, every copy gone.
   finish() {
     this.still = true
+    clearTimeout(this.endTimer)
     for (const animation of this.animations) animation.cancel()
     this.animations = []
     for (const ghost of [...this.ghosts]) {
       ghost.animation.cancel()
       this.dropGhost(ghost)
     }
-    this.layer?.remove()
+    if (!this.layer?.id) this.layer?.remove()
     this.layer = null
   },
 }

@@ -700,14 +700,21 @@ class PhxWeb:
                 current_cards=played_cards,
                 trump=trump,
             )
-            self.select_card(card_to_play)
-
-            WebDriverWait(self.driver, ACTION_TIMEOUT).until(
-                EC.element_to_be_clickable((
-                    By.CSS_SELECTOR,
-                    "#play-card-button:not([disabled])",
-                ))
-            ).click()
+            # The hand can re-render under us (the deal ending, a bot
+            # taking the seat): a stale element or a lost selection just
+            # means look at the table again.
+            try:
+                self.select_card(card_to_play)
+                WebDriverWait(self.driver, ACTION_TIMEOUT).until(
+                    EC.element_to_be_clickable((
+                        By.CSS_SELECTOR,
+                        "#play-card-button:not([disabled])",
+                    ))
+                ).click()
+            except (StaleElementReferenceException, TimeoutException) as exc:
+                self.log(f"Table changed while playing ({type(exc).__name__}); looking again.")
+                time.sleep(POLL_INTERVAL)
+                continue
             self.log("Played selected card.")
 
             self.wait_until(

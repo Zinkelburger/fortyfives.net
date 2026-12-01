@@ -278,9 +278,6 @@ defmodule Website45sV3.Game.RulesDifferentialTest do
   defp subsets([x | rest]), do: for(s <- subsets(rest), y <- [[x | s], s], do: y)
 
   describe "legal bids" do
-    # The analysis engine keeps the dealer hold until its retrained nets
-    # ship; the live game has dropped it.
-    @tag skip: "analysis board still has the dealer hold"
     test "every high bid, dealer or not: live valid_bid?, engine legal_bids and rules page agree" do
       candidates =
         [{0, :pass}, {10, :hearts}, {35, :hearts}, {17, :clubs}, {15, :pass}] ++
@@ -500,9 +497,6 @@ defmodule Website45sV3.Game.RulesDifferentialTest do
   end
 
   describe "whole games through the analysis engine, in lockstep with the live rules" do
-    # The analysis engine keeps the dealer hold until its retrained nets
-    # ship; the live game has dropped it.
-    @tag skip: "analysis board still has the dealer hold"
     test "400 seeded games: every bid, keep, play, trick, score and game end agree" do
       games = 400
 

@@ -17,9 +17,7 @@ defmodule Website45sV3.Analysis.EngineTest do
       hands = parse(Path.join(@dir, "trace_#{@id}.txt"))
       assert length(hands) >= 250
 
-      checked = Enum.count(hands, &check_hand(variant, &1))
-      # Hands where a bagged dealer bid over 15 (the site allows only 15) are skipped.
-      assert checked >= length(hands) * 0.6
+      Enum.each(hands, &check_hand(variant, &1))
     end
   end
 
@@ -58,39 +56,15 @@ defmodule Website45sV3.Analysis.EngineTest do
       decks: %{1 => ints(deck)}
     }
 
-    lines
-    |> Enum.reduce_while(Engine.new(setup), fn line, state ->
-      case step(state, line) do
-        :skip -> {:halt, :skip}
-        state -> {:cont, state}
-      end
-    end)
-    |> case do
-      :skip ->
-        false
-
-      state ->
-        assert state.phase == :game_over == Enum.any?(lines, &(hd(&1) == "G"))
-        true
-    end
+    state = Enum.reduce(lines, Engine.new(setup), &step(&2, &1))
+    assert state.phase == :game_over == Enum.any?(lines, &(hd(&1) == "G"))
   end
 
   defp step(state, ["B", seat, legal, chosen]) do
     seat = String.to_integer(seat)
     assert Engine.to_act(state) == [seat]
-    theirs = legal |> String.split(",") |> Enum.map(&bid/1)
-    chosen = bid(chosen)
-
-    if Engine.bagged?(state) do
-      assert Engine.legal_bids(state) == for(s <- 0..3, do: {15, s})
-      if elem(chosen, 0) != 15, do: throw(:skip)
-    else
-      assert Engine.legal_bids(state) == theirs
-    end
-
-    apply!(state, {:bid, seat, chosen})
-  catch
-    :skip -> :skip
+    assert Engine.legal_bids(state) == legal |> String.split(",") |> Enum.map(&bid/1)
+    apply!(state, {:bid, seat, bid(chosen)})
   end
 
   defp step(state, ["K", seat, cards, kept]) do

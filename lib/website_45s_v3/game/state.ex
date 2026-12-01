@@ -105,6 +105,9 @@ defmodule Website45sV3.Game.State do
           claims: %{(0..3) => {String.t(), player_id()}},
           claim_timers: %{player_id() => {reference(), reference()}},
           next_order: [0..3],
+          ready: MapSet.t(player_id()),
+          partners_changed:
+            %{by: player_id(), name: String.t(), at: integer(), n: pos_integer()} | nil,
           queue: String.t(),
           lobby: String.t() | nil,
           # The event log.
@@ -160,6 +163,8 @@ defmodule Website45sV3.Game.State do
     :claims,
     :claim_timers,
     :next_order,
+    :ready,
+    :partners_changed,
     :queue,
     :lobby,
     :events,

@@ -368,8 +368,11 @@ class MobileCheck:
         self.capture(d, 'partners-traded-390')
         self.click(d, '#close-score-overlay')
         self.wait(lambda: not d.find_elements(By.ID, 'game-dialog'))
-        line = d.find_element(By.ID, 'next-partner').text
-        assert line == f'Next game partner: {partner}', line
+        # The pairs on the table show the new partner beside the player, and
+        # the change takes back any Next game tapped before it.
+        mine = d.find_element(By.CSS_SELECTOR, '.next-pairs .seat-pair:first-child').text
+        assert partner in mine, mine
+        assert d.find_element(By.ID, 'next-game-button').get_attribute('aria-pressed') == 'false'
         self.matrix(d, 'final-scoring-partner')
         print('PASS partners traded for the next game', flush=True)
         return partner
@@ -383,9 +386,7 @@ class MobileCheck:
         self.wait(lambda: live_socket_connected(late))
         self.click(late, 'button.seat-open')
         self.wait(lambda: bool(late.find_elements(By.ID, 'leave-queue-button')))
-        self.wait(lambda: bool(stayed.find_elements(By.ID, 'table-joining')))
-        line = stayed.find_element(By.ID, 'table-joining').text
-        assert line.startswith('Next game: ') and ' for ' in line, line
+        self.wait(lambda: 'next game' in stayed.find_element(By.CSS_SELECTOR, '.next-pairs').text)
         self.matrix(stayed, 'final-scoring-joining')
         print('PASS latecomer shown at the final scores', flush=True)
 
@@ -396,8 +397,13 @@ class MobileCheck:
         # partners that follows, which checks the two lines together.
         self.latecomer(stayed[0])
         partner = self.partners(stayed[0])
-        assert stayed[0].find_elements(By.ID, 'table-joining')
-        self.click(stayed[0], '[phx-click="next_game"]')
+        assert 'next game' in stayed[0].find_element(By.CSS_SELECTOR, '.next-pairs').text
+        # Everyone at the table taps Next game; the last tap starts it.
+        for d in stayed[:-1]:
+            self.click(d, '#next-game-button')
+            self.wait(lambda: d.find_element(By.ID, 'next-game-button').get_attribute('aria-pressed') == 'true')
+        self.matrix(stayed[0], 'final-scoring-ready')
+        self.click(stayed[-1], '#next-game-button')
         self.wait(lambda: len({d.current_url for d in stayed}) == 1
                   and '/game/' in stayed[0].current_url and stayed[0].current_url != finished)
         self.wait(lambda: all(self.state(d).get('phase') == 'Bidding' for d in stayed))

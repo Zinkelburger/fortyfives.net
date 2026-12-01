@@ -20,6 +20,8 @@ defmodule Website45sV3Web.QueueLive do
   use Website45sV3Web, :live_view
   require Logger
 
+  alias Website45sV3.Accounts
+  alias Website45sV3.Accounts.User
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.BotSupervisor
   alias Website45sV3.Game.GameController
@@ -70,7 +72,9 @@ defmodule Website45sV3Web.QueueLive do
     socket =
       assign(socket,
         user_id: user_id,
-        display_name: display_name(socket.assigns.current_user),
+        display_name: display_name(socket.assigns.current_user, guest_name(socket)),
+        guest_name: guest_name(socket),
+        name_error: nil,
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
         players: [],
@@ -399,8 +403,22 @@ defmodule Website45sV3Web.QueueLive do
   defp session_user_id(%{"user_id" => user_id}) when is_binary(user_id), do: user_id
   defp session_user_id(_session), do: raise("user_id missing from the session")
 
-  defp display_name(%{username: username}), do: username
-  defp display_name(_anonymous), do: "Anonymous"
+  defp display_name(%{username: username}, _guest_name), do: username
+  defp display_name(nil, guest_name) when is_binary(guest_name), do: guest_name
+  defp display_name(_anonymous, _guest_name), do: "Anonymous"
+
+  # The name a player without an account chose on this device (`StoreName`
+  # in app.js keeps it), if it still passes the checks.
+  defp guest_name(%{assigns: %{current_user: nil}} = socket) do
+    with %{"_name" => name} when is_binary(name) <- get_connect_params(socket) || %{},
+         {:ok, name} <- Accounts.guest_name(name) do
+      name
+    else
+      _ -> nil
+    end
+  end
+
+  defp guest_name(_socket), do: nil
 
   # The active tab lives in the URL (`/play?tab=private`) so it can be linked
   # to and survives a reload. Unknown values fall back to the public queue.
@@ -552,6 +570,28 @@ defmodule Website45sV3Web.QueueLive do
   def handle_event("leave", _params, socket) do
     if double_tap?(socket), do: {:noreply, socket}, else: {:noreply, leave(socket)}
   end
+
+  # A player without an account names themselves; an empty name goes back
+  # to Anonymous. A seat they hold takes the new name at once.
+  def handle_event("set_name", %{"name" => name}, %{assigns: %{current_user: nil}} = socket)
+      when is_binary(name) do
+    result = if String.trim(name) == "", do: {:ok, nil}, else: Accounts.guest_name(name)
+
+    case result do
+      {:ok, name} when name == socket.assigns.guest_name ->
+        {:noreply, assign(socket, name_error: nil)}
+
+      {:ok, name} ->
+        if RateLimiter.check_seat_move(socket.assigns.user_id) == :ok,
+          do: {:noreply, rename(socket, name)},
+          else: {:noreply, socket}
+
+      {:error, message} ->
+        {:noreply, assign(socket, name_error: message)}
+    end
+  end
+
+  def handle_event("set_name", _params, socket), do: {:noreply, socket}
 
   def handle_event("create_private", _params, socket) do
     cond do
@@ -925,6 +965,27 @@ defmodule Website45sV3Web.QueueLive do
 
   defp lobby_seats(_socket), do: {nil, []}
 
+  defp rename(socket, name) do
+    %{user_id: user_id} = socket.assigns
+    display_name = name || "Anonymous"
+
+    if socket.assigns.in_queue do
+      case socket.assigns.live_action do
+        :private_game ->
+          PrivateQueueManager.rename_player(socket.assigns.private_id, user_id, display_name)
+
+        _ ->
+          QueueStarter.rename_player(user_id, display_name)
+      end
+
+      Presence.update(self(), queue_topic(socket), user_id, %{display_name: display_name})
+    end
+
+    socket
+    |> assign(guest_name: name, display_name: display_name, name_error: nil)
+    |> push_event("store-name", %{name: name || ""})
+  end
+
   defp queue_topic(%{assigns: %{live_action: :private_game, private_id: id}}),
     do: "private_queue:#{id}"
 
@@ -1274,6 +1335,36 @@ defmodule Website45sV3Web.QueueLive do
 
   defp mine?({_name, id}, user_id, in_queue), do: in_queue and id == user_id
 
+  # Players without an account name themselves here; the name stays on the
+  # device. Signed-in players go by their username.
+  attr :guest_name, :string, default: nil
+  attr :error, :string, default: nil
+
+  defp name_form(assigns) do
+    assigns = assign(assigns, :max, User.max_name_length())
+
+    ~H"""
+    <form id="name-form" class="name-form" phx-submit="set_name" phx-hook="StoreName">
+      <label for="name-input">Name</label>
+      <input
+        id="name-input"
+        name="name"
+        type="text"
+        value={@guest_name}
+        placeholder="Anonymous"
+        maxlength={@max}
+        autocomplete="nickname"
+        autocapitalize="words"
+        enterkeyhint="done"
+        aria-invalid={to_string(@error != nil)}
+        aria-describedby={@error && "name-error"}
+      />
+      <button type="submit" class="name-save">Save</button>
+      <p :if={@error} id="name-error" class="name-error">{@error}</p>
+    </form>
+    """
+  end
+
   # A private table's four seats as its two pairs of partners. An open seat
   # is a button: it seats a visitor and moves a player who is already seated.
   attr :seating, :list, required: true
@@ -1469,6 +1560,7 @@ defmodule Website45sV3Web.QueueLive do
       <p class="queue-subtitle">{if @table.playing, do: "Game in progress", else: "Game over"}</p>
 
       <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
+      <.name_form :if={!@current_user} guest_name={@guest_name} error={@name_error} />
 
       <ActiveGame.card :if={@active_game} game={@active_game} />
       <p :if={!@claimed && !@active_game && !Enum.member?(@seating, nil)} class="queue-status">
@@ -1498,6 +1590,7 @@ defmodule Website45sV3Web.QueueLive do
       </div>
 
       <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
+      <.name_form :if={!@current_user} guest_name={@guest_name} error={@name_error} />
 
       <.queue_actions
         in_queue={@in_queue}
@@ -1536,6 +1629,7 @@ defmodule Website45sV3Web.QueueLive do
         <p class="queue-subtitle">4 players, 2 teams</p>
 
         <.queue_seats players={@players} user_id={@user_id} in_queue={@in_queue} />
+        <.name_form :if={!@current_user} guest_name={@guest_name} error={@name_error} />
 
         <.queue_actions
           in_queue={@in_queue}
@@ -1551,6 +1645,7 @@ defmodule Website45sV3Web.QueueLive do
 
       <div :if={@tab == "private"} class="queue-page queue-page-private">
         <p class="queue-subtitle">Invite a friend with a private link:</p>
+        <.name_form :if={!@current_user} guest_name={@guest_name} error={@name_error} />
         <ActiveGame.card :if={@active_game} game={@active_game} />
         <button
           :if={!@active_game}

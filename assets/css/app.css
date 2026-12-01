@@ -2922,6 +2922,58 @@ input[type='checkbox'], input[type='radio'] {
         margin-bottom: 1rem;
 }
 
+/* The name a player without an account goes by: label, field, Save. */
+.name-form {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        width: min(100%, 26rem);
+        margin: 0 auto 16px;
+}
+
+.name-form label {
+        font-size: 0.95rem;
+        color: #9fc3dc;
+}
+
+.name-form input {
+        min-width: 0;
+        min-height: 44px;
+        padding: 0 12px;
+        border: 1px solid #4d7491;
+        border-radius: 8px;
+        background: #071f31;
+        color: #f0f7fc;
+        font: inherit;
+        font-size: 1rem;
+}
+
+.name-form input::placeholder { color: #7f9db1; }
+.name-form input:focus-visible { outline: 2px solid #81cbf8; outline-offset: 1px; border-color: #81cbf8; }
+.name-form input[aria-invalid="true"] { border-color: #ff8a9a; }
+
+.name-save {
+        min-height: 44px;
+        padding: 0 14px;
+        border: 1px solid #4d7491;
+        border-radius: 8px;
+        background: #16374e;
+        color: #d2e8f9;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+}
+
+.name-save:hover { border-color: #d2e8f9; }
+
+.name-error {
+        grid-column: 2 / -1;
+        margin: 0;
+        font-size: 0.875rem;
+        color: #ff8a9a;
+}
+
 .share-link-group {
         display: inline-flex;
         align-items: stretch;
@@ -3352,6 +3404,24 @@ dialog.score-overlay::backdrop { background: transparent; }
 .table-tally { margin: 0; font-size: .9375rem; color: var(--muted, #a9c7db); }
 .table-tally strong { padding: 0 3px; font-size: 1.125rem; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .final-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+/* A finished table's next game as it stands: its two pairs, who has tapped
+   Next game, who is away. A change of partners flashes the pairs. */
+.next-pairs-wrap { position: relative; }
+.next-pairs { width: 100%; margin: 0 auto; gap: 8px; }
+.next-pairs .seat-pair { gap: 6px; padding: 6px; }
+.next-pairs .seat-pair-label { display: none; }
+.next-pairs .player-card { min-height: 2.75rem; padding: 4px 8px; }
+.next-pairs .player-card p:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.next-pairs .player-card-note { margin: 0; font-size: .8125rem; }
+.next-pairs .player-card-ready { background: #0d3328; }
+.player-card-ready .player-card-note { color: #86e0ad; font-weight: 700; }
+.next-pairs-changed .seat-pair { animation: pairs-changed 1.4s cubic-bezier(.16, 1, .3, 1); }
+@keyframes pairs-changed { from { border-color: var(--accent, #81cbf8); box-shadow: 0 0 0 3px rgba(129, 203, 248, .4); } to { border-color: #1d4562; box-shadow: 0 0 0 0 rgba(129, 203, 248, 0); } }
+/* Over the pairs, so it never moves the buttons. */
+.partners-changed { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 16px); margin: 0; padding: 6px 14px; border: 1px solid var(--accent, #81cbf8); border-radius: 999px; background: #0f3147; box-shadow: 0 4px 14px rgba(0, 0, 0, .45); font-size: .9375rem; font-weight: 700; color: #f0f7fc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; animation: partners-changed 5s forwards; }
+@keyframes partners-changed { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+.game .blue-button.ready-button { background: transparent; border-color: #86e0ad; color: #86e0ad; }
+@media (prefers-reduced-motion: reduce) { .next-pairs-changed .seat-pair, .partners-changed { animation: none; } }
 /* The table's dialogs (beside the live game, not the analysis board's):
    the three ways its players can pair up for the next game, one of them
    chosen, and the table's link. */
@@ -3415,6 +3485,12 @@ dialog.score-overlay::backdrop { background: transparent; }
   .table { padding: 2px 0; gap: 4px; }
   .game-play-area, .phase-area { gap: 6px; }
 }
+/* Room for a table's next pairs above the buttons on a phone: the header
+   has the totals and the pairs have the names, so the two boxes go. */
+@media (max-height: 700px) and (orientation: portrait) {
+  .game-live .scoring-panel:has(> .next-pairs-wrap) .score-totals { display: none; }
+  .game-live .next-pairs .player-card { min-height: 2.25rem; padding: 2px 8px; }
+}
 @media (max-height: 550px) and (orientation: portrait) {
   .game { --hand-card: 52px; gap: 4px; padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
   .hand-panel { padding: 6px; gap: 4px; }
@@ -3422,12 +3498,7 @@ dialog.score-overlay::backdrop { background: transparent; }
   .turn-line { min-height: 22px; }
   .turn-text { font-size: 1.0625rem; }
   .game[data-phase="Playing"] .phase-area { min-height: 30svh; }
-  /* Room for who sits down next and the next partner above the buttons. */
-  .game-live .scoring-panel:has(> #next-partner, > #table-joining) { gap: 10px; }
-  .game-live .scoring-panel > .table-tally + .table-tally { margin-top: -6px; }
-  .game-live .scoring-panel:has(> #table-joining) .score-totals > div { padding: 6px 8px; }
-  .game-live .scoring-panel:has(> #table-joining) .score-totals strong { font-size: 1.5rem; }
-  .game-live .scoring-panel > #table-joining { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .game-live .scoring-panel:has(> .next-pairs-wrap) { gap: 8px; }
 }
 @media (orientation: landscape) and (max-height: 600px) and (min-width: 500px) {
   .game { --hand-card: 56px; padding-top: 6px; padding-bottom: 6px; }
@@ -3474,12 +3545,11 @@ dialog.score-overlay::backdrop { background: transparent; }
   .game .score-history { grid-column: 2; grid-row: 1 / 4; max-height: calc(100svh - 110px); align-self: start; }
   /* Three buttons in half the width: labels wrap to two lines, not three. */
   .game-live .final-actions:has(> #partners-button) .blue-button { padding-inline: 6px; }
-  /* Who sits down next and the next game's partner go under the history,
-     beside the buttons, one line each. */
-  .game-live .scoring-panel:has(> #next-partner, > #table-joining) { grid-auto-flow: row dense; }
-  .game-live .scoring-panel:has(> #next-partner, > #table-joining) > .score-history { grid-row: 1 / 3; max-height: calc(100svh - 191px); }
-  .game-live .scoring-panel > #next-partner, .game-live .scoring-panel > #table-joining { grid-column: 2; align-self: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .game-live .scoring-panel:has(> #next-partner):has(> #table-joining) > .final-actions { grid-row: span 2; }
+  /* A table's next pairs take the totals' place above the buttons; the
+     header has the totals. */
+  .game-live .scoring-panel:has(> .next-pairs-wrap) .score-totals { display: none; }
+  .game-live .scoring-panel > .next-pairs-wrap { grid-column: 1; }
+  .game-live .next-pairs .player-card { min-height: 2.25rem; padding: 2px 8px; }
 }
 
 /* Public pages remain document layouts, with comfortable phone controls. */

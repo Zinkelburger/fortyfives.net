@@ -920,17 +920,20 @@ defmodule Website45sV3Web.GameLiveTest do
       :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
 
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      refute has_element?(view, "#table-joining")
+      refute render(view) =~ "next game"
 
       # Cat left the table; Mary opened its link and took the seat.
       cat = Enum.at(GameController.get_game_state(pid).player_ids, 3)
       send(pid, {:abandon_game, cat})
       :ok = GameController.claim_seat(pid, 3, {"Mary", unique("late_")})
 
-      assert view |> element("#table-joining") |> render() =~ "Next game: Mary for Cat"
+      pairs = view |> element(".next-pairs") |> render()
+      assert pairs =~ "Mary"
+      assert pairs =~ "next game"
+      refute pairs =~ "Cat"
     end
 
-    test "the Next game line has its own id in the Scores dialog", %{conn: conn} do
+    test "the Scores dialog says who sits down for the next game", %{conn: conn} do
       user = unique("table_user_")
       {game_name, pid} = start_game(user)
       finish_private_table(pid, %{id: Ecto.UUID.generate()})
@@ -941,8 +944,6 @@ defmodule Website45sV3Web.GameLiveTest do
       :ok = GameController.claim_seat(pid, 3, {"Mary", unique("late_")})
       view |> element("#open-scores") |> render_click()
 
-      # `element/2` refuses a selector that matches twice.
-      assert view |> element("#table-joining") |> render() =~ "Next game: Mary for Cat"
       assert view |> element("#scores-table-joining") |> render() =~ "Next game: Mary for Cat"
     end
 
@@ -1009,8 +1010,8 @@ defmodule Website45sV3Web.GameLiveTest do
       {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
       wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
       ann_view |> element("#partners-button") |> render_click()
-      refute has_element?(view, "#next-partner")
-      refute has_element?(ann_view, "#next-partner")
+      refute has_element?(view, ".partners-changed")
+      refute has_element?(ann_view, ".partners-changed")
 
       view |> element("#partners-button") |> render_click()
       view |> element("#partner-option-3") |> render_click()
@@ -1025,20 +1026,35 @@ defmodule Website45sV3Web.GameLiveTest do
       assert has_element?(ann_view, "#partner-option-2 .partner-against", "vs Me and Cat")
       assert has_element?(view, "#game-dialog-title", "Partners")
 
+      # On the table, each page shows its own pair first, and Ann's names
+      # who changed partners.
       view |> element("#close-score-overlay") |> render_click()
-      assert view |> element("#next-partner") |> render() =~ "Next game partner: Cat"
+      assert has_element?(view, ".next-pairs .seat-pair:first-child", "Cat")
+      refute has_element?(view, ".partners-changed")
       render_click(ann_view, "close_game_dialog")
-      assert ann_view |> element("#next-partner") |> render() =~ "Next game partner: Ben"
+      assert has_element?(ann_view, ".next-pairs .seat-pair:first-child", "Ben")
+      assert has_element?(ann_view, "#partners-changed-1", "Me changed partners")
 
-      # Back as they were: no line.
+      # A change of partners takes back every Next game tapped before it.
+      ann_view |> element("#next-game-button") |> render_click()
+      GameController.get_game_state(pid)
+      assert has_element?(ann_view, "#next-game-button[aria-pressed=true]", "Ready")
+      assert has_element?(view, ".next-pairs .player-card-ready", "Ann")
+
       view |> element("#partners-button") |> render_click()
       view |> element("#partner-option-2") |> render_click()
       GameController.get_game_state(pid)
       assert has_element?(view, "#partner-option-2[aria-pressed=true]", "You and Ben")
       view |> element("#close-score-overlay") |> render_click()
-      refute has_element?(view, "#next-partner")
+      assert has_element?(ann_view, "#partners-changed-2")
+      assert has_element?(ann_view, "#next-game-button[aria-pressed=false]", "Next game")
+      refute has_element?(view, ".player-card-ready")
 
+      # The next game starts once both pages at the table have tapped.
       view |> element("#next-game-button") |> render_click()
+      GameController.get_game_state(pid)
+      assert has_element?(ann_view, ".next-pairs .player-card-ready", "Me")
+      ann_view |> element("#next-game-button") |> render_click()
       {"/game/" <> next, _flash} = assert_redirect(view)
       on_exit(fn -> kill_game(next) end)
     end
@@ -1181,8 +1197,19 @@ defmodule Website45sV3Web.GameLiveTest do
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       {:ok, second_tab, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
+
+      # One tap is not enough while Ann's page is at the table, and a
+      # second takes it back.
+      view |> element("#next-game-button") |> render_click()
+      GameController.get_game_state(pid)
+      assert has_element?(second_tab, "#next-game-button[aria-pressed=true]")
+      view |> element("#next-game-button") |> render_click()
+      GameController.get_game_state(pid)
+      assert has_element?(second_tab, "#next-game-button[aria-pressed=false]")
 
       view |> element("#next-game-button") |> render_click()
+      ann_view |> element("#next-game-button") |> render_click()
       {"/game/" <> next = path, _flash} = assert_redirect(view)
       on_exit(fn -> kill_game(next) end)
 
@@ -1196,9 +1223,13 @@ defmodule Website45sV3Web.GameLiveTest do
       finish_private_table(pid)
       ann = Enum.at(GameController.get_game_state(pid).player_ids, 1)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {:ok, _ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
+      view |> element("#next-game-button") |> render_click()
 
-      # The page's leave reaches the game just behind Ann's Next game: the
-      # game moves the table on and stops without answering it.
+      # The page's leave reaches the game just behind Ann's Next game, the
+      # last one the table waits for: the game moves the table on and stops
+      # without answering it.
       ref = Process.monitor(pid)
       :sys.suspend(pid)
       send(pid, {:next_game, ann})

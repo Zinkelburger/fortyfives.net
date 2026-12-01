@@ -148,6 +148,34 @@ defmodule Website45sV3.Accounts do
   end
 
   @doc """
+  The name a player without an account goes by at the table: `{:ok, name}`
+  when it passes the checks a username does (`User.name_error/1`), or
+  `{:error, message}`. A registered player's username, matched without
+  case, is theirs alone, and the names the site gives anonymous players and
+  bots stay its own.
+  """
+  def guest_name(name) when is_binary(name) do
+    name = String.trim(name)
+    lower = String.downcase(name)
+
+    cond do
+      error = User.name_error(name) ->
+        {:error, error}
+
+      Regex.match?(~r/\A(anonymous|bot)\d*\z/, lower) ->
+        {:error, "Taken"}
+
+      Repo.exists?(from u in User, where: fragment("lower(?)", u.username) == ^lower) ->
+        {:error, "Taken"}
+
+      true ->
+        {:ok, name}
+    end
+  end
+
+  def guest_name(_name), do: {:error, "can't be blank"}
+
+  @doc """
   Records that a Google sign-up chose to keep their generated username, so
   they are not offered to pick one again.
   """

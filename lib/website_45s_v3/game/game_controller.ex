@@ -290,6 +290,8 @@ defmodule Website45sV3.Game.GameController do
       kept: state.kept,
       hand_points: hand_points(state),
       high_trump: high_trump(state),
+      ready: MapSet.member?(state.ready, player_id),
+      partners_changed: state.partners_changed,
       can_pause: can_pause?(state, player_id),
       paused: paused?(state),
       pause_deadline: if(paused?(state), do: state.pause.deadline)
@@ -419,6 +421,11 @@ defmodule Website45sV3.Game.GameController do
             # The next game's seat order, as this game's seats (0-3): its
             # players change partners by trading places in it.
             next_order: [0, 1, 2, 3],
+            # The players at a finished private table who have tapped Next
+            # game (`everyone_ready?/1`), and the last change of partners,
+            # which every player sees: who made it, when, and a count.
+            ready: MapSet.new(),
+            partners_changed: nil,
             # "public" until a private lobby's start message says otherwise;
             # `lobby` is that lobby's tag (PrivateQueueManager.lobby_tag/1).
             queue: "public",
@@ -625,6 +632,16 @@ defmodule Website45sV3.Game.GameController do
   defp table_open?(state), do: state.queue == "private" and not Slot.draining?()
 
   defp awaiting_next_game?(state), do: state.phase == :final_scoring and table_open?(state)
+
+  # Someone has tapped Next game and nobody on the table's page has yet to.
+  # A player whose page is gone (a locked phone, a closed tab) does not hold
+  # the others up: a bot plays their seat in the next game until they are
+  # back, as for anyone away when a table starts.
+  defp everyone_ready?(state) do
+    seated = Enum.filter(human_seats(state), &seated?(state, &1))
+    {ready, not_ready} = Enum.split_with(seated, &MapSet.member?(state.ready, &1))
+    ready != [] and not Enum.any?(not_ready, &(&1 in state.active_players))
+  end
 
   defp cancel_all_bot_controlled_timer(state) do
     with {ref, _token} <- state.all_bot_controlled_timer_ref, do: Process.cancel_timer(ref)
@@ -1098,7 +1115,12 @@ defmodule Website45sV3.Game.GameController do
 
         state
         |> next_seat(id, Enum.at(occupants, seat))
-        |> Map.merge(%{seat: seat, you: id == player_id})
+        |> Map.merge(%{
+          seat: seat,
+          you: id == player_id,
+          ready: MapSet.member?(state.ready, id),
+          away: seated?(state, id) and id not in state.active_players
+        })
       end
     end
   end
@@ -1478,7 +1500,16 @@ defmodule Website45sV3.Game.GameController do
     if new_state.seen_players != seen_before and new_state.claims == state.claims,
       do: announce_table(new_state)
 
-    {:noreply, new_state}
+    after_departures(new_state, left_players)
+  end
+
+  # The last player the others were waiting for has gone from the table.
+  defp after_departures(state, []), do: {:noreply, state}
+
+  defp after_departures(state, _left_players) do
+    if awaiting_next_game?(state) and everyone_ready?(state),
+      do: start_next_game(state),
+      else: {:noreply, state}
   end
 
   # A player permanently gives up their seat: their session is freed for new
@@ -1509,9 +1540,13 @@ defmodule Website45sV3.Game.GameController do
       # Nobody is left to start the next game for a latecomer waiting on
       # the table's link: it starts now, with bots in the empty seats. If
       # it cannot, the table closes as any deserted one does.
-      if awaiting_next_game?(new_state) and deserted?(new_state) and latecomer_waiting?(new_state),
-        do: start_next_game(new_state),
-        else: {:noreply, new_state}
+      # The others may have been waiting only for this player to tap Next game.
+      cond do
+        not awaiting_next_game?(new_state) -> {:noreply, new_state}
+        deserted?(new_state) and latecomer_waiting?(new_state) -> start_next_game(new_state)
+        everyone_ready?(new_state) -> start_next_game(new_state)
+        true -> {:noreply, new_state}
+      end
     else
       {:noreply, state}
     end
@@ -1547,13 +1582,31 @@ defmodule Website45sV3.Game.GameController do
     {:noreply, Enum.reduce(away, state, &enable_auto_play(&2, &1))}
   end
 
-  # A player at a finished private table starts its next game: the seats
+  # A player at a finished private table taps Next game. The next game
+  # starts once everyone at the table has (`everyone_ready?/1`): the seats
   # in the order its players chose (`:swap_seat`), a bot in the seat of
   # anyone who left, and in a bot's seat the player who claimed it.
   defp handle_message({:next_game, player_id}, state) do
-    if awaiting_next_game?(state) and player_id in human_seats(state) and
-         not abandoned?(state, player_id) do
-      start_next_game(state)
+    if awaiting_next_game?(state) and seated?(state, player_id) do
+      state = %{state | ready: MapSet.put(state.ready, player_id)}
+
+      if everyone_ready?(state) do
+        start_next_game(state)
+      else
+        broadcast_state(state)
+        {:noreply, state}
+      end
+    else
+      {:noreply, state}
+    end
+  end
+
+  # A second tap takes it back.
+  defp handle_message({:not_ready, player_id}, state) do
+    if awaiting_next_game?(state) and MapSet.member?(state.ready, player_id) do
+      new_state = %{state | ready: MapSet.delete(state.ready, player_id)}
+      broadcast_state(new_state)
+      {:noreply, new_state}
     else
       {:noreply, state}
     end
@@ -1572,7 +1625,22 @@ defmodule Website45sV3.Game.GameController do
         |> List.replace_at(from, Enum.at(state.next_order, position))
         |> List.replace_at(position, seat)
 
-      new_state = %{state | next_order: order}
+      # Everyone taps Next game again for the new partners, and sees who
+      # changed them.
+      count = if state.partners_changed, do: state.partners_changed.n + 1, else: 1
+
+      new_state = %{
+        state
+        | next_order: order,
+          ready: MapSet.new(),
+          partners_changed: %{
+            by: player_id,
+            name: state.player_map[player_id],
+            at: now_ms(),
+            n: count
+          }
+      }
+
       broadcast_state(new_state)
       {:noreply, new_state}
     else
@@ -1779,7 +1847,9 @@ defmodule Website45sV3.Game.GameController do
                 {:next_game_failed, state.game_name}
               )
 
-        {:noreply, state}
+        new_state = %{state | ready: MapSet.new()}
+        broadcast_state(new_state)
+        {:noreply, new_state}
     end
   end
 

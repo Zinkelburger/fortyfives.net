@@ -12,6 +12,9 @@ defmodule Website45sV3.Accounts.User do
   """
 
   use Ecto.Schema
+
+  # Short enough for a seat on a phone.
+  @max_name_length 14
   import Ecto.Changeset
 
   @banned_words_path Application.app_dir(:website_45s_v3, "priv/banned_words.txt")
@@ -156,14 +159,32 @@ defmodule Website45sV3.Accounts.User do
   Reports whether `username` would pass every local (non-database) username
   check: presence, length, character set and the banned-word screen.
   """
-  def valid_username?(username) do
+  def valid_username?(username), do: name_error(username) == nil
+
+  @doc """
+  The first local username check `name` fails (see `valid_username?/1`), as
+  the message a form shows, or nil. Names players without an account choose
+  for themselves pass the same checks (`Accounts.guest_name/1`).
+  """
+  def name_error(name) do
     changeset =
       %__MODULE__{}
-      |> cast(%{username: username}, [:username])
+      |> cast(%{username: name}, [:username])
       |> validate_username(validate_username: false)
 
-    changeset.valid?
+    case changeset.errors[:username] do
+      nil ->
+        nil
+
+      {message, opts} ->
+        Regex.replace(~r/%{(\w+)}/, message, fn _, key ->
+          opts |> Keyword.get(String.to_existing_atom(key), key) |> to_string()
+        end)
+    end
   end
+
+  @doc "The longest a name may be, an account's or a guest's."
+  def max_name_length, do: @max_name_length
 
   @doc """
   Reports whether `username` matches the banned-word screen described in the
@@ -206,7 +227,7 @@ defmodule Website45sV3.Accounts.User do
     changeset
     |> validate_required([:username])
     |> validate_length(:username, min: 3)
-    |> validate_length(:username, max: 30)
+    |> validate_length(:username, max: @max_name_length)
     |> validate_banned_words()
     # \A and \z, not ^ and $: `$` also matches before a trailing newline, so
     # the line anchors would let "name\n" through the control-character screen.

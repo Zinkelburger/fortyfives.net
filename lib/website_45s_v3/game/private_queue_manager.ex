@@ -89,6 +89,13 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     GenServer.call(__MODULE__, {:add_player, id, {name, user_id}, remote_ip, opts})
   end
 
+  @doc """
+  A seated player goes by `name` from now on (see
+  `Matchmaking.assign_display_name/2`). Does nothing for anyone not seated.
+  """
+  def rename_player(id, user_id, name),
+    do: GenServer.call(__MODULE__, {:rename_player, id, user_id, name})
+
   # Removes the player outright, whoever holds them. Returns :not_queued
   # after a match, expiry or an earlier removal.
   def remove_player(id, user_id) do
@@ -199,6 +206,17 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       true ->
         {result, state} = remove(state, id, user_id, "left")
         {:reply, result, state}
+    end
+  end
+
+  def handle_call({:rename_player, id, user_id, name}, _from, state) do
+    with %{players: players} = queue <- state.queues[id],
+         true <- Enum.any?(players, fn {_name, seated} -> seated == user_id end) do
+      queue = %{queue | players: Matchmaking.rename(players, user_id, name)}
+      announce(id)
+      {:reply, :ok, put_in(state.queues[id], shown_as(queue, user_id, name))}
+    else
+      _ -> {:reply, :ok, state}
     end
   end
 

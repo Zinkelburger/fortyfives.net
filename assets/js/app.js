@@ -219,14 +219,35 @@ Hooks.CopyPageLink = {
   destroyed() { this.el.removeEventListener('click', this.copy); clearTimeout(this.timer) },
 }
 
+// The name a player without an account goes by stays on their device:
+// the lobby saves it (QueueLive's name form) and reads it on connect.
+const NAME_KEY = "ff_name"
+
+function storedName() {
+  try { return localStorage.getItem(NAME_KEY) || "" } catch (_error) { return "" }
+}
+
+Hooks.StoreName = {
+  mounted() {
+    this.handleEvent("store-name", ({name}) => {
+      try {
+        if (name) localStorage.setItem(NAME_KEY, name)
+        else localStorage.removeItem(NAME_KEY)
+      } catch (_error) {}
+    })
+  }
+}
+
 // Viewport and referrer feed the site analytics (Website45sV3Web.SiteTracking).
+// A function, so a page joined later in the visit sends the name saved since.
 let liveSocket = new LiveSocket("/live", Socket, {
-  params: {
+  params: () => ({
     _csrf_token: csrfToken,
     _vw: window.innerWidth,
     _vh: window.innerHeight,
-    _ref: document.referrer
-  },
+    _ref: document.referrer,
+    _name: storedName()
+  }),
   hooks: Hooks,
   // Card motion reads the table around every patch (card_motion.mjs).
   dom: cardMotionPatches

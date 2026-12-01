@@ -89,6 +89,12 @@ defmodule Website45sV3.Game.QueueStarter do
   end
 
   @doc """
+  A waiting player goes by `name` from now on (see
+  `Matchmaking.assign_display_name/2`). Does nothing for anyone not waiting.
+  """
+  def rename_player(player_id, name), do: GenServer.call(__MODULE__, {:rename, player_id, name})
+
+  @doc """
   The calling process stops holding the player's place. The player leaves
   the queue (`:ok`) unless another of their tabs still holds it
   (`:held_elsewhere`); `:not_queued` after a match or an earlier removal.
@@ -144,6 +150,10 @@ defmodule Website45sV3.Game.QueueStarter do
         state = %{state | holders: holders, requesters: requesters}
         {:reply, :ok, state |> settle(updated_players) |> maybe_start_game()}
     end
+  end
+
+  def handle_call({:rename, player_id, name}, _from, %{players: players} = state) do
+    {:reply, :ok, settle(state, Matchmaking.rename(players, player_id, name))}
   end
 
   def handle_call(:player_count, _from, %{players: players} = state) do

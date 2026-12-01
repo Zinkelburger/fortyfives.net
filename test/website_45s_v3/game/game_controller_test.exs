@@ -1156,6 +1156,42 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert ActiveGames.find_game(quitter) == nil
     end
 
+    test "the next game waits for everyone at the table, not for a page that has gone" do
+      [{_, first}, {_, second}, {_, third}, {_, gone}] = players = unique_players()
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{first}")
+      {pid, _rematch_id} = start_private_table(players)
+      finish_game(pid, %{team1: 1, team2: 0})
+      join_presence(pid, [first, second, third])
+
+      send(pid, {:next_game, first})
+      send(pid, {:next_game, second})
+      view = GameController.player_view(GameController.get_game_state(pid), first)
+      assert view.ready
+
+      assert Enum.map(view.next_seats, &{&1.ready, &1.away}) ==
+               [{true, false}, {true, false}, {false, false}, {false, true}]
+
+      # A second tap takes it back; changing partners takes back every tap.
+      send(pid, {:not_ready, second})
+      refute GameController.player_view(GameController.get_game_state(pid), second).ready
+      send(pid, {:next_game, second})
+      send(pid, {:swap_seat, first, 1})
+      state = GameController.get_game_state(pid)
+      assert state.phase == :final_scoring
+      assert state.ready == MapSet.new()
+      assert %{by: ^first, name: "Player1", n: 1} = state.partners_changed
+
+      for id <- [first, second], do: send(pid, {:next_game, id})
+      refute_received {:redirect, _}
+
+      # Third's page goes: nobody left at the table has yet to tap.
+      game = GameController.get_game_state(pid).game_name
+      Website45sV3Web.Presence.untrack(self(), game, third)
+      {_name, state} = next_game_of(first)
+      assert state.player_ids == [second, first, third, gone]
+      assert state.auto_play_players == MapSet.new([third, gone])
+    end
+
     test "only a player seated at a finished private table starts the next game" do
       [{_, first}, _, _, {_, quitter}] = players = unique_players()
       {pid, _rematch_id} = start_private_table(players)
@@ -1508,8 +1544,10 @@ defmodule Website45sV3.Game.GameControllerTest do
       finish_game(pid, %{team1: 1, team2: 0})
       join_presence(pid, [starter, leaver])
 
-      # Both taps reach the old game together and Next game is handled
-      # first, so the game stops with the leave unanswered.
+      # The starter's Next game, the last one the table waits for, and the
+      # leave reach the old game together and Next game is handled first,
+      # so the game stops with the leave unanswered.
+      send(pid, {:next_game, leaver})
       ref = Process.monitor(pid)
       :sys.suspend(pid)
       send(pid, {:next_game, starter})
@@ -1612,6 +1650,7 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert %{open: false, next: nil} = Enum.at(GameController.table(pid).seats, 1)
 
       finish_game(pid, %{team1: 1, team2: 0})
+      send(pid, {:next_game, no_show})
       send(pid, {:next_game, starter})
       {_name, state} = next_game_of(starter)
 

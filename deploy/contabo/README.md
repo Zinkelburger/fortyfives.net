@@ -156,7 +156,7 @@ copy the compose file and slot map back, write the notes.
   repo's file, keeping the host's image and scale lines. Only the app slots
   and `db_backup` are restarted by a deploy; restart other services by hand.
   Files outside the compose file (like the analysis weights) are still
-  copied by hand.
+  copied by hand: see [Analysis weights](#analysis-weights).
 - **`finish`** commits only the notes, the compose file and the slot map,
   and refuses while local `main` and `origin/main` differ: anything pushed
   along with a `[skip ci]` commit reaches `main` without CI.
@@ -164,6 +164,35 @@ copy the compose file and slot map back, write the notes.
   builds no image) and tags the newest commit below them. A failed tbot e2e
   run is usually the flaky one: `gh run rerun <run> --failed`, then `tag`
   again.
+
+### Analysis weights
+
+The analysis board's six nets are not in the image. They sit in the
+`fortyfives_app_data` volume at `/data/analysis` (`ANALYSIS_WEIGHTS_DIR`),
+owned by the image's `app` user, mode 600, so a release leaves them alone.
+The app reads each file the first time its variant is used and keeps it
+until the slot stops.
+
+They come from the private Frank-45s-Opus repo:
+`approaches/dmc/nohold_policy.bin` → `team4.bin`,
+`approaches/cutthroat/best_<n>p.bin` → `ct<n>.bin` for n = 2 to 6.
+
+To change them, copy the new files over the old ones just before
+`release.sh deploy`, so the new slot starts on them (or `release.sh
+restart` when the code does not change):
+
+```sh
+scp team4.bin ct?.bin twic-vps:/tmp/analysis/
+ssh twic-vps 'V=/var/lib/docker/volumes/fortyfives_app_data/_data/analysis
+  for f in /tmp/analysis/*.bin; do
+    install -o 100 -g 101 -m 600 "$f" "$V/.new" && mv "$V/.new" "$V/$(basename "$f")"
+  done; md5sum "$V"/*.bin'
+```
+
+The weights and the board's code go together: the policy tests in
+`test/website_45s_v3/analysis/` pass only with the weights the fixtures were
+made from. The files replaced on 1 Dec 2026 (v2.0.1.42) are kept on the host
+in `backups/analysis-weights-20261201/before/`.
 
 ### Testing a change to the deploy
 
@@ -394,6 +423,8 @@ compose file does. To pick up security fixes:
 4. Restore the database: copy the latest `fortyfives-*.db` backup into
    `fortyfives_app_data` as `fortyfives.db`, owned by the image's `app` user
    (`docker run --rm --entrypoint id IMAGE app`; uid 100, gid 101 today).
+   Copy the analysis weights into the same volume as `analysis/`
+   (see [Analysis weights](#analysis-weights)).
 5. Certificates: copy `/etc/letsencrypt` from the old host, or get a new one
    before nginx can start (it needs the files):
    `docker run --rm -p 80:80 -v /etc/letsencrypt:/etc/letsencrypt certbot/certbot certonly --standalone -d fortyfives.net -d www.fortyfives.net`.

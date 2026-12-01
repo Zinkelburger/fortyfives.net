@@ -694,7 +694,7 @@ defmodule Website45sV3Web.GameLive do
         {render_facts(assigns)}
         <div
           id="turn-line"
-          class="turn-line"
+          class={["turn-line", turn_message(assigns) == "" && "turn-line-empty"]}
           phx-hook="TurnAttention"
           data-your-turn={to_string(your_turn?(assigns))}
         >
@@ -1069,9 +1069,8 @@ defmodule Website45sV3Web.GameLive do
   attr :bid, :integer, required: true
   attr :bidder, :string, required: true
 
-  # The bid keeps one corner of the table from the keep to the last trick,
-  # in the same light chip the suit was bid with: the bid and trump, and
-  # who bid it.
+  # The bid keeps one corner of the table from the keep to the last trick:
+  # the bid and trump on one line. Who bid it is under their name.
   defp trump_chip(assigns) do
     assigns = assign(assigns, :symbol, @symbols[assigns.suit])
 
@@ -1082,9 +1081,7 @@ defmodule Website45sV3Web.GameLive do
       class={["trump-chip", @suit in [:hearts, :diamonds] && "red-suit"]}
     >
       <span class="trump-chip-bid" aria-hidden="true">{@bid}<span class="trump-chip-suit">{@symbol}</span></span>
-      <span class="trump-chip-label">
-        {@bidder}<span class="sr-only"> bid {@bid}, trump {@suit}</span>
-      </span>
+      <span class="sr-only">{@bidder} bid {@bid}, trump {@suit}</span>
     </div>
     """
   end
@@ -1114,10 +1111,8 @@ defmodule Website45sV3Web.GameLive do
        when assigns.user_id == assigns.game_state.current_player_id,
        do: "Your turn · Choose a bid and trump"
 
-  defp turn_message(%{game_state: %{phase: :scoring}} = assigns) do
-    teams = team_summary(assigns)
-    "You #{last_change(teams.you.history)} · Them #{last_change(teams.them.history)}"
-  end
+  # The hand's points are on the sheet and the totals in the top bar.
+  defp turn_message(%{game_state: %{phase: :scoring}}), do: ""
 
   defp turn_message(%{game_state: %{phase: :final_scoring}} = assigns) do
     if won_game?(assigns, team_summary(assigns)), do: "Your team wins!", else: "Opponents win"
@@ -1881,23 +1876,13 @@ defmodule Website45sV3Web.GameLive do
       <span class="score-cell">
         <span class="score-total">{minus(@total)}</span>
         <span class="score-change">
-          {if @change == "0", do: "±0", else: minus(@change)}
+          {if @change == "0", do: "—", else: minus(@change)}
         </span>
       </span>
     <% else %>
       —
     <% end %>
     """
-  end
-
-  defp last_change([]), do: "0"
-
-  defp last_change(history) do
-    case history |> List.last() |> String.split(" ", parts: 2) do
-      [_total, "0"] -> "±0"
-      [_total, change] -> minus(change)
-      _ -> ""
-    end
   end
 
   defp minus(text), do: String.replace(text, "-", "−")

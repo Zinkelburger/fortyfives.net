@@ -758,10 +758,13 @@ defmodule Website45sV3Web.GameLiveTest do
       # other suits alternating colour.
       assert order == ["5_spades", "11_spades", "1_hearts", "2_clubs", "13_diamonds"]
 
-      # The bid is a chip on the table, with trump; the hand's order is the
-      # only thing that sets its trump cards apart.
+      # The bid is a chip on the table, with trump, on one line; who bid it
+      # is under their name, not on the chip. The hand's order is the only
+      # thing that sets its trump cards apart.
       assert html =~
-               ~r/id="trump-chip"[^>]*>\s*<span class="trump-chip-bid"[^>]*>\d+<span class="trump-chip-suit">♠/
+               ~r/id="trump-chip"[^>]*>\s*<span class="trump-chip-bid"[^>]*>\d+<span class="trump-chip-suit">♠<\/span><\/span>\s*<span class="sr-only">/
+
+      refute html =~ "trump-chip-label"
 
       refute html =~ ~s(class="trump-chip red-suit")
       refute html =~ "trump-card"
@@ -1480,6 +1483,10 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~
                ~r/id="hand-bid"[^>]*>\s*<span class="facts-name">You<\/span><span>bid 20<\/span>/
 
+      # The hand's points are on the sheet only, not on a line above it.
+      assert html =~ ~r/class="turn-line turn-line-empty"/
+      refute html =~ "You +35"
+
       refute html =~ "score-hand-col"
       refute html =~ ~r/<th[^>]*>Hand</
 
@@ -1666,10 +1673,15 @@ defmodule Website45sV3Web.GameLiveTest do
                ~r/<td class="score-you">\s*<span class="score-cell">\s*<span class="score-total">35</
 
       # The hand's results: the totals again.
-      end_hand(pid, :scoring, 1, 20, ["40 +5"], ["60 +20"], %{team1: 40, team2: 60})
-      bar = view |> push_state(pid, user) |> score_bar()
+      end_hand(pid, :scoring, 1, 20, ["40 0"], ["60 +20"], %{team1: 40, team2: 60})
+      html = push_state(view, pid, user)
+      bar = score_bar(html)
       assert bar =~ ~s(aria-label="Game: your team 40, opponents 60")
       refute bar =~ "High"
+
+      # A hand that scored nothing is a dash on the sheet, as on paper.
+      assert html =~
+               ~r/<span class="score-total">40<\/span>\s*<span class="score-change">\s*—\s*</
     end
 
     test "each seat shows how many cards it kept while keeping, and not in the tricks",

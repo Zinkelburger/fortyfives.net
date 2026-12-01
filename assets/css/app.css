@@ -3950,6 +3950,7 @@ input[type='checkbox'], input[type='radio'] {
 .phase-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .game .phase-title { font-size: 2rem; font-weight: 700; line-height: 1.15; letter-spacing: -.025em; color: #f0f7fc; }
 .turn-line { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
+.turn-line.turn-line-empty { display: none; }
 .turn-text { flex: 1; min-width: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.25; color: #f0f7fc; overflow-wrap: anywhere; }
 .turn-clock { flex: none; min-width: 6em; padding: 1px 8px; border-radius: 999px; background: var(--won); color: #071f31; font-size: .8125rem; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
 .turn-clock:empty { display: none; }
@@ -3984,12 +3985,12 @@ input[type='checkbox'], input[type='radio'] {
 .trump-chip-suit { font-size: 2.75em; line-height: .95; }
 .trump-chip.red-suit .trump-chip-suit { color: #b51b32; }
 .trump-chip-label { font-size: .75em; font-weight: 700; line-height: 1.3; }
-/* At the live table the chip is the bid: amount and trump, the bidder
-   under it. A long name is cut short rather than widening the chip. */
-.game-live .trump-chip { --chip-h: 4; --chip-w: 4.5; min-width: 4.5em; padding-inline: .5em; }
-.trump-chip-bid { display: flex; align-items: baseline; gap: .05em; font-size: 2.125em; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
-.trump-chip-bid .trump-chip-suit { font-size: 1em; line-height: inherit; }
-.game-live .trump-chip-label { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: .8125em; }
+/* At the live table the chip is the bid and trump on one line, a dark pill
+   that sits on the table; who bid it is under their name. */
+.game-live .trump-chip { --chip-h: 1.95; --chip-w: 3.7; min-width: 0; padding: .3125em .75em; border: 1px solid #ffffff29; border-radius: 999px; background: #0f1722d9; color: #f8fafc; }
+.trump-chip-bid { display: flex; align-items: baseline; gap: .1em; font-size: 1.125em; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.trump-chip .trump-chip-bid .trump-chip-suit { font-size: 1em; line-height: inherit; }
+.game-live .trump-chip.red-suit .trump-chip-suit { color: var(--red-suit); }
 .game-hint { font-size: .875rem; color: var(--muted); line-height: 1.45; }
 
 /* One table for the whole hand. The other three players sit in a row that
@@ -4179,9 +4180,7 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
   .trick .trump-chip { font-size: 1rem; min-width: 2.5em; padding: .1875em .375em .125em; }
   .trick .trump-chip-suit { font-size: 1.25em; }
   .trick .trump-chip-label { font-size: .625em; }
-  .game-live .trick .trump-chip { min-width: 3em; }
-  .trick .trump-chip-bid { font-size: 1.125em; }
-  .trick .trump-chip-bid .trump-chip-suit { font-size: 1em; }
+  .game-live .trick .trump-chip { min-width: 0; padding: .1875em .5em; }
 }
 @keyframes card-played { from { opacity: 0; transform: translateY(8px) scale(.95); } }
 .game-live .trick img { animation: card-played .18s cubic-bezier(.16, 1, .3, 1); }
@@ -4264,21 +4263,23 @@ dialog.score-overlay::backdrop { background: transparent; }
 .score-history th, .score-history td { padding: 9px 6px; border-bottom: 1px solid var(--line, #284457); text-align: center; overflow-wrap: anywhere; }
 .score-history:focus-visible { outline: 3px solid var(--accent, #81cbf8); outline-offset: 2px; }
 .score-change { margin-left: 6px; font-size: .8125rem; color: var(--muted, #a9c7db); }
-/* The table's score sheet: one row a hand, latest first. That row is
-   the game score, so its numbers are bigger. */
+/* The table's score sheet: one row a hand, latest first. Every total is
+   the same size, the hand's points under it; the latest row, the game
+   score, is bold on a lighter band. */
 .score-sheet { border: 1px solid #335067; border-radius: 12px; background: #0a2436; }
 .score-sheet table { border-collapse: separate; border-spacing: 0; font-size: 1rem; }
 .score-sheet thead th { position: sticky; top: 0; z-index: 1; padding: 10px 8px 9px; background: #0a2436; border-bottom: 1px solid #335067; vertical-align: bottom; font-weight: 400; color: var(--muted, #a9c7db); }
 .score-sheet .score-side-name { display: block; font-size: .9375rem; line-height: 1.25; }
 .score-sheet thead .score-you .score-side-name { font-weight: 700; color: #f0f7fc; }
-.score-sheet thead small { display: block; margin-top: 2px; font-size: .75rem; line-height: 1.3; overflow-wrap: anywhere; }
+.score-sheet thead small { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.3; overflow-wrap: anywhere; }
 .score-sheet table { table-layout: fixed; }
-.score-sheet tbody th, .score-sheet tbody td { padding: 8px 6px; border-bottom: 1px solid #1d3a4f; }
+.score-sheet tbody th, .score-sheet tbody td { padding: 10px 6px; border-bottom: 1px solid #1d3a4f; }
 .score-sheet tbody tr:last-child th, .score-sheet tbody tr:last-child td { border-bottom: 0; }
-.score-cell { display: inline-grid; grid-template-columns: 5.5ch 4.5ch; column-gap: 10px; align-items: baseline; }
-.score-cell .score-total { text-align: right; color: #d2e8f9; }
-.score-cell .score-change { margin: 0; text-align: left; }
-.score-sheet tbody tr:first-child .score-total { font-size: 1.375rem; font-weight: 700; color: #f0f7fc; }
+.score-cell { display: inline-grid; justify-items: center; row-gap: 3px; }
+.score-cell .score-total { font-size: 1.25rem; line-height: 1.1; color: #d2e8f9; }
+.score-cell .score-change { margin: 0; font-size: .875rem; line-height: 1.2; }
+.score-sheet tbody tr:first-child td { background: #ffffff0d; }
+.score-sheet tbody tr:first-child .score-total { font-weight: 700; color: #f0f7fc; }
 .table-tally { margin: 0; font-size: .9375rem; color: var(--muted, #a9c7db); }
 .table-tally strong { padding: 0 3px; font-size: 1.125rem; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .final-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
@@ -4323,6 +4324,8 @@ dialog.score-overlay::backdrop { background: transparent; }
 .game[data-phase="Scoring"] .game-play-area, .game[data-phase="Final Scoring"] .game-play-area { grid-template-rows: 1fr; }
 .game[data-phase="Scoring"] .phase-area, .game[data-phase="Final Scoring"] .phase-area { align-content: start; }
 .game[data-phase="Scoring"] .scoring-panel, .game[data-phase="Final Scoring"] .scoring-panel { margin: 4px auto 0; }
+/* The results' headline lines up with the sheet under it. */
+.game-live[data-phase="Scoring"] .game-status, .game-live[data-phase="Final Scoring"] .game-status { width: 100%; max-width: 600px; margin-inline: auto; }
 /* A table's final scores fit the screen whatever is under the history
    (the tally, who sits down next, the next partner, two or three buttons,
    any of them on two lines): the history takes the room they leave. The
@@ -4362,9 +4365,6 @@ dialog.score-overlay::backdrop { background: transparent; }
   .seat-table { grid-template-columns: 1fr 1.4fr 1fr; grid-template-rows: auto; height: auto; background: none; }
   .trump-chip { --chip-h: 3.2; --chip-w: 3.25; min-width: 3em; padding: .25em .5em .1875em; }
   .trump-chip-suit { font-size: 1.875em; }
-  .game-live .trump-chip { --chip-h: 3.2; --chip-w: 3.75; min-width: 3.75em; padding-inline: .375em; }
-  .trump-chip-bid { font-size: 1.625em; }
-  .trump-chip-bid .trump-chip-suit { font-size: 1em; }
   .seat-row .seat-chip { padding: 3px 4px; }
   .game-header { padding-bottom: 4px; }
   .hand-panel { padding: 8px; gap: 5px; }
@@ -4426,6 +4426,7 @@ dialog.score-overlay::backdrop { background: transparent; }
   .game-live .keep-eight .hand-panel { max-width: 750px; }
   .game-live .keep-eight .player-hand-eight { grid-template-columns: repeat(8, minmax(0, 60px)); }
   .game .scoring-panel { max-width: 850px; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
+  .game-live[data-phase="Scoring"] .game-status, .game-live[data-phase="Final Scoring"] .game-status { max-width: 850px; }
   .game .score-totals { grid-column: 1; }
   .game .score-totals > div { padding: 6px; }
   .game .score-totals strong { font-size: 1.5rem; }

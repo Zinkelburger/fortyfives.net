@@ -16,8 +16,7 @@
 // themselves are always there: without scripts, with reduced motion's
 // fades, or after a resize, they simply show. Only transform and opacity
 // are animated, and a copy of each card travels in a layer of its own, as
-// in card_motion.mjs. The layer is inside the table, under the counts kept,
-// so a card in flight passes beneath them; the table sits over your hand
+// in card_motion.mjs. The layer is inside the table; the table sits over your hand
 // while the deal is on, so a card for you still lands over its place.
 
 export const DEAL = {
@@ -30,7 +29,6 @@ export const DEAL = {
 const THROW = 'cubic-bezier(.16, 1, .3, 1)'
 const OPEN = 'cubic-bezier(.2, .8, .3, 1)'
 const LIFT = 'cubic-bezier(.4, 0, .7, .4)'
-const ACCENT = '#81cbf8'
 
 // ---- Geometry --------------------------------------------------------------
 
@@ -91,7 +89,6 @@ export const Deal = {
     this.seen = new WeakSet()
     this.animations = []
     this.ghosts = new Set()
-    this.lit = new Set()
     this.reduced = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     this.settle = () => this.finish()
     window.addEventListener('resize', this.settle)
@@ -128,7 +125,6 @@ export const Deal = {
       if (mine) this.toHand(el, at, pack)
       else this.toSeat(el, at, pack)
     }
-    for (const [spot, w] of windows(throws, this.flight)) this.light(spot, w)
     this.packDone()
   },
 
@@ -177,16 +173,6 @@ export const Deal = {
     this.play(el, [{opacity: 0}, {opacity: 0}], {duration: land + DEAL.turn, delay: -this.now()})
   },
 
-  // The count a player kept, lit while their cards come.
-  light(spot, {from, to}) {
-    const pill = spot?.querySelector('.deal-kept')
-    if (!pill || this.lit.has(pill)) return
-    this.lit.add(pill)
-    const duration = to - from + 160
-    const on = this.reduced ? {borderColor: ACCENT} : {borderColor: ACCENT, transform: 'scale(1.08)'}
-    this.play(pill, [{}, {...on, offset: .12}, {...on, offset: .82}, {}],
-      {duration, delay: from - this.now(), easing: 'ease-out'})
-  },
 
   // The rest of the pack is set aside once its last card is thrown.
   packDone() {
@@ -201,7 +187,7 @@ export const Deal = {
   // The hands picked up as the deal ends; the server then clears the table.
   // Started only when it is due: Chrome lifts an element with an animation
   // waiting on it into a layer of its own, and a place lifted that way would
-  // carry its count kept under the cards in flight.
+  // carry its cards over the ones in flight.
   end() {
     const start = this.total - DEAL.out
     const run = () => {
@@ -259,7 +245,7 @@ export const Deal = {
 
   ensureLayer() {
     if (this.layer?.isConnected) return this.layer
-    // The table's own layer, under the counts kept; the page's top layer
+    // The table's own layer; the page's top layer
     // only if the table has none.
     const own = document.getElementById('deal-layer')
     if (own) return (this.layer = own)

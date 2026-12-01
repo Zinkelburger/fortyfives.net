@@ -1229,7 +1229,8 @@ defmodule Website45sV3Web.GameLive do
 
   # What sits under a player's name. While bidding: their bid or pass, or
   # that they deal (the dealer bids last). After it, Bidder in place of
-  # Dealer on whoever won the bid, and while everyone keeps, how many cards
+  # Dealer on whoever won the bid, and through the keep and the deal, how
+  # many cards
   # a player kept. The deal shows each count on the table once more; after
   # it, as at a real table, nobody's count is written down.
   defp seat_status(%{phase: :bidding} = state, id) do
@@ -1250,13 +1251,18 @@ defmodule Website45sV3Web.GameLive do
         _ -> []
       end
 
-    case {state.phase, Map.get(state[:kept] || %{}, id)} do
-      {:discard, kept} when is_integer(kept) -> bid ++ [{:kept, kept}]
-      {:discard, nil} when bid == [] -> [:waiting]
-      {:playing, _} -> bid ++ high(state, id)
-      _ -> bid
-    end
+    bid ++ after_bid(state, id, Map.get(state[:kept] || %{}, id), bid == [])
   end
+
+  # The count kept through the keep and the deal; in the tricks, the star.
+  defp after_bid(%{phase: :discard}, _id, kept, _) when is_integer(kept), do: [{:kept, kept}]
+  defp after_bid(%{phase: :discard}, _id, nil, true = _no_bid), do: [:waiting]
+
+  defp after_bid(%{phase: :playing, deal: %{}}, _id, kept, _) when is_integer(kept),
+    do: [{:kept, kept}]
+
+  defp after_bid(%{phase: :playing} = state, id, _kept, _), do: high(state, id)
+  defp after_bid(_state, _id, _kept, _), do: []
 
   # In the tricks, a star on whoever played the high trump so far, the card
   # itself being in the top bar.
@@ -1329,8 +1335,8 @@ defmodule Website45sV3Web.GameLive do
   # Before the first lead the dealer deals (`Website45sV3.Game.Deal`): the
   # only time cards lie face down on the table. Each other player's place
   # holds their hand, the cards they kept and the cards thrown to them, the
-  # dealer's the pack, and every place the count kept. Yours is dealt into
-  # your hand (see `deal.mjs`).
+  # dealer's the pack. The counts kept stay under the names, as in the keep.
+  # Yours is dealt into your hand (see `deal.mjs`).
   defp render_trick(assigns) do
     state = assigns.game_state
     played = Map.new(state.played_cards, &{&1.player_id, &1.card})
@@ -1383,16 +1389,13 @@ defmodule Website45sV3Web.GameLive do
               <span :if={seat.deal.dealer} id="deal-pack" class="deal-pack" aria-hidden="true">
                 <span :for={_ <- 1..4} class="deal-card"></span>
               </span>
-              <span class="deal-kept">
-                <span class="sr-only">{seat.name}</span> Kept <strong>{seat.deal.kept}</strong>
-              </span>
             </div>
           <% true -> %>
             <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
         <% end %>
       </div>
       <.trump_chip suit={@game_state.trump} />
-      <%!-- Cards in flight (deal.mjs), under the counts kept. --%>
+      <%!-- Cards in flight (deal.mjs). --%>
       <div :if={@deal} id="deal-layer" class="deal-layer" phx-update="ignore" aria-hidden="true">
       </div>
       <span

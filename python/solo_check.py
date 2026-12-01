@@ -4,9 +4,9 @@ browser, and checks the table's top bar, the kept cards and pausing.
   1. The top bar shows the game's totals while bidding, keeping and on the
      hand's results, and this hand's points (with "High" and the card once a
      trump is down) while the hand is played.
-  2. Your seat says how many cards you kept while the others keep. The deal
-     after the keep lays every count on the table, then nobody leads until
-     it is over; in the tricks no count is shown.
+  2. Your seat says how many cards you kept while the others keep. Through
+     the deal after the keep every name keeps its count (none on the table),
+     and nobody leads until it is over; in the tricks no count is shown.
   3. Pause holds the table: the bots stop, "Paused" counts down the time
      left, the cards are out of reach. Leaving the page and coming back by
      Rejoin Game finds it still paused; Resume lets the bots go on.
@@ -151,9 +151,9 @@ class Solo:
         return score
 
     def deal_shown(self):
-        counts = [e.text for e in self.d.find_elements(By.CSS_SELECTOR, '#table .deal-kept')]
-        check("the deal: every place on the table has its count", len(counts) == 4
-              and all(re.search(r'Kept\s*[1-5]', c) for c in counts), counts)
+        counts = [self.text(f"#seat-chip-{p} .seat-line") or '' for p in (1, 2, 3)] + [self.text('.hand-seat') or '']
+        check("the deal: every name still has its count", all(re.search(r'Kept\s*[1-5]', c) for c in counts), counts)
+        check("the deal: no count on the table", not self.present('#table .deal-kept'))
         check("the deal: one pack, at the dealer's place", len(self.d.find_elements(By.ID, 'deal-pack')) == 1)
         check("the deal: nobody can play yet", not self.present('button[data-card]:not(:disabled)'))
         self.d.save_screenshot(str(self.out / "deal-390x844.png"))

@@ -1740,7 +1740,7 @@ defmodule Website45sV3Web.GameLiveTest do
       refute html =~ "Kept"
     end
 
-    test "the deal lays each hand kept on the table, the dealer's pack and every count",
+    test "the deal lays each hand kept on the table and the dealer's pack; counts stay on the names",
          %{conn: conn} do
       user = unique("deal_user_")
       {game_name, pid} = start_game(user)
@@ -1778,28 +1778,30 @@ defmodule Website45sV3Web.GameLiveTest do
       [elapsed] = Regex.run(~r/data-elapsed="(\d+)"/, html, capture: :all_but_first)
       assert String.to_integer(elapsed) in 1_000..3_000
 
-      # Ann (left): one card kept, four to come, and her count.
+      # Ann (left): one card kept, four to come; her count is under her name.
       ann_spot = slot(html, 1)
       assert length(Regex.scan(~r/class="deal-card"/, ann_spot)) == 5
       assert length(Regex.scan(~r/data-deal-at=/, ann_spot)) == 4
-      assert ann_spot =~ ~r/Kept\s*<strong>1<\/strong>/
+      refute ann_spot =~ "Kept"
+      assert seat_chip(html, 1) =~ "Kept 1"
 
       # Ben (partner) deals: his five and the pack.
       ben_spot = slot(html, 2)
       assert ben_spot =~ ~s(id="deal-pack")
-      assert ben_spot =~ ~r/Kept\s*<strong>5<\/strong>/
+      assert seat_chip(html, 2) =~ "Kept 5"
       refute ben_spot =~ "data-deal-at"
 
-      # Your place has your count; your card comes to your hand.
+      # Your count is over your hand; your card comes to your hand.
       mine = slot(html, 0)
-      assert mine =~ ~r/Kept\s*<strong>4<\/strong>/
+      refute mine =~ "Kept"
+      assert html =~ ~r/class="hand-seat".*You.*Kept 4/s
       refute mine =~ "deal-hand"
       assert html =~ ~r/id="card-button-#{Card.encode(dealt)}"[^>]*data-deal-at="1200"/s
       # Nobody leads and no card can be played yet.
       buttons = Regex.scan(~r/<button[^>]*data-card=[^>]*>/s, html) |> List.flatten()
       assert length(buttons) == 5
       assert Enum.all?(buttons, &(&1 =~ "disabled"))
-      refute seat_chip(html, 1) =~ "Kept"
+      refute html =~ "deal-kept"
 
       # The lead clears the table.
       send(pid, {:end_deal, ann})

@@ -743,10 +743,11 @@ defmodule Website45sV3Web.GameLive do
         >
           <%= cond do %>
             <% @game_state.phase == :bidding -> %>
-              {render_table(assigns)}
+              {render_seats(assigns)}
               {render_bidding_buttons(assigns)}
             <% @in_hand -> %>
-              {render_table(assigns)}
+              {render_seats(assigns)}
+              {render_trick(assigns)}
             <% true -> %>
               {render_scoring(assigns)}
           <% end %>
@@ -1251,47 +1252,13 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
-  # The table for the whole hand, the seats as they sit: your partner across
-  # from you, the opponents either side, you at the hand below. From the
-  # keep on it also has the places the trick is played to, each player's by
-  # their name (the partner's under it, the opponents' above it), so the
-  # first card lands on a table that is already there. Trump keeps the
-  # top-left corner. While the lone player at a table of bots has yet to
-  # bid, Redeal sits in the bottom-right corner, where a narrow screen has
-  # no room for it beside the hand.
-  defp render_table(assigns) do
-    seats = seats(assigns)
-    state = assigns.game_state
-    played = Map.new(state.played_cards, &{&1.player_id, &1.card})
-    bidding = state.phase == :bidding
-    deal = state[:deal]
-
-    assigns =
-      assigns
-      |> assign(:seats, Enum.reject(seats, &(&1.position == 0)))
-      |> assign(
-        :places,
-        if(bidding,
-          do: [],
-          else:
-            Enum.map(seats, fn seat ->
-              Map.merge(seat, %{
-                card: played[seat.id],
-                deal: deal && seat_deal(state, deal, seat.id)
-              })
-            end)
-        )
-      )
-      |> assign(:deal, deal)
-      |> assign(:back, ~p"/images/cards/back-red.png")
-      |> assign(:redeal, bidding and assigns.can_redeal)
+  # The other three players in one row that holds its place for the whole
+  # hand: bidding, keeping and every trick, left, partner, right as they sit.
+  defp render_seats(assigns) do
+    assigns = assign(assigns, :seats, assigns |> seats() |> Enum.reject(&(&1.position == 0)))
 
     ~H"""
-    <div
-      id="table"
-      class={["trick", @places == [] && "trick-bidding", @game_state.trick_winner_id && "trick-done"]}
-      aria-label={if @places == [], do: "Players", else: "Current trick"}
-    >
+    <div class="seat-row" aria-label="Players">
       <div
         :for={seat <- @seats}
         id={"seat-chip-#{seat.position}"}
@@ -1309,8 +1276,44 @@ defmodule Website45sV3Web.GameLive do
         </p>
         <p class="seat-line"><.seat_status_line status={seat.status} /></p>
       </div>
+    </div>
+    """
+  end
+
+  # Where the trick is played, as the seats sit: your partner's card at the
+  # top, yours at the bottom, left and right between them. Trump keeps the
+  # top-left corner. The places are set out from the keep on, so the first
+  # card lands on a table that is already there.
+  #
+  # Before the first lead the dealer deals (`Website45sV3.Game.Deal`): the
+  # only time cards lie face down on the table. Each other player's place
+  # holds their hand, the cards they kept and the cards thrown to them, the
+  # dealer's the pack, and every place the count kept. Yours is dealt into
+  # your hand (see `deal.mjs`).
+  defp render_trick(assigns) do
+    state = assigns.game_state
+    played = Map.new(state.played_cards, &{&1.player_id, &1.card})
+    deal = state[:deal]
+
+    assigns =
+      assigns
+      |> assign(:deal, deal)
+      |> assign(:back, ~p"/images/cards/back-red.png")
+      |> assign(
+        :seats,
+        Enum.map(seats(assigns), fn seat ->
+          Map.merge(seat, %{card: played[seat.id], deal: deal && seat_deal(state, deal, seat.id)})
+        end)
+      )
+
+    ~H"""
+    <div
+      id="table"
+      class={["trick", @game_state.trick_winner_id && "trick-done"]}
+      aria-label="Current trick"
+    >
       <div
-        :for={seat <- @places}
+        :for={seat <- @seats}
         id={"seat-#{seat.position}"}
         class={[
           "trick-slot",
@@ -1347,8 +1350,7 @@ defmodule Website45sV3Web.GameLive do
             <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
         <% end %>
       </div>
-      <.trump_chip :if={@places != []} suit={@game_state.trump} />
-      <.redeal_button :if={@redeal} id="redeal-button" class="redeal-table" />
+      <.trump_chip suit={@game_state.trump} />
       <span
         :if={@deal}
         id="deal-clock"
@@ -1620,8 +1622,8 @@ defmodule Website45sV3Web.GameLive do
         >Resume playing</button>
       <% @game_state.phase == :bidding -> %>
         <p class="selection-summary" aria-live="polite">{bid_summary(assigns)}</p>
-        <div class="hand-actions">
-          <.redeal_button :if={@can_redeal} id="redeal-side" class="redeal-side" />
+        <div class={["hand-actions", @can_redeal && "with-redeal"]}>
+          <.redeal_button :if={@can_redeal} id="redeal-button" class="redeal-side" />
           <button
             type="button"
             id="confirm-bid-button"

@@ -212,7 +212,11 @@ Hooks.CopyPageLink = {
     this.copy = () => {
       const url = this.el.dataset.url || window.location.href
       copyText(url)
-        .then(() => { this.el.textContent = 'Copied'; this.timer = setTimeout(() => { this.el.textContent = this.label }, 1500) })
+        .then(() => {
+          this.el.textContent = 'Copied'
+          this.timer = setTimeout(() => { this.el.textContent = this.label }, 1500)
+          if (this.el.dataset.track) this.pushEvent(this.el.dataset.track, {})
+        })
         .catch(() => window.prompt('Copy this link', url))
     }
     this.el.addEventListener('click', this.copy)

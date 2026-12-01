@@ -1295,134 +1295,86 @@ defmodule Website45sV3.Game.GameControllerTest do
 
     defp latecomer(name), do: {name, "late_#{System.unique_integer([:positive])}"}
 
-    # Claims `seat` from the page the table's link opens, and stays there.
-    defp claim_from_link(pid, seat, {_name, id} = player) do
-      topic = GameController.table_topic(GameController.get_game_state(pid).table_id)
-      Website45sV3Web.Presence.track(self(), topic, id, %{})
-      GameController.claim_seat(pid, seat, player)
-    end
-
-    test "the table's link opens its game, where a bot's seat can be claimed" do
+    test "a newcomer from the table's link takes a bot's seat at once, mid-hand" do
       {pid, table_id, [{_, first} | _]} = start_linked_table()
 
       assert GameController.table_game(table_id) == pid
       assert GameController.table_game(Ecto.UUID.generate()) == nil
+      assert GameController.table_id(pid) == table_id
 
       assert %{playing: true, seats: seats} = GameController.table(pid)
 
-      assert Enum.map(seats, &{&1.name, &1.open, &1.next}) ==
-               [
-                 {"Player1", false, nil},
-                 {"Player2", false, nil},
-                 {"Player3", false, nil},
-                 {"Bot1", true, nil}
-               ]
+      assert Enum.map(seats, &{&1.name, &1.open}) ==
+               [{"Player1", false}, {"Player2", false}, {"Player3", false}, {"Bot1", true}]
 
       {_, late_id} = late = latecomer("Late")
-      assert {:error, :seat_not_open} = GameController.claim_seat(pid, 0, late)
-      assert {:error, :seat_not_open} = GameController.claim_seat(pid, 7, late)
-      assert {:error, :already_in_game} = GameController.claim_seat(pid, 3, {"Player1", first})
+      assert {:error, :seat_not_open} = GameController.take_seat(pid, 0, late)
+      assert {:error, :seat_not_open} = GameController.take_seat(pid, 7, late)
+      assert {:error, :already_in_game} = GameController.take_seat(pid, 3, {"Player1", first})
 
-      assert :ok = claim_from_link(pid, 3, late)
-      assert_receive :table_changed
-      assert List.last(GameController.table(pid).seats).next == late
-
-      # The players at the table see who is coming in.
+      # It is the bot's turn: the newcomer has it, with the bot's cards.
       state = GameController.get_game_state(pid)
-      assert GameController.player_view(state, first).joining == [%{name: "Late", seat: "Bot1"}]
+      bot = List.last(state.player_ids)
+      :sys.replace_state(pid, &%{&1 | current_player_id: bot})
+      cards = state.hands[bot]
 
-      # The seat is spoken for until its claim is given up.
-      assert {:error, :seat_not_open} = GameController.claim_seat(pid, 3, latecomer("Later"))
-      assert :ok = GameController.unclaim_seat(pid, late_id)
-      assert List.last(GameController.table(pid).seats).next == nil
+      assert {:ok, name} = GameController.take_seat(pid, 3, late)
+      assert_receive :table_changed
+      state = GameController.get_game_state(pid)
+      assert name == state.game_name
+      assert List.last(state.player_ids) == late_id
+      assert state.player_map[late_id] == "Late"
+      assert state.hands[late_id] == cards
+      refute Map.has_key?(state.hands, bot)
+      assert state.current_player_id == late_id
+      assert state.seat_bots == MapSet.new()
+      assert ActiveGames.find_game(late_id) == name
+
+      # Their seat is not open while their page is on its way, nor after.
+      assert %{open: false, name: "Late"} = List.last(GameController.table(pid).seats)
+      send(pid, :no_show_check)
+      assert %{open: false} = List.last(GameController.table(pid).seats)
+
+      # A bot plays for them until their page has connected.
+      assert MapSet.member?(state.auto_play_players, late_id)
+      join_presence(pid, [late_id])
+      refute MapSet.member?(GameController.get_game_state(pid).auto_play_players, late_id)
+      assert %{open: false, name: "Late"} = List.last(GameController.table(pid).seats)
 
       Process.unlink(pid)
       send(pid, :terminate_game)
       assert_receive :table_closed
     end
 
-    test "latecomers take the seats of a bot and of a player who left in the next game" do
-      {pid, table_id, [{_, starter}, {_, partner}, {_, quitter}, _bot]} = start_linked_table()
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{starter}")
-      {_, late} = latecomer("Anonymous")
-      {_, later} = latecomer("Anonymous")
+    test "a newcomer whose page never comes opens their seat again" do
+      {pid, _table_id, _players} = start_linked_table()
+      {_, late} = latecomer("Late")
+      assert {:ok, _name} = GameController.take_seat(pid, 3, {"Late", late})
+      send(pid, :no_show_check)
+      refute List.last(GameController.table(pid).seats).open
 
-      # A seat can be claimed while the game is still being played.
-      assert :ok = claim_from_link(pid, 3, {"Anonymous", late})
-      finish_game(pid, %{team1: 1, team2: 0})
-      join_presence(pid, [starter])
-      send(pid, {:abandon_game, quitter})
-      assert :ok = GameController.claim_seat(pid, 2, {"Anonymous", later})
+      send(pid, {:arrival_check, late})
+      assert_receive :table_changed
+      assert List.last(GameController.table(pid).seats).open
+    end
 
-      # One of them is waiting on the page the link opens; the other put
-      # their phone down.
+    test "a seated player whose page dropped loses the seat to a newcomer" do
+      {pid, _table_id, [{_, first} | _]} = start_linked_table()
+      join_presence(pid, [first])
+      assert %{open: false} = hd(GameController.table(pid).seats)
 
-      ref = Process.monitor(pid)
-      send(pid, {:next_game, starter})
-      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
-      {name, state} = next_game_of(starter)
+      leave_presence(pid, [first])
+      assert_receive :table_changed
+      assert %{open: true} = hd(GameController.table(pid).seats)
 
-      assert state.player_ids == [starter, partner, later, late]
-      assert state.player_map[late] == "Anonymous1"
-      assert state.player_map[later] == "Anonymous2"
-      assert state.seat_bots == MapSet.new()
-      assert state.auto_play_players == MapSet.new([partner, later])
+      {_, late} = latecomer("Late")
+      assert {:ok, name} = GameController.take_seat(pid, 0, {"Late", late})
+
+      state = GameController.get_game_state(pid)
+      assert hd(state.player_ids) == late
+      refute first in state.player_ids
+      assert ActiveGames.find_game(first) == nil
       assert ActiveGames.find_game(late) == name
-      assert ActiveGames.find_game(later) == name
-
-      # The link opens the new game, with nothing claimed in it, and new
-      # partners start the Games tally over.
-      assert {state.table_id, state.claims, state.tally} == {table_id, %{}, %{team1: 0, team2: 0}}
-      assert [{new_pid, _}] = Registry.lookup(Website45sV3.Registry, name)
-      assert GameController.table_game(table_id) == new_pid
-      refute_received :table_closed
-    end
-
-    test "the last player leaving a finished table starts the next game for a waiting latecomer" do
-      {pid, table_id, [{_, first}, {_, second}, {_, third}, _bot]} = start_linked_table()
-      {_, late} = latecomer("Late")
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{late}")
-      assert :ok = claim_from_link(pid, 3, {"Late", late})
-      finish_game(pid, %{team1: 1, team2: 0})
-      join_presence(pid, [first, second, third])
-      old_name = GameController.get_game_state(pid).game_name
-
-      # The table waits while a player is still at it.
-      assert GameController.leave(old_name, first) == :ok
-      assert GameController.leave(old_name, second) == :ok
-      assert Process.alive?(pid)
-      refute_received {:redirect, _}
-
-      ref = Process.monitor(pid)
-      assert GameController.leave(old_name, third) == :ok
-      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
-
-      {name, state} = next_game_of(late)
-      assert ["bot_" <> _, "bot_" <> _, "bot_" <> _, ^late] = state.player_ids
-      assert state.auto_play_players == MapSet.new()
-      assert {state.table_id, state.claims, state.tally} == {table_id, %{}, %{team1: 0, team2: 0}}
-      assert [{new_pid, _}] = Registry.lookup(Website45sV3.Registry, name)
-      assert GameController.table_game(table_id) == new_pid
-      for id <- [first, second, third], do: assert(ActiveGames.find_game(id) == nil)
-      refute_received :table_closed
-    end
-
-    test "the last player leaving closes a finished table whose latecomer is not on its link" do
-      {pid, table_id, [{_, first}, {_, second}, {_, third}, _bot]} = start_linked_table()
-      {_, late} = latecomer("Late")
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{late}")
-      assert :ok = claim_from_link(pid, 3, {"Late", late})
-      Website45sV3Web.Presence.untrack(self(), GameController.table_topic(table_id), late)
-      finish_game(pid, %{team1: 1, team2: 0})
-      old_name = GameController.get_game_state(pid).game_name
-
-      ref = Process.monitor(pid)
-      for id <- [first, second, third], do: GameController.leave(old_name, id)
-      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
-
-      assert_receive :table_closed
-      refute_received {:redirect, _}
-      wait_until(fn -> GameController.table_game(table_id) == nil end)
     end
 
     @tag :capture_log
@@ -1462,24 +1414,6 @@ defmodule Website45sV3.Game.GameControllerTest do
       {_name, state} = next_game_of(starter)
       assert state.table_id == table_id
       wait_until(fn -> not GameController.table_moving?(table_id) end)
-    end
-
-    test "a claim is dropped once its player has sat down at another table" do
-      {pid, _table_id, [{_, starter}, _, _, {_, bot}]} = start_linked_table()
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{starter}")
-      {_, late} = latecomer("Late")
-
-      assert :ok = claim_from_link(pid, 3, {"Late", late})
-      [_ | others] = unique_players()
-      start_test_game([{"Late", late} | others])
-
-      finish_game(pid, %{team1: 1, team2: 0})
-      # The players at the table are not told Late is coming.
-      assert GameController.player_view(GameController.get_game_state(pid), starter).joining == []
-      send(pid, {:next_game, starter})
-      {_name, state} = next_game_of(starter)
-
-      assert List.last(state.player_ids) == bot
     end
 
     test "a draining slot starts no next game and gives the usual minute" do
@@ -1559,46 +1493,33 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert ActiveGames.find_game(moved) == other_name
     end
 
-    test "the next game ignores a claim by a player seated at the table" do
-      {pid, _table_id, [{_, starter} | _] = players} = start_linked_table()
-      {_, bot} = List.last(players)
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{starter}")
-
-      # However the claim got there, with the player's seat record gone.
-      ActiveGames.remove_player(starter, GameController.get_game_state(pid).game_name)
-      :sys.replace_state(pid, &%{&1 | claims: %{3 => {"Player1", starter}}})
-      finish_game(pid, %{team1: 1, team2: 0})
-      join_presence(pid, [starter])
-
-      send(pid, {:next_game, starter})
-      {_name, state} = next_game_of(starter)
-
-      assert Enum.at(state.player_ids, 3) == bot
-    end
-
-    test "a player seated at the table cannot claim a second seat through its link" do
+    test "a player seated at the table cannot take a second seat through its link" do
       {pid, _table_id, [{_, first} | _]} = start_linked_table()
 
       # Not even with their seat record gone.
       ActiveGames.remove_player(first, GameController.get_game_state(pid).game_name)
 
-      assert {:error, :already_in_game} = GameController.claim_seat(pid, 3, {"Player1", first})
+      assert {:error, :already_in_game} = GameController.take_seat(pid, 3, {"Player1", first})
     end
 
-    test "a player who left the table can claim a seat for its next game, and sits once" do
+    test "a player who left the table takes their own seat back, whichever they tap" do
       {pid, _table_id, [{_, starter}, {_, leaver} | _]} = start_linked_table()
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{starter}")
       join_presence(pid, [starter])
+      name = GameController.get_game_state(pid).game_name
 
-      :ok = GameController.leave(GameController.get_game_state(pid).game_name, leaver)
-      assert :ok = claim_from_link(pid, 3, {"Player2", leaver})
+      :ok = GameController.leave(name, leaver)
+      assert %{open: true} = Enum.at(GameController.table(pid).seats, 1)
+      assert {:ok, ^name} = GameController.take_seat(pid, 3, {"Player2", leaver})
 
-      finish_game(pid, %{team1: 1, team2: 0})
-      send(pid, {:next_game, starter})
-      {_name, state} = next_game_of(starter)
-
-      assert Enum.at(state.player_ids, 3) == leaver
+      state = GameController.get_game_state(pid)
+      assert Enum.at(state.player_ids, 1) == leaver
       assert Enum.count(state.player_ids, &(&1 == leaver)) == 1
+      assert "bot_" <> _ = Enum.at(state.player_ids, 3)
+      refute MapSet.member?(state.abandoned_players, leaver)
+      assert ActiveGames.find_game(leaver) == name
+
+      join_presence(pid, [leaver])
+      refute MapSet.member?(GameController.get_game_state(pid).auto_play_players, leaver)
     end
 
     test "leaving as the table starts its next game gives up the seat in the next game" do
@@ -1650,13 +1571,13 @@ defmodule Website45sV3.Game.GameControllerTest do
       {pid, _table_id, [{_, first} | _]} = start_linked_table()
       join_presence(pid, [first])
 
-      assert {:error, :seat_not_open} = GameController.claim_seat(pid, 1, latecomer("Late"))
+      assert {:error, :seat_not_open} = GameController.take_seat(pid, 1, latecomer("Late"))
       assert [false, false, false, true] = Enum.map(GameController.table(pid).seats, & &1.open)
 
       send(pid, :no_show_check)
 
       assert [false, true, true, true] = Enum.map(GameController.table(pid).seats, & &1.open)
-      assert :ok = GameController.claim_seat(pid, 1, latecomer("Late"))
+      assert {:ok, _name} = GameController.take_seat(pid, 1, latecomer("Late"))
     end
 
     test "a no-show who comes after all closes their seat on the link's page" do
@@ -1674,71 +1595,30 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert %{open: false} = Enum.at(GameController.table(pid).seats, 1)
     end
 
-    test "giving up a claim nobody holds tells the table nothing" do
-      {pid, _table_id, _players} = start_linked_table()
-      {_, late} = latecomer("Late")
-
-      assert :ok = GameController.unclaim_seat(pid, late)
-      GameController.get_game_state(pid)
-      refute_received :table_changed
-    end
-
-    test "the next game seats whoever claimed a no-show's seat; other no-shows keep theirs" do
+    test "a newcomer in a no-show's seat plays the next game; other no-shows keep theirs" do
       {pid, _table_id, [{_, starter}, {_, no_show}, {_, unclaimed} | _]} = start_linked_table()
-      old_name = GameController.get_game_state(pid).game_name
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{starter}")
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{no_show}")
       join_presence(pid, [starter])
       send(pid, :no_show_check)
       {_, late} = latecomer("Late")
-      assert :ok = claim_from_link(pid, 1, {"Late", late})
+      assert {:ok, _name} = GameController.take_seat(pid, 1, {"Late", late})
+      assert ActiveGames.find_game(no_show) == nil
 
       finish_game(pid, %{team1: 1, team2: 0})
       send(pid, {:next_game, starter})
       {_name, state} = next_game_of(starter)
 
       assert [^starter, ^late, ^unclaimed, _bot] = state.player_ids
-
-      # The no-show, who has no seat in it, hears this game is over.
-      assert_receive {:game_end, ^old_name}
-      refute_received {:game_end, _}
-    end
-
-    test "a no-show whose page connects keeps their seat over a claim on it" do
-      {pid, _table_id, [{_, starter}, {_, no_show} | _]} = start_linked_table()
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{starter}")
-      join_presence(pid, [starter])
-      send(pid, :no_show_check)
-      assert :ok = claim_from_link(pid, 1, latecomer("Late"))
-
-      join_presence(pid, [no_show])
-      assert %{open: false, next: nil} = Enum.at(GameController.table(pid).seats, 1)
-
-      finish_game(pid, %{team1: 1, team2: 0})
-      send(pid, {:next_game, no_show})
-      send(pid, {:next_game, starter})
-      {_name, state} = next_game_of(starter)
-
-      assert Enum.at(state.player_ids, 1) == no_show
     end
 
     test "a waiting table nobody is at ends after the minute; anyone there keeps it" do
-      {pid, table_id, [{_, first} | _]} = start_linked_table()
-      topic = GameController.table_topic(table_id)
+      {pid, _table_id, [{_, first} | _]} = start_linked_table()
       finish_game(pid, %{team1: 1, team2: 0})
       join_presence(pid, [first])
       assert GameController.get_game_state(pid).unattended_timer == nil
 
       leave_presence(pid, [first])
       assert {_ref, _token} = GameController.get_game_state(pid).unattended_timer
-
-      # Someone who claimed a seat waits on the page the link opens.
-      {_, late} = latecomer("Late")
-      assert :ok = claim_from_link(pid, 3, {"Late", late})
-      wait_until(fn -> GameController.get_game_state(pid).unattended_timer == nil end)
-
-      Website45sV3Web.Presence.untrack(self(), topic, late)
-      wait_until(fn -> GameController.get_game_state(pid).unattended_timer != nil end)
 
       ref = Process.monitor(pid)
       {_ref, token} = GameController.get_game_state(pid).unattended_timer
@@ -1748,61 +1628,13 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert_receive :table_closed, 2_000
     end
 
-    test "a page on the link that holds no claim does not keep a waiting table" do
-      {pid, table_id, [{_, first} | _]} = start_linked_table()
-      finish_game(pid, %{team1: 1, team2: 0})
-      join_presence(pid, [first])
-      leave_presence(pid, [first])
-      assert {_ref, _token} = GameController.get_game_state(pid).unattended_timer
-
-      {_, onlooker} = latecomer("Onlooker")
-      Website45sV3Web.Presence.track(self(), GameController.table_topic(table_id), onlooker, %{})
-      Process.sleep(50)
-
-      assert {_ref, _token} = GameController.get_game_state(pid).unattended_timer
-    end
-
-    test "a claimant who leaves the link's page gives the seat up; one who comes back keeps it" do
-      # Longer than the test: only coming back can end this wait.
-      override_timings(claim_grace: 60_000)
-      {pid, table_id, _players} = start_linked_table()
-      topic = GameController.table_topic(table_id)
-
-      {_, back} = latecomer("Back")
-      assert :ok = claim_from_link(pid, 3, {"Back", back})
-      Website45sV3Web.Presence.untrack(self(), topic, back)
-      wait_until(fn -> Map.has_key?(GameController.get_game_state(pid).claim_timers, back) end)
-      Website45sV3Web.Presence.track(self(), topic, back, %{})
-      wait_until(fn -> GameController.get_game_state(pid).claim_timers == %{} end)
-      assert List.last(GameController.table(pid).seats).next == {"Back", back}
-
-      override_timings(claim_grace: 50)
-      Website45sV3Web.Presence.untrack(self(), topic, back)
-      wait_until(fn -> List.last(GameController.table(pid).seats).next == nil end)
-      assert GameController.get_game_state(pid).claim_timers == %{}
-    end
-
-    test "a claim on a bot's seat survives the bot's process joining the game" do
-      {pid, _table_id, [_, _, _, {_, bot}]} = start_linked_table()
-      late = latecomer("Late")
-      assert :ok = claim_from_link(pid, 3, late)
-
-      join_presence(pid, [bot])
-
-      assert List.last(GameController.table(pid).seats).next == late
-    end
-
     test "a newcomer at the table starts the Games tally over" do
-      {pid, _table_id, [{_, starter} | _]} = start_linked_table()
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{starter}")
-      assert :ok = claim_from_link(pid, 3, latecomer("Late"))
-      finish_game(pid, %{team1: 2, team2: 1})
-      join_presence(pid, [starter])
+      {pid, _table_id, _players} = start_linked_table()
+      :sys.replace_state(pid, &%{&1 | tally: %{team1: 2, team2: 1}})
 
-      send(pid, {:next_game, starter})
-      {_name, state} = next_game_of(starter)
+      assert {:ok, _name} = GameController.take_seat(pid, 3, latecomer("Late"))
 
-      assert state.tally == %{team1: 0, team2: 0}
+      assert GameController.get_game_state(pid).tally == %{team1: 0, team2: 0}
     end
 
     test "the players at a waiting table see a bot in the seat of a player who leaves" do
@@ -1860,11 +1692,11 @@ defmodule Website45sV3.Game.GameControllerTest do
 
       view = GameController.player_view(GameController.get_game_state(pid), first)
 
-      assert Enum.map(view.next_seats, &{&1.seat, &1.name, &1.you, &1.bot, &1.joining}) == [
-               {3, "Bot1", false, true, nil},
-               {0, "Player1", true, false, nil},
-               {2, "Player3", false, false, nil},
-               {1, "Player2", false, false, nil}
+      assert Enum.map(view.next_seats, &{&1.seat, &1.name, &1.you, &1.bot}) == [
+               {3, "Bot1", false, true},
+               {0, "Player1", true, false},
+               {2, "Player3", false, false},
+               {1, "Player2", false, false}
              ]
 
       # Not at a public game, nor while the slot drains.
@@ -1886,16 +1718,16 @@ defmodule Website45sV3.Game.GameControllerTest do
                nil
     end
 
-    test "the next game seats the order chosen; a claim and a new bot go with their seats" do
+    test "the next game seats the order chosen; a newcomer and a new bot go with their seats" do
       {pid, table_id, [{_, starter}, {_, second}, {_, quitter}, _bot]} = start_linked_table()
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{starter}")
       {_, late} = latecomer("Late")
 
-      # Late claims the seat the bot plays, which is the place the starter
-      # then moves to: Late follows that seat to the starter's old place.
-      assert :ok = claim_from_link(pid, 3, {"Late", late})
+      # Late takes the bot's seat, which is the place the starter then
+      # moves to: Late follows that seat to the starter's old place.
+      assert {:ok, _name} = GameController.take_seat(pid, 3, {"Late", late})
       finish_game(pid, %{team1: 2, team2: 1})
-      join_presence(pid, [starter])
+      join_presence(pid, [starter, late])
       send(pid, {:abandon_game, quitter})
       send(pid, {:swap_seat, starter, 3})
       send(pid, {:swap_seat, starter, 1})
@@ -1904,24 +1736,20 @@ defmodule Website45sV3.Game.GameControllerTest do
       # The view names who will sit where.
       view = GameController.player_view(GameController.get_game_state(pid), starter)
 
-      assert Enum.map(view.next_seats, &{&1.name, &1.bot, &1.joining}) == [
-               {"Bot1", false, "Late"},
-               {"Player1", false, nil},
-               {"Bot2", true, nil},
-               {"Player2", false, nil}
+      assert Enum.map(view.next_seats, &{&1.name, &1.bot}) == [
+               {"Late", false},
+               {"Player1", false},
+               {"Bot1", true},
+               {"Player2", false}
              ]
 
-      # The link still shows this game's seats, and a claim names one of them.
-      assert Enum.map(GameController.table(pid).seats, & &1.name) ==
-               ["Player1", "Player2", "Player3", "Bot1"]
-
       send(pid, {:next_game, starter})
+      send(pid, {:next_game, late})
       {_name, state} = next_game_of(starter)
 
       assert [^late, ^starter, "bot_" <> _ = new_bot, ^second] = state.player_ids
-      assert state.player_map[new_bot] == "Bot2"
+      assert state.player_map[new_bot] == "Bot1"
       assert state.table_id == table_id
-      # Late partners the player who left's bot; the partners changed.
       assert state.tally == %{team1: 0, team2: 0}
     end
 

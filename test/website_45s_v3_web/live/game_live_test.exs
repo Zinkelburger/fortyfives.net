@@ -4,6 +4,7 @@ defmodule Website45sV3Web.GameLiveTest do
   use Website45sV3Web.ConnCase, async: false
 
   import Phoenix.LiveViewTest
+  import Ecto.Query, only: [from: 2]
 
   alias Ecto.Adapters.SQL.Sandbox
   alias Website45sV3.Game.ActiveGames
@@ -917,39 +918,21 @@ defmodule Website45sV3Web.GameLiveTest do
       refute has_element?(view, "#next-game-button")
     end
 
-    test "a finished private table shows who sits down for its next game", %{conn: conn} do
-      user = unique("table_user_")
-      {game_name, pid} = start_game(user)
-      table = %{id: Ecto.UUID.generate()}
-      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", table})
-      :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
-
-      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      refute render(view) =~ "next game"
-
-      # Cat left the table; Mary opened its link and took the seat.
-      cat = Enum.at(GameController.get_game_state(pid).player_ids, 3)
-      send(pid, {:abandon_game, cat})
-      :ok = GameController.claim_seat(pid, 3, {"Mary", unique("late_")})
-
-      pairs = view |> element(".next-pairs") |> render()
-      assert pairs =~ "Mary"
-      assert pairs =~ "next game"
-      refute pairs =~ "Cat"
-    end
-
-    test "the Scores dialog says who sits down for the next game", %{conn: conn} do
+    test "a newcomer who takes a seat at a finished table is at it for everyone",
+         %{conn: conn} do
       user = unique("table_user_")
       {game_name, pid} = start_game(user)
       finish_private_table(pid, %{id: Ecto.UUID.generate()})
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
 
+      # Cat left the table; Mary opened its link and took the seat.
       cat = Enum.at(GameController.get_game_state(pid).player_ids, 3)
       send(pid, {:abandon_game, cat})
-      :ok = GameController.claim_seat(pid, 3, {"Mary", unique("late_")})
-      view |> element("#open-scores") |> render_click()
+      {:ok, ^game_name} = GameController.take_seat(pid, 3, {"Mary", unique("late_")})
 
-      assert view |> element("#scores-table-joining") |> render() =~ "Next game: Mary for Cat"
+      view |> element("#partners-button") |> render_click()
+      assert has_element?(view, "#partner-option-3 .partner-pair", "You and Mary")
+      refute render(view) =~ "Cat"
     end
 
     test "Partners is offered only at a private table waiting for its next game",
@@ -1059,6 +1042,43 @@ defmodule Website45sV3Web.GameLiveTest do
       view |> element("#next-game-button") |> render_click()
       GameController.get_game_state(pid)
       assert has_element?(ann_view, ".next-pairs .player-card-ready", "Me")
+      ann_view |> element("#next-game-button") |> render_click()
+      {"/game/" <> next, _flash} = assert_redirect(view)
+      on_exit(fn -> kill_game(next) end)
+    end
+
+    test "the Partners choice names who else changed it", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      ann = Enum.at(GameController.get_game_state(pid).player_ids, 1)
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
+
+      # Ann pairs with the player; their dialog names her.
+      ann_view |> element("#partners-button") |> render_click()
+      ann_view |> element("#partner-option-0") |> render_click()
+      GameController.get_game_state(pid)
+      refute has_element?(ann_view, "#partners-changed-by")
+      view |> element("#partners-button") |> render_click()
+      assert view |> element("#partners-changed-by") |> render() =~ "Changed by Ann"
+
+      events =
+        Website45sV3.Repo.all(
+          from(e in Website45sV3.Analytics.SiteEvent,
+            where: e.player_id == ^ann,
+            select: e.name
+          )
+        )
+
+      assert "partners_opened" in events
+      assert "partners_changed" in events
+
+      # Both players at the table tap Next game; the second tap starts it.
+      render_click(view, "close_game_dialog")
+      view |> element("#next-game-button") |> render_click()
       ann_view |> element("#next-game-button") |> render_click()
       {"/game/" <> next, _flash} = assert_redirect(view)
       on_exit(fn -> kill_game(next) end)

@@ -58,16 +58,30 @@ defmodule Website45sV3Web.GameLive do
     else
       # Not seated (or abandoned), or the game is gone: back to the lobby,
       # unless their table has moved on to its next game without this page.
+      # A private table's own link shows its open seats instead: someone
+      # may have taken theirs while their page was away.
       _ ->
-        case ActiveGames.find_game(user_id) do
-          game when is_binary(game) and game != game_id ->
+        case {ActiveGames.find_game(user_id), table_link(game_id)} do
+          {game, _table_id} when is_binary(game) and game != game_id ->
             {:ok, redirect(socket, to: ~p"/game/#{game}")}
+
+          {_game, table_id} when is_binary(table_id) ->
+            {:ok, redirect(socket, to: ~p"/play/private/#{table_id}")}
 
           _ ->
             Logger.info("User #{user_id} cannot join game #{game_id}, redirecting to /play")
             {:ok, redirect(socket, to: ~p"/play")}
         end
     end
+  end
+
+  defp table_link(game_id) do
+    case Registry.lookup(Website45sV3.Registry, game_id) do
+      [{pid, _}] -> GameController.table_id(pid)
+      _ -> nil
+    end
+  catch
+    :exit, _ -> nil
   end
 
   # Subscribes (and tracks presence) before the state used for the first
@@ -305,21 +319,38 @@ defmodule Website45sV3Web.GameLive do
 
   def handle_event("close_game_dialog", _params, socket) do
     {:noreply,
-     assign(socket, overlay_visible: false, rules_visible: false, partners_visible: false)}
+     socket
+     |> assign(overlay_visible: false, rules_visible: false, partners_visible: false)
+     |> sync_partners_open(socket)}
   end
 
   # Trades places with whoever is at `position` in the next game's seats.
+  # `overwrote`: another player had changed them in the last 3 seconds.
   def handle_event("swap_seat", %{"position" => position}, socket)
       when position in ["0", "1", "2", "3"] do
     %{game_id: game_id, user_id: user_id} = socket.assigns
 
-    if RateLimiter.check_seat_move(user_id) == :ok,
-      do: GameController.swap_seat(game_id, user_id, String.to_integer(position))
+    if RateLimiter.check_seat_move(user_id) == :ok do
+      GameController.swap_seat(game_id, user_id, String.to_integer(position))
+
+      overwrote =
+        case socket.assigns.game_state[:partners_changed] do
+          %{by: by, at: at} when by != user_id -> System.system_time(:millisecond) - at < 3_000
+          _ -> false
+        end
+
+      SiteTracking.track(socket, "partners_changed", %{game_name: game_id, overwrote: overwrote})
+    end
 
     {:noreply, socket}
   end
 
   def handle_event("swap_seat", _params, socket), do: {:noreply, socket}
+
+  def handle_event("link_copied", _params, socket) do
+    SiteTracking.track(socket, "link_copied", %{game_name: socket.assigns.game_id})
+    {:noreply, socket}
+  end
 
   # A submit is dispatched asynchronously. Fetching from the same process
   # after it gives the browser the authoritative result, including rejection.
@@ -357,6 +388,11 @@ defmodule Website45sV3Web.GameLive do
   # redirect to it may still be on its way when the old game is gone.
   def handle_event("next_game", _params, socket) do
     %{game_id: game_id, user_id: user_id} = socket.assigns
+
+    SiteTracking.track(socket, "next_game", %{
+      game_name: game_id,
+      partners_changed: socket.assigns.game_state[:partners_changed] != nil
+    })
 
     case GameController.dispatch(game_id, {:next_game, user_id}) do
       :ok ->
@@ -424,11 +460,21 @@ defmodule Website45sV3Web.GameLive do
   defp show_dialog(socket, key) do
     shown = !socket.assigns[key]
 
-    assign(socket,
+    socket
+    |> assign(
       overlay_visible: key == :overlay_visible and shown,
       rules_visible: key == :rules_visible and shown,
       partners_visible: key == :partners_visible and shown
     )
+    |> sync_partners_open(socket)
+  end
+
+  # Counts each opening of Partners (`partners_opened`).
+  defp sync_partners_open(socket, before) do
+    if socket.assigns.partners_visible and not before.assigns.partners_visible,
+      do: SiteTracking.track(socket, "partners_opened", %{game_name: socket.assigns.game_id})
+
+    socket
   end
 
   # No longer than the longest card, `"13_diamonds"`.
@@ -737,7 +783,7 @@ defmodule Website45sV3Web.GameLive do
               <RulesComponents.quick_rules />
             <% else %>
               <%= if @partners do %>
-                <.partner_options seats={@partners} />
+                <.partner_options seats={@partners} changed_by={changed_by(@game_state, @user_id)} />
               <% else %>
                 {render_scoring(Map.put(assigns, :in_dialog, true))}
               <% end %>
@@ -883,7 +929,7 @@ defmodule Website45sV3Web.GameLive do
               seat.ready && "player-card-ready"
             ]}
           >
-            <p>{seat.joining || seat.name}</p>
+            <p>{seat.name}</p>
             <p :if={pair_note(seat)} class="player-card-note">{pair_note(seat)}</p>
           </div>
         </div>
@@ -896,12 +942,18 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
-  defp pair_note(%{joining: name}) when is_binary(name), do: "next game"
+  # Who else last changed the next game's partners, for the Partners choice.
+  defp changed_by(%{partners_changed: %{by: by, name: name}}, user_id) when by != user_id,
+    do: name
+
+  defp changed_by(_game_state, _user_id), do: nil
+
   defp pair_note(%{ready: true}), do: "✓ ready"
   defp pair_note(%{away: true}), do: "away"
   defp pair_note(_seat), do: nil
 
   attr :seats, :list, required: true
+  attr :changed_by, :string, default: nil
 
   # Four players pair up three ways, and each is one choice here: the
   # viewer's partner on the first line, the pair they would play on the
@@ -921,8 +973,8 @@ defmodule Website45sV3Web.GameLive do
       for {seat, position} <- others do
         %{
           seat: seat.seat,
-          partner: seat.joining || seat.name,
-          against: for({other, at} <- others, at != position, do: other.joining || other.name),
+          partner: seat.name,
+          against: for({other, at} <- others, at != position, do: other.name),
           chosen: position == rem(mine + 2, 4),
           move_to: rem(position + 2, 4)
         }
@@ -947,6 +999,9 @@ defmodule Website45sV3Web.GameLive do
         <span class="partner-mark" aria-hidden="true">✓</span>
       </button>
     </div>
+    <p :if={@changed_by} id="partners-changed-by" class="table-tally">
+      Changed by {@changed_by}
+    </p>
     """
   end
 
@@ -1578,7 +1633,6 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:rematch, assigns.game_state[:rematch_id] != nil)
       |> assign(:table_open, assigns.game_state[:table_open] == true)
       |> assign(:games, games_won(assigns, teams))
-      |> assign(:joining, assigns.game_state[:joining] || [])
       |> assign(:pairs, next_seats(assigns))
       |> assign(:ready, assigns.game_state[:ready] == true)
       |> assign(:partners_changed, recent_partner_change(assigns.game_state))
@@ -1636,9 +1690,6 @@ defmodule Website45sV3Web.GameLive do
       >
         Games: You <strong>{elem(@games, 0)}</strong> · Them <strong>{elem(@games, 1)}</strong>
       </p>
-      <p :if={@joining != [] && @in_dialog} id="scores-table-joining" class="table-tally">
-        Next game: {Enum.map_join(@joining, ", ", &"#{&1.name} for #{&1.seat}")}
-      </p>
       <.next_pairs
         :if={@pairs && not @in_dialog}
         seats={@pairs}
@@ -1653,6 +1704,7 @@ defmodule Website45sV3Web.GameLive do
         phx-hook="CopyPageLink"
         phx-update="ignore"
         data-url={url(~p"/play/private/#{@table_id}")}
+        data-track="link_copied"
       >Copy table link</button>
       <p :if={@seconds} class="game-hint">
         {if @game_state.phase == :final_scoring, do: "Leaving in", else: "Next hand in"}

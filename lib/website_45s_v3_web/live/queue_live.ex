@@ -5,7 +5,7 @@ defmodule Website45sV3Web.QueueLive do
   `/play` shows the public matchmaking queue (plus a "Play a Friend" tab for
   creating private lobbies) and `/play/private/:id` shows one private lobby.
   Once the lobby's table is playing, the same link shows the table: someone
-  who comes late takes a bot's seat there for its next game (see
+  who comes late takes an open seat there and plays at once (see
   `GameController.table/1`).
   Queue membership is owned by `QueueStarter` / `PrivateQueueManager`. The
   public queue's seats are drawn from the line-up `QueueStarter` broadcasts;
@@ -318,37 +318,20 @@ defmodule Website45sV3Web.QueueLive do
     :exit, _ -> nil
   end
 
-  # The table's seats in the shape the lobby's are drawn from: an open seat
-  # nobody has claimed is `nil`.
+  # The table's seats in the shape the lobby's are drawn from: an open
+  # seat is `nil`.
   defp put_table(socket, table) do
     seating =
       Enum.map(table.seats, fn
-        %{next: {name, id}} -> %{id: id, name: name, away: false, note: "next game"}
         %{open: true} -> nil
         %{name: name} -> %{id: nil, name: name, away: false}
       end)
 
-    socket |> assign(table: table, seating: seating) |> wait_at_table()
+    assign(socket, table: table, seating: seating)
   end
 
   defp claimed_seat?(%{assigns: %{seating: seating, user_id: user_id}}),
     do: Enum.any?(seating, &(&1 && &1.id == user_id))
-
-  # A claimed seat is kept while a page of its player is open on the
-  # table's link (see `GameController`'s `claim_grace`). Any page that shows
-  # the claim waits there, whichever tab made it, and one whose claim is
-  # gone no longer does.
-  defp wait_at_table(socket) do
-    topic = GameController.table_topic(socket.assigns.private_id)
-
-    cond do
-      not connected?(socket) -> :ok
-      claimed_seat?(socket) -> Presence.track(self(), topic, socket.assigns.user_id, %{})
-      true -> Presence.untrack(self(), topic, socket.assigns.user_id)
-    end
-
-    socket
-  end
 
   # Reads the table again after `:table_changed`. The next game takes the
   # link over a moment after the last one lets go of it; a table that has
@@ -498,8 +481,8 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
-  # A bot's seat at a table that is playing: the player has it from the
-  # next game on.
+  # An open seat at a table that is playing: the player takes it and goes
+  # to the game, in the middle of a hand if need be.
   def handle_event("sit", %{"seat" => seat}, %{assigns: %{table: %{pid: pid}}} = socket)
       when seat in ~w(0 1 2 3) do
     %{user_id: user_id, display_name: display_name, client_ip: client_ip} = socket.assigns
@@ -521,15 +504,14 @@ defmodule Website45sV3Web.QueueLive do
          )}
 
       true ->
-        case claim_seat(pid, String.to_integer(seat), {display_name, user_id}) do
-          :ok ->
+        case take_seat(pid, String.to_integer(seat), {display_name, user_id}) do
+          {:ok, game_name} ->
             SiteTracking.track(socket, "queue_join", %{data: %{queue: "private", table: true}})
+            {:noreply, push_navigate(socket, to: ~p"/game/#{game_name}")}
 
           _refused ->
-            :ok
+            {:noreply, refresh_table(socket)}
         end
-
-        {:noreply, refresh_table(socket)}
     end
   end
 
@@ -579,17 +561,6 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   def handle_event("swap_partners", _params, socket), do: {:noreply, socket}
-
-  def handle_event("leave", _params, %{assigns: %{table: %{pid: pid} = table}} = socket) do
-    # The table can start its next game while this waits on it, with the
-    # player dealt in: `rematch` finds that seat and gives it up.
-    if unclaim_seat(pid, socket.assigns.user_id) == :gone,
-      do: GameController.leave(table.game, socket.assigns.user_id, table.rematch)
-
-    topic = GameController.table_topic(socket.assigns.private_id)
-    Presence.untrack(self(), topic, socket.assigns.user_id)
-    {:noreply, refresh_table(socket)}
-  end
 
   def handle_event("leave", _params, socket) do
     {:noreply, leave(socket)}
@@ -756,13 +727,9 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   # A table that is playing stays on its slot; so does the page watching
-  # it. It plays no next game here, so a seat claimed for one is given up,
-  # and once it closes the page follows its players to their lobby on the
-  # live slot.
+  # it. Its seats are no longer open, and once it closes the page follows
+  # its players to their lobby on the live slot.
   def handle_info(:slot_draining, %{assigns: %{table: %{pid: pid}}} = socket) do
-    %{private_id: private_id, user_id: user_id} = socket.assigns
-    unclaim_seat(pid, user_id)
-    Presence.untrack(self(), GameController.table_topic(private_id), user_id)
     {:noreply, socket |> assign(table_lobby: table_lobby(pid)) |> refresh_table()}
   end
 
@@ -913,16 +880,10 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   # The table's game can end between reading it and asking it.
-  defp claim_seat(pid, seat, player) do
-    GameController.claim_seat(pid, seat, player)
+  defp take_seat(pid, seat, player) do
+    GameController.take_seat(pid, seat, player)
   catch
     :exit, _ -> {:error, :table_closed}
-  end
-
-  defp unclaim_seat(pid, user_id) do
-    GameController.unclaim_seat(pid, user_id)
-  catch
-    :exit, _ -> :gone
   end
 
   # The lobby the table's players gather in again (`rematch_id`).
@@ -1665,8 +1626,6 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   def render(%{live_action: :private_game, table: %{}} = assigns) do
-    assigns = assign(assigns, :claimed, claimed_seat?(%{assigns: assigns}))
-
     ~H"""
     <div id="queue-root" class="queue-page">
       <.lobby_head title="Private Game" {name_assigns(assigns)} />
@@ -1675,19 +1634,9 @@ defmodule Website45sV3Web.QueueLive do
       <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
 
       <ActiveGame.card :if={@active_game} game={@active_game} />
-      <p :if={!@claimed && !@active_game && !Enum.member?(@seating, nil)} class="queue-status">
+      <p :if={!@active_game && !Enum.member?(@seating, nil)} class="queue-status">
         Table full
       </p>
-      <div :if={@claimed} class="queue-actions queue-actions-single">
-        <button
-          id="leave-queue-button"
-          type="button"
-          phx-click="leave"
-          class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 red-button"
-        >
-          Leave
-        </button>
-      </div>
     </div>
     """
   end

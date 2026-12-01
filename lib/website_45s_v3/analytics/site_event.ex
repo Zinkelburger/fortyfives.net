@@ -9,11 +9,17 @@ defmodule Website45sV3.Analytics.SiteEvent do
   `"private_created"`, `"game_view"`, `"abandon"`, and `"refused"`: the
   lobby turned down a create, join or bot (`data` has `action` and
   `reason`). Events from a private lobby carry its tag in `data.lobby`.
+  At a finished private table (`data.game_name`): `"partners_opened"`,
+  `"partners_changed"` (`overwrote`: another player had changed the
+  pairing in the 3 seconds before), `"next_game"` (`partners_changed`:
+  the pairing was changed at this table since the game ended), and
+  `"link_copied"`.
   """
   use Ecto.Schema
   import Ecto.Changeset
 
-  @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused)
+  @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused
+             partners_opened partners_changed next_game link_copied)
 
   schema "site_events" do
     field :visitor_id, :string

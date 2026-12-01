@@ -378,26 +378,25 @@ class MobileCheck:
         return partner
 
     def latecomer(self, stayed):
-        """Someone opens the table's link and takes the open seat for its next game."""
+        """Someone opens the table's link and takes the open seat at once."""
         late = get_driver()
         self.drivers.append(late)
         self.viewport(late)
         late.get(self.lobby)
         self.wait(lambda: live_socket_connected(late))
         self.click(late, 'button.seat-open')
-        self.wait(lambda: bool(late.find_elements(By.ID, 'leave-queue-button')))
-        self.wait(lambda: 'next game' in stayed.find_element(By.CSS_SELECTOR, '.next-pairs').text)
-        self.matrix(stayed, 'final-scoring-joining')
-        print('PASS latecomer shown at the final scores', flush=True)
+        self.wait(lambda: late.current_url == stayed.current_url)
+        self.wait(lambda: bool(late.find_elements(By.ID, 'next-game-button')))
+        self.matrix(late, 'final-scoring-latecomer')
+        print('PASS latecomer seated at the final scores', flush=True)
+        return late
 
     def next_game(self, stayed):
         """The players still at the finished table go on to its next game together."""
         finished = stayed[0].current_url
-        # The latecomer's line stays at the final scores through the trade of
-        # partners that follows, which checks the two lines together.
-        self.latecomer(stayed[0])
+        late = self.latecomer(stayed[0])
         partner = self.partners(stayed[0])
-        assert 'next game' in stayed[0].find_element(By.CSS_SELECTOR, '.next-pairs').text
+        stayed = stayed + [late]
         # Everyone at the table taps Next game; the last tap starts it.
         for d in stayed[:-1]:
             self.click(d, '#next-game-button')

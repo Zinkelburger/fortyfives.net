@@ -14,8 +14,8 @@ backgrounded browser within seconds.
      and is shown as their partner.
   6. That table fills while its creator is away; reopening the link takes
      the creator straight into the game.
-  7. A latecomer opens the link of the table, now playing, and takes a
-     bot's seat for its next game.
+  7. A latecomer opens the link of the table, now playing, takes a bot's
+     seat and lands in the game at once.
 
 Usage: CHROMEDRIVER=... python python/private_table_check.py --url http://localhost:4010
 """
@@ -199,12 +199,7 @@ def run(url: str, out: Path):
             str(pairs(late)),
         )
         tap(late, "#seat-1")
-        until(late, lambda d: present(d, "#leave-queue-button"), "the latecomer's seat")
-        check(
-            "the latecomer has a bot's seat for the next game",
-            pairs(late) == [["Anonymous1", "Anonymous2"], ["Anonymous3", "Open"]],
-            str(pairs(late)),
-        )
+        check("the latecomer plays in the game at once", in_game(late) == game, late.current_url)
         late.save_screenshot(str(out / "7-latecomer.png"))
     finally:
         for driver in drivers:

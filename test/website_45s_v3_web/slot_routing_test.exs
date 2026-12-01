@@ -246,7 +246,7 @@ defmodule Website45sV3Web.SlotRoutingTest do
 
       {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play?#{[h: token]}")
 
-      assert render(view) =~ "You are in the queue"
+      assert render(view) =~ ~s(id="leave-queue-button")
       QueueStarter.release_player(user)
     end
 

@@ -225,14 +225,14 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:ok, tab_a, _html} = conn |> anon_conn(user) |> live(~p"/play")
       {:ok, tab_b, _html} = conn |> anon_conn(user) |> live(~p"/play")
 
-      assert render_click(tab_a, "join") =~ "You are in the queue"
+      assert render_click(tab_a, "join") =~ ~s(id="leave-queue-button")
       assert QueueStarter.player_count() == 1
 
       close_tab(tab_b)
 
       assert QueueStarter.player_count() == 1
       wait_until(fn -> length(queue_metas("queue", user)) == 1 end)
-      assert render(tab_a) =~ "You are in the queue"
+      assert render(tab_a) =~ ~s(id="leave-queue-button")
 
       close_tab(tab_a)
       wait_until(fn -> QueueStarter.player_count() == 0 end)
@@ -246,7 +246,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       render_click(tab_a, "join")
 
       wait_until(fn -> has_element?(tab_b, "#leave-queue-button") end)
-      assert render(tab_b) =~ "You are in the queue"
+      assert render(tab_b) =~ ~s(id="leave-queue-button")
       assert seat_names(render(tab_b)) == ["You", "Open", "Open", "Open"]
 
       # The other tab holds the place too: closing the first keeps it.
@@ -298,13 +298,13 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:ok, tab_a, _html} = conn |> anon_conn(user) |> live(path)
       {:ok, tab_b, _html} = conn |> anon_conn(user) |> live(path)
 
-      assert render_click(tab_a, "join") =~ "You are in the game lobby"
+      assert render_click(tab_a, "join") =~ ~s(id="leave-queue-button")
       assert [{_name, ^user}] = PrivateQueueManager.queue_players(private_id)
 
       close_tab(tab_b)
 
       assert [{_name, ^user}] = PrivateQueueManager.queue_players(private_id)
-      assert render(tab_a) =~ "You are in the game lobby"
+      assert render(tab_a) =~ ~s(id="leave-queue-button")
 
       close_tab(tab_a)
       wait_until(fn -> PrivateQueueManager.queue_players(private_id) == [] end)
@@ -340,9 +340,9 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       assert QueueStarter.player_count() == 0
       assert holders_of(user) == 0
-      assert html =~ "You are not in the queue"
+      assert html =~ ~s(id="join-queue-button")
       wait_until(fn -> has_element?(tab_b, "#join-queue-button") end)
-      assert render(tab_b) =~ "You are not in the queue"
+      assert render(tab_b) =~ ~s(id="join-queue-button")
       refute has_element?(tab_b, ".seat-mine")
       wait_until(fn -> queue_metas("queue", user) == [] end)
 
@@ -361,7 +361,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       # A phone's socket dropped; the server has not noticed yet, so the
       # old page still holds the place when the reconnected one mounts.
       {:ok, now, html} = conn |> anon_conn(user) |> live(~p"/play")
-      assert html =~ "You are in the queue"
+      assert html =~ ~s(id="leave-queue-button")
       assert has_element?(now, "#leave-queue-button")
       assert holders_of(user) == 2
 
@@ -440,16 +440,16 @@ defmodule Website45sV3Web.QueueLiveTest do
       render_click(first, "join")
 
       # The static render, before any socket.
-      assert conn |> get(~p"/play") |> html_response(200) =~ "You are in the queue"
+      assert conn |> get(~p"/play") |> html_response(200) =~ ~s(id="leave-queue-button")
 
       {:ok, second, html} = live(conn, ~p"/play")
-      assert html =~ "You are in the queue"
+      assert html =~ ~s(id="leave-queue-button")
       assert seat_names(html) == ["You", "Open", "Open", "Open"]
       assert has_element?(second, "#leave-queue-button")
 
       close_tab(first)
       assert QueueStarter.player_count() == 1
-      assert render(second) =~ "You are in the queue"
+      assert render(second) =~ ~s(id="leave-queue-button")
 
       close_tab(second)
       wait_until(fn -> QueueStarter.player_count() == 0 end)
@@ -459,7 +459,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       user = unique("qlt_user_")
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/play")
 
-      assert html =~ "You are not in the queue"
+      assert html =~ ~s(id="join-queue-button")
       assert has_element?(view, "#join-queue-button")
       assert QueueStarter.player_count() == 0
       assert holders_of(user) == 0
@@ -530,8 +530,8 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       html = render_click(view, "leave")
 
-      assert html =~ "You are not in the queue"
-      refute html =~ "You are in the queue"
+      assert html =~ ~s(id="join-queue-button")
+      refute html =~ ~s(id="leave-queue-button")
       assert seat_names(html) == ["Open", "Open", "Open", "Open"]
       refute has_element?(view, ".seat-mine")
       assert has_element?(view, "#join-queue-button")
@@ -783,7 +783,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert_receive {:DOWN, ^ref, :process, ^game_pid, :normal}, 500
       assert ActiveGames.find_game(user) == nil
 
-      assert render_click(view, "join") =~ "You are in the queue"
+      assert render_click(view, "join") =~ ~s(id="leave-queue-button")
     end
 
     test "an abandoned player cannot re-enter the game", %{conn: conn} do
@@ -910,7 +910,7 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       {:ok, lobby, html} = live(conn, path)
 
-      assert html =~ "You are in the game lobby"
+      assert html =~ ~s(id="leave-queue-button")
       assert has_element?(lobby, "#leave-queue-button")
       assert player_cards(html) == ["Anonymous"]
       assert [%{display_name: "Anonymous"}] = queue_metas("private_queue:#{private_id}", user)
@@ -937,7 +937,7 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       {:ok, back, html} = conn |> anon_conn(user) |> live(path)
 
-      assert html =~ "You are in the game lobby"
+      assert html =~ ~s(id="leave-queue-button")
       assert has_element?(back, "#leave-queue-button")
       assert [{_name, ^user}] = PrivateQueueManager.queue_players(private_id)
       wait_until(fn -> match?([%{display_name: "Anonymous"}], queue_metas(topic, user)) end)
@@ -1573,7 +1573,7 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play/private/#{private_id}")
 
-      assert render_click(view, "request_bot") =~ "You are in the game lobby"
+      assert render_click(view, "request_bot") =~ ~s(id="leave-queue-button")
       assert [{_name, ^user}, {"Bot1", _bot}] = PrivateQueueManager.queue_players(private_id)
       assert has_element?(view, "#leave-queue-button")
     end

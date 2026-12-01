@@ -1488,8 +1488,6 @@ defmodule Website45sV3Web.QueueLive do
   attr :active_game, :any, required: true
   attr :join_label, :string, required: true
   attr :leave_label, :string, required: true
-  attr :waiting_message, :string, required: true
-  attr :out_message, :string, default: nil
   attr :seats, :integer, required: true
   attr :bot_hint, :boolean, default: false
 
@@ -1505,9 +1503,6 @@ defmodule Website45sV3Web.QueueLive do
   # (no connection) leaves it looking pending (`app.css`).
   defp queue_actions(assigns) do
     ~H"""
-    <p :if={@in_queue or @out_message} id="queue-status" class="queue-status">
-      {if @in_queue, do: @waiting_message, else: @out_message}
-    </p>
     <div class="queue-actions">
       <button
         :if={!@in_queue}
@@ -1660,7 +1655,6 @@ defmodule Website45sV3Web.QueueLive do
         active_game={@active_game}
         join_label="Join Private Game"
         leave_label="Leave"
-        waiting_message="You are in the game lobby"
         seats={map_size(@queue)}
       />
     </div>
@@ -1697,8 +1691,6 @@ defmodule Website45sV3Web.QueueLive do
           active_game={@active_game}
           join_label="Join Queue"
           leave_label="Leave Queue"
-          waiting_message="You are in the queue"
-          out_message="You are not in the queue"
           seats={min(length(@players), 4)}
           bot_hint={@bot_hint}
         />

@@ -56,8 +56,10 @@ config :phoenix, :plug_init_mode, :runtime
 
 # Tests tap Pause and Resume back to back (game_live_test.exs).
 config :website_45s_v3, :pause_double_tap_ms, 0
-# Tests swap partners back to back; the cooldown has its own tests.
-config :website_45s_v3, :partner_swap_ms, 0
+# A full lobby starts its game at once; the countdown and Ready have their
+# own tests (queue_test.exs).
+config :website_45s_v3, :queue_start_countdown_ms, 0
+config :website_45s_v3, :private_lobby_ready, false
 
 # The suite adds far more bots from loopback than one visitor could; the
 # per-network bot budget has its own tests in rate_limiter_test.exs.

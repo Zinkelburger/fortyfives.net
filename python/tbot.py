@@ -306,8 +306,20 @@ class PhxWeb:
         )
         self.log("Joined the queue.")
 
+    def ready_or_in_game(self) -> bool:
+        """A full lobby starts once everyone has tapped Ready: tap it."""
+        if self.in_game():
+            return True
+        for button in self.driver.find_elements(By.ID, "ready-button"):
+            try:
+                if button.get_attribute("aria-pressed") == "false":
+                    button.click()
+            except WebDriverException:
+                pass
+        return False
+
     def wait_for_game(self) -> None:
-        self.wait_until(self.in_game, MATCH_TIMEOUT, "matchmaking redirect")
+        self.wait_until(self.ready_or_in_game, MATCH_TIMEOUT, "matchmaking redirect")
         self.wait_until(
             lambda: len(self.driver.find_elements(By.ID, "game-container")) == 1,
             ACTION_TIMEOUT,
@@ -360,8 +372,8 @@ class PhxWeb:
         # One bot per click; the 4th seat starts the game. Each bot costs
         # per-network budget, so only click again once the last one is seated.
         for _ in range(4):
-            if self.in_game():
-                return
+            if self.in_game() or self.player_cards() >= 4:
+                break
             seated = self.player_cards()
             self.click_until(
                 "add-bot-button",
@@ -369,7 +381,7 @@ class PhxWeb:
                 "a bot to take a seat",
                 ack_timeout=ACTION_TIMEOUT,
             )
-        self.wait_until(self.in_game, ACTION_TIMEOUT, "game start after adding bots")
+        self.wait_until(self.ready_or_in_game, ACTION_TIMEOUT, "game start after adding bots")
 
     def enter_game(self) -> None:
         if self.scenario == "public":

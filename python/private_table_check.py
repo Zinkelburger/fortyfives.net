@@ -161,6 +161,9 @@ def run(url: str, out: Path):
         check("a player who has not joined sees Join and Add a bot", present(third, "#join-queue-button"))
         tap(third, "#add-bot-button")
 
+        # A full table starts once everyone at it has tapped Ready.
+        for d in (creator, friend, third):
+            tap(d, "#ready-button")
         games = {in_game(d) for d in (creator, friend, third)}
         check("Add a bot seated its player and the game has all three", len(games) == 1, str(games))
         third.save_screenshot(str(out / "4-game.png"))
@@ -184,6 +187,8 @@ def run(url: str, out: Path):
         tap(friend2, "#add-bot-button")
         until(friend2, lambda d: "/game/" in d.current_url or seats(d) == "3/4", "the first bot")
         tap(friend2, "#add-bot-button")
+        # The creator is away, so the friend's Ready is everyone's.
+        tap(friend2, "#ready-button")
         game = in_game(friend2)
 
         creator2.get(link2)

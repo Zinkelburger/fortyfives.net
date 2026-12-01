@@ -172,6 +172,9 @@ class MobileCheck:
             if i > 0:
                 self.click(d, '#join-queue-button')
             self.wait(lambda: '/game/' in d.current_url or bool(d.find_elements(By.ID, 'leave-queue-button')))
+        # The full table starts once everyone has tapped Ready.
+        for d in self.drivers:
+            self.click(d, '#ready-button')
         for d in self.drivers:
             self.wait(lambda: '/game/' in d.current_url and self.state(d).get('phase'))
 

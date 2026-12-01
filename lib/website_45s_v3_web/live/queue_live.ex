@@ -77,6 +77,8 @@ defmodule Website45sV3Web.QueueLive do
         players: [],
         queue_seats: [nil, nil, nil, nil],
         queue_version: 0,
+        queue_start: %{ready: [], ends_at: nil},
+        start_version: 0,
         queue_joined_at: nil,
         bot_hint: false,
         bot_hint_timer: nil,
@@ -130,12 +132,14 @@ defmodule Website45sV3Web.QueueLive do
       in_queue = queued_in?(players, socket.assigns.user_id)
 
       {:ok,
-       assign(socket,
+       socket
+       |> assign(
          players: players,
          queue_seats: seats,
          queue_version: version,
          in_queue: in_queue
-       )}
+       )
+       |> read_start()}
     end
   end
 
@@ -146,10 +150,10 @@ defmodule Website45sV3Web.QueueLive do
 
     case QueueStarter.hold_if_queued(user_id, on_drop: departure_recorder(socket)) do
       {:queued, version, players, seats} ->
-        socket |> put_lineup(version, players, seats) |> now_queued()
+        socket |> put_lineup(version, players, seats) |> read_start() |> now_queued()
 
       {:not_queued, version, players, seats} ->
-        socket |> put_lineup(version, players, seats) |> now_out()
+        socket |> put_lineup(version, players, seats) |> read_start() |> now_out()
     end
   end
 
@@ -177,8 +181,21 @@ defmodule Website45sV3Web.QueueLive do
 
   defp read_players(socket) do
     {version, players, seats} = QueueStarter.lineup()
-    put_lineup(socket, version, players, seats)
+    socket |> put_lineup(version, players, seats) |> read_start()
   end
+
+  # Who has tapped Ready at the public queue's full table, and its countdown.
+  defp read_start(socket) do
+    {version, start} = QueueStarter.start()
+    put_start(socket, version, start)
+  end
+
+  defp put_start(%{assigns: %{start_version: seen}} = socket, version, _start)
+       when version < seen,
+       do: socket
+
+  defp put_start(socket, version, start),
+    do: assign(socket, queue_start: start, start_version: version)
 
   defp put_lineup(socket, version, players, seats),
     do: assign(socket, players: players, queue_seats: seats, queue_version: version)
@@ -562,6 +579,28 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_event("swap_partners", _params, socket), do: {:noreply, socket}
 
+  # Ready at a full table, and a second tap takes it back.
+  def handle_event(event, _params, %{assigns: %{in_queue: true}} = socket)
+      when event in ~w(ready not_ready) do
+    ready? = event == "ready"
+
+    case socket.assigns do
+      %{table: %{}} ->
+        {:noreply, socket}
+
+      %{private_id: id} when is_binary(id) ->
+        PrivateQueueManager.ready(id, socket.assigns.user_id, ready?)
+        {:noreply, read_seating(socket)}
+
+      _public ->
+        QueueStarter.ready(socket.assigns.user_id, ready?)
+        {:noreply, read_players(socket)}
+    end
+  end
+
+  def handle_event(event, _params, socket) when event in ~w(ready not_ready),
+    do: {:noreply, socket}
+
   def handle_event("leave", _params, socket) do
     {:noreply, leave(socket)}
   end
@@ -840,6 +879,9 @@ defmodule Website45sV3Web.QueueLive do
       )
       when version <= seen,
       do: {:noreply, socket}
+
+  def handle_info({:queue_start, version, start}, socket),
+    do: {:noreply, put_start(socket, version, start)}
 
   def handle_info({:queue_players, version, players, seats}, socket) do
     socket = put_lineup(socket, version, players, seats)
@@ -1277,6 +1319,7 @@ defmodule Website45sV3Web.QueueLive do
   attr :seats, :list, required: true
   attr :user_id, :string, required: true
   attr :in_queue, :boolean, required: true
+  attr :ready, :list, default: []
   attr :id, :string, default: "queue-seats"
   attr :seat_id, :string, default: "queue-seat"
 
@@ -1292,12 +1335,17 @@ defmodule Website45sV3Web.QueueLive do
           <div
             :if={player}
             id={"#{@seat_id}-#{seat}"}
-            class={["player-card", mine?(player, @user_id, @in_queue) && "seat-mine"]}
+            class={[
+              "player-card",
+              mine?(player, @user_id, @in_queue) && "seat-mine",
+              elem(player, 1) in @ready && "player-card-ready"
+            ]}
           >
             <p :if={mine?(player, @user_id, @in_queue)}>You</p>
             <p :if={!mine?(player, @user_id, @in_queue)} title={elem(player, 0)}>
               {elem(player, 0)}
             </p>
+            <p :if={elem(player, 1) in @ready} class="player-card-note">✓ ready</p>
           </div>
           <div :if={!player} id={"#{@seat_id}-#{seat}"} class="seat-empty">Open</div>
         <% end %>
@@ -1308,6 +1356,17 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   defp mine?({_name, id}, user_id, in_queue), do: in_queue and id == user_id
+
+  defp seated_at_full_table?(seats, user_id),
+    do: Enum.all?(seats, & &1) and Enum.any?(seats, &match?({_name, ^user_id}, &1))
+
+  # Whole seconds left on the full table's countdown.
+  defp starts_in(%{ends_at: nil}), do: nil
+
+  defp starts_in(%{ends_at: ends_at}) do
+    left = ends_at - System.monotonic_time(:millisecond)
+    max(div(left + 999, 1000), 0)
+  end
 
   # The top of a lobby page: a line about the table on the left and the name
   # a player without an account goes by on the right, above the seats, then
@@ -1423,13 +1482,12 @@ defmodule Website45sV3Web.QueueLive do
             class={[
               "player-card",
               player.away && "player-card-away",
+              player[:ready] && "player-card-ready",
               player.id == @user_id && "seat-mine"
             ]}
           >
             <p>{player.name}</p>
-            <p :if={player.away || player[:note]} class="player-card-note">
-              {if player.away, do: "away", else: player.note}
-            </p>
+            <p :if={seat_note(player)} class="player-card-note">{seat_note(player)}</p>
           </div>
           <button
             :if={!player}
@@ -1450,21 +1508,23 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
-  # "vs" between the two pairs, and under it the button that changes the
-  # partners. `phx-throttle` sends one tap a second, as the queue takes.
+  defp seat_note(%{away: true}), do: "away"
+  defp seat_note(%{ready: true}), do: "✓ ready"
+  defp seat_note(player), do: player[:note]
+
+  # Between the two pairs, the button that changes the partners; it takes
+  # every tap. Until there is someone to swap with, it stands there unlit.
   attr :swap, :boolean, required: true
 
   defp seat_vs(assigns) do
     ~H"""
     <div class="seat-vs">
-      <span aria-hidden="true">vs</span>
       <button
-        :if={@swap}
         id="swap-partners"
         type="button"
         class="seat-swap"
         phx-click="swap_partners"
-        phx-throttle="1000"
+        disabled={!@swap}
         aria-label="Swap partners"
         title="Swap partners"
       >
@@ -1494,6 +1554,12 @@ defmodule Website45sV3Web.QueueLive do
   attr :out_message, :string, default: nil
   attr :seats, :integer, required: true
   attr :bot_hint, :boolean, default: false
+  # Seated at a full table: Leave keeps its spot and Ready takes "Add a
+  # bot"'s, so a tap meant for the bot that filled the table is harmless.
+  # `starts_in` is the countdown's seconds, if it is on.
+  attr :full, :boolean, default: false
+  attr :ready, :boolean, default: false
+  attr :starts_in, :integer, default: nil
 
   defp queue_actions(%{active_game: %{}} = assigns) do
     ~H"""
@@ -1505,6 +1571,47 @@ defmodule Website45sV3Web.QueueLive do
   # a tap never lands on a button that moved under it. `phx-disable-with`
   # holds the button until the server answers; a tap that cannot be sent
   # (no connection) leaves it looking pending (`app.css`).
+  defp queue_actions(%{full: true} = assigns) do
+    ~H"""
+    <p id="queue-status" class="queue-status">
+      <%= if @starts_in do %>
+        Starting in <span
+          id="queue-countdown"
+          phx-hook="ScoringCountdown"
+          data-seconds={@starts_in}
+          data-paused="false"
+        >{@starts_in}</span>s
+      <% else %>
+        {@waiting_message}
+      <% end %>
+    </p>
+    <div class="queue-actions">
+      <button
+        id="leave-queue-button"
+        type="button"
+        phx-click="leave"
+        phx-disable-with=""
+        class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 red-button queue-toggle"
+      >
+        {@leave_label}
+      </button>
+      <button
+        id="ready-button"
+        type="button"
+        phx-click={if @ready, do: "not_ready", else: "ready"}
+        aria-pressed={to_string(@ready)}
+        class={[
+          "text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3",
+          "green-button queue-toggle",
+          @ready && "ready-button"
+        ]}
+      >
+        {if @ready, do: "Ready ✓", else: "Ready"}
+      </button>
+    </div>
+    """
+  end
+
   defp queue_actions(assigns) do
     ~H"""
     <p :if={@in_queue or @out_message} id="queue-status" class="queue-status">
@@ -1664,6 +1771,8 @@ defmodule Website45sV3Web.QueueLive do
         leave_label="Leave"
         waiting_message="You are in the game lobby"
         seats={map_size(@queue)}
+        full={@in_queue and Enum.all?(@seating, & &1)}
+        ready={Enum.any?(@seating, &(&1 && &1.id == @user_id && &1.ready))}
       />
     </div>
     """
@@ -1692,7 +1801,12 @@ defmodule Website45sV3Web.QueueLive do
       <div :if={@tab == "public"} id="queue-root" class="queue-page">
         <.lobby_head title="Queue" hide_title info="4 players, 2 teams" {name_assigns(assigns)} />
 
-        <.queue_seats seats={@queue_seats} user_id={@user_id} in_queue={@in_queue} />
+        <.queue_seats
+          seats={@queue_seats}
+          user_id={@user_id}
+          in_queue={@in_queue}
+          ready={@queue_start.ready}
+        />
 
         <.queue_actions
           in_queue={@in_queue}
@@ -1703,6 +1817,9 @@ defmodule Website45sV3Web.QueueLive do
           out_message="You are not in the queue"
           seats={min(length(@players), 4)}
           bot_hint={@bot_hint}
+          full={@in_queue and seated_at_full_table?(@queue_seats, @user_id)}
+          ready={@user_id in @queue_start.ready}
+          starts_in={starts_in(@queue_start)}
         />
       </div>
 

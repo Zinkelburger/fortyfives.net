@@ -497,7 +497,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       render_click(mine, "leave")
     end
 
-    test "the swap button turns seats 1-3 for everyone, and only the queued have it",
+    test "the swap button changes partners for everyone, and only the queued can use it",
          %{conn: conn} do
       me = unique("qlt_user_")
       other = unique("qlt_user_")
@@ -506,10 +506,10 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:ok, visitor, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play")
 
       render_click(theirs, "join")
-      refute has_element?(theirs, "#swap-partners")
+      assert has_element?(theirs, "#swap-partners[disabled]")
       render_click(mine, "join")
-      wait_until(fn -> has_element?(theirs, "#swap-partners") end)
-      refute has_element?(visitor, "#swap-partners")
+      wait_until(fn -> has_element?(theirs, "#swap-partners:not([disabled])") end)
+      assert has_element?(visitor, "#swap-partners[disabled]")
 
       html = mine |> element("#swap-partners") |> render_click()
       assert seat_names(html) == ["Anonymous1", "Open", "You", "Open"]
@@ -996,7 +996,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       wait_until(fn -> has_element?(owner_view, "#seat-2") end)
     end
 
-    test "the swap button turns seats 1-3 once two are seated", %{conn: conn} do
+    test "the swap button changes partners once two are seated", %{conn: conn} do
       owner = unique("qlt_user_")
       friend = unique("qlt_user_")
       private_id = create_private_lobby(owner)
@@ -1005,17 +1005,17 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       {:ok, owner_view, _html} = conn |> anon_conn(owner) |> live(path)
       render_click(owner_view, "join")
-      refute has_element?(owner_view, "#swap-partners")
+      assert has_element?(owner_view, "#swap-partners[disabled]")
 
       {:ok, friend_view, _html} = conn |> anon_conn(friend) |> live(path)
-      refute has_element?(friend_view, "#swap-partners")
+      assert has_element?(friend_view, "#swap-partners[disabled]")
       render_click(friend_view, "join")
       assert seated.() == [owner, friend, nil, nil]
 
       friend_view |> element("#swap-partners") |> render_click()
       assert seated.() == [owner, nil, friend, nil]
       assert has_element?(friend_view, ".seat-pair:first-child .player-card.seat-mine")
-      wait_until(fn -> has_element?(owner_view, "#swap-partners") end)
+      wait_until(fn -> has_element?(owner_view, "#swap-partners:not([disabled])") end)
 
       owner_view |> element("#swap-partners") |> render_click()
       assert seated.() == [owner, nil, nil, friend]

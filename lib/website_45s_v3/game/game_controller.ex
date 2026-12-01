@@ -1484,6 +1484,7 @@ defmodule Website45sV3.Game.GameController do
       end)
 
     seen_before = state.seen_players
+
     state = %{
       state
       | seen_players: MapSet.union(seen_before, MapSet.new(joined_players)),
@@ -1501,8 +1502,8 @@ defmodule Website45sV3.Game.GameController do
     # A page fetches its first view before the game knows it is there, so
     # a move made in between was not sent to it.
     if new_state.auto_play_players != state.auto_play_players,
-       do: broadcast_state(new_state),
-       else: Enum.each(joined_players, &send_view(new_state, &1))
+      do: broadcast_state(new_state),
+      else: Enum.each(joined_players, &send_view(new_state, &1))
 
     # A seat opens when its player's page drops, and stops being open
     # once it is back (`open_seat?/2`).

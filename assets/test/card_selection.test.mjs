@@ -48,7 +48,7 @@ test('discard confirmation distinguishes the kept cards from the discarded cards
   assert.equal(f.action.textContent, 'Keep 1 · Discard 7')
   f.click(1); f.click(2)
   assert.equal(f.action.textContent, 'Keep 3 · Discard 5')
-  assert.equal(f.summary.textContent, 'Checked cards stay in your hand')
+  assert.equal(f.summary.textContent, '')
   f.cards.splice(5)
   f.click(3); f.click(4)
   assert.equal(f.action.textContent, 'Keep all 5 cards')

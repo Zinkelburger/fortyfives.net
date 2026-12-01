@@ -5,7 +5,7 @@
 //
 //   - Each card leaves the dealer's pack face down and slides to its
 //     player's place, one after another, with a beat between players.
-//   - A card for another player joins the fan of their hand on the table;
+//   - A card for another player joins the row of their hand on the table;
 //     a card for you slides to its place in your hand and turns over.
 //   - The count each player kept lights up while their cards come.
 //   - Once the last card is down the hands are picked up: the table is
@@ -130,7 +130,7 @@ export const Deal = {
     this.packDone()
   },
 
-  // A card to another player's fan.
+  // A card to the row of another player's hand.
   toSeat(el, at, pack) {
     const land = at + this.flight
     if (this.reduced || !pack) {
@@ -139,7 +139,7 @@ export const Deal = {
     }
     const to = box(el)
     const turn = turnOf(getComputedStyle(el).transform)
-    // The card in the fan waits unseen until its copy lands on it.
+    // The card in the row waits unseen until its copy lands on it.
     this.play(el, [{opacity: 0}, {opacity: 0}], {duration: land, delay: -this.now()})
     this.ghost(to, [
       {transform: fromPack(pack, to, spinFor(at / 100)), opacity: 0, offset: 0},

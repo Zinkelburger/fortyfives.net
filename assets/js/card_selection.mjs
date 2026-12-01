@@ -97,10 +97,9 @@ export const CardSelection = {
     // The status line already says whose turn it is and when the table is
     // reconnecting; the summary only describes the current selection.
     if (this.notice && this.connected && !this.pending) summary.textContent = this.notice
-    else if (this.locked() || confirmed) summary.textContent = ''
-    else if (this.el.dataset.phase === 'Discard') {
-      summary.textContent = count ? 'Checked cards stay in your hand' : 'Select 1–5 cards; the rest will be discarded'
-    } else {
+    // The keep needs no directions: the button says what it will do.
+    else if (this.locked() || confirmed || this.el.dataset.phase === 'Discard') summary.textContent = ''
+    else {
       const selected = [...this.el.querySelectorAll('button[data-card]')].find(b => this.selectedCards.has(b.dataset.card))
       summary.textContent = selected ? `Play ${selected.getAttribute('aria-label')}?` : ''
     }

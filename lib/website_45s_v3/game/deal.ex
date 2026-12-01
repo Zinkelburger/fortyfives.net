@@ -11,15 +11,15 @@ defmodule Website45sV3.Game.Deal do
   """
 
   # Before the first card: the hands kept settle on the table.
-  @lead 600
+  @lead 900
   # Between two cards to the same player.
-  @card 100
+  @card 250
   # From one player's last card to the next player's first.
-  @switch 500
+  @switch 600
   # A card's flight from the dealer to its player.
-  @flight 420
-  # After the last card lands, before the lead.
-  @hold 700
+  @flight 700
+  # After the last card lands, before the lead: time to see who kept what.
+  @hold 3000
 
   @type throw :: %{to: term(), at: non_neg_integer()}
   @type t :: %{throws: [throw()], total: non_neg_integer()}

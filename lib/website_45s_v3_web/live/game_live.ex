@@ -1309,7 +1309,7 @@ defmodule Website45sV3Web.GameLive do
     ~H"""
     <div
       id="table"
-      class={["trick", @game_state.trick_winner_id && "trick-done"]}
+      class={["trick", @game_state.trick_winner_id && "trick-done", @deal && "trick-deal"]}
       aria-label="Current trick"
     >
       <div

@@ -4144,15 +4144,15 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .game-live[data-auto-playing="true"] .turn-text { color: var(--won); }
 .game-live .hand-panel[data-auto-playing="true"] { outline: 2px solid var(--won); outline-offset: -2px; }
 .game-live .hand-panel[data-auto-playing="true"] .card { filter: brightness(.45) saturate(.6); }
-/* The last seconds drain along the foot of the turn line, under the text
-   and well away from the cards. */
-.turn-edge { position: absolute; left: 2px; right: 2px; bottom: -3px; height: 3px; border-radius: 0 0 2px 2px; background: #f0f7fc; transform-origin: left; transition: transform .25s linear, opacity .3s ease-out; opacity: 0; pointer-events: none; }
-.turn-edge:not([data-ms-left]) { display: none; }
-.turn-edge.turn-edge-on { opacity: 1; }
+/* For the last seconds the bright turn bar itself empties right to left,
+   over a darker blue: no other colour, and nothing moving near the cards. */
+.turn-edge { position: absolute; inset: -3px -8px; z-index: -1; border-radius: 10px; background: var(--accent); clip-path: inset(0 calc((1 - var(--part, 1)) * 100%) 0 0 round 10px); transition: clip-path .25s linear; pointer-events: none; display: none; }
+.game-live .turn-line[data-your-turn="true"] .turn-edge.turn-edge-on { display: block; }
+.game-live .turn-line[data-your-turn="true"]:has(.turn-edge-on)::before { background: #4d8cb6; }
 .game-live .hand-panel { position: relative; row-gap: 4px; }
 .game-live .hand-seat { height: 18px; margin-top: -3px; }
 .game-live .selection-summary { min-height: 16px; line-height: 16px; }
-@media (forced-colors: active) { .turn-edge { background: CanvasText; } }
+@media (forced-colors: active) { .game-live .turn-line .turn-edge.turn-edge-on { display: none; } .game-live .turn-line[data-your-turn="true"]:has(.turn-edge-on)::before { background: Highlight; } }
 /* Your own seat: what the others see under your name. */
 .hand-seat { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 22px; padding: 0 3px; font-size: .8125rem; line-height: 1.4; color: var(--muted); }
 /* Your name and what sits under it share one baseline. */
@@ -4839,7 +4839,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .game-live .turn-line::before { content: ""; position: absolute; inset: -3px -8px; z-index: -1; border-radius: 10px; background: var(--accent); opacity: 0; transition: opacity .15s ease-out; }
 .game-live .turn-line[data-your-turn="true"]::before { opacity: 1; }
 /* Short screens keep the gaps the bar would otherwise fill. */
-@media (max-height: 550px) { .game-live .turn-line::before { inset: -1px -6px; border-radius: 8px; } .turn-edge { bottom: -1px; height: 2px; } }
+@media (max-height: 550px) { .game-live .turn-line::before { inset: -1px -6px; border-radius: 8px; } .turn-edge { inset: -1px -6px; border-radius: 8px; clip-path: inset(0 calc((1 - var(--part, 1)) * 100%) 0 0 round 8px); } }
 .game-live .turn-line[data-your-turn="true"] .turn-text { color: #071f31; }
 .game-live .hand-panel { transition: border-color .15s ease-out, box-shadow .15s ease-out; }
 .game-live:has(#turn-line[data-your-turn="true"]) .hand-panel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

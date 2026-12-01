@@ -1,6 +1,6 @@
 // The clock before a bot takes over the seat, shown twice in the turn line:
-// an edge along its foot drains over the last DRAIN_SECONDS, and a pill
-// counts the last LAST_SECONDS.
+// its bright bar empties over the last DRAIN_SECONDS, and a pill counts the
+// last LAST_SECONDS.
 
 export const LAST_SECONDS = 10
 export const DRAIN_SECONDS = 15
@@ -75,7 +75,7 @@ export const TurnClock = {
     if (this.el.getAttribute('aria-label') !== label) this.el.setAttribute('aria-label', label)
   },
   drain({part, draining}) {
-    this.el.style.transform = `scaleX(${part})`
+    this.el.style.setProperty('--part', part)
     this.el.classList.toggle(DRAINING, draining)
   },
 }

@@ -43,10 +43,6 @@ defmodule Website45sV3Web.QueueLive do
   # the queue the page points at "Add a bot".
   @bot_hint_after_ms 10_000
 
-  # A second tap on Join/Leave this soon after the first is a double tap,
-  # not a change of mind, and is ignored (`config :queue_double_tap_ms`).
-  @double_tap_ms 1_000
-
   # How long after finding no table under a link the page looks again
   # before taking it as closed.
   @recheck_table_ms 1_000
@@ -74,8 +70,8 @@ defmodule Website45sV3Web.QueueLive do
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
         players: [],
+        queue_seats: [nil, nil, nil, nil],
         queue_version: 0,
-        last_toggle: nil,
         queue_joined_at: nil,
         bot_hint: false,
         bot_hint_timer: nil,
@@ -125,9 +121,16 @@ defmodule Website45sV3Web.QueueLive do
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, QueueStarter.topic())
       {:ok, catch_up(socket)}
     else
-      {version, players} = QueueStarter.players()
+      {version, players, seats} = QueueStarter.lineup()
       in_queue = queued_in?(players, socket.assigns.user_id)
-      {:ok, assign(socket, players: players, queue_version: version, in_queue: in_queue)}
+
+      {:ok,
+       assign(socket,
+         players: players,
+         queue_seats: seats,
+         queue_version: version,
+         in_queue: in_queue
+       )}
     end
   end
 
@@ -137,11 +140,11 @@ defmodule Website45sV3Web.QueueLive do
     %{user_id: user_id} = socket.assigns
 
     case QueueStarter.hold_if_queued(user_id, on_drop: departure_recorder(socket)) do
-      {:queued, version, players} ->
-        socket |> assign(players: players, queue_version: version) |> now_queued()
+      {:queued, version, players, seats} ->
+        socket |> put_lineup(version, players, seats) |> now_queued()
 
-      {:not_queued, version, players} ->
-        socket |> assign(players: players, queue_version: version) |> now_out()
+      {:not_queued, version, players, seats} ->
+        socket |> put_lineup(version, players, seats) |> now_out()
     end
   end
 
@@ -168,9 +171,12 @@ defmodule Website45sV3Web.QueueLive do
   defp read_players(%{assigns: %{live_action: :private_game}} = socket), do: socket
 
   defp read_players(socket) do
-    {version, players} = QueueStarter.players()
-    assign(socket, players: players, queue_version: version)
+    {version, players, seats} = QueueStarter.lineup()
+    put_lineup(socket, version, players, seats)
   end
+
+  defp put_lineup(socket, version, players, seats),
+    do: assign(socket, players: players, queue_seats: seats, queue_version: version)
 
   defp mount_private(socket, private_id, handoff, rematch) do
     handoff = if handoff && handoff.lobby == private_id, do: handoff
@@ -465,14 +471,11 @@ defmodule Website45sV3Web.QueueLive do
     :ok
   end
 
-  # Join and Leave are one button. A tap that lands on it again straight
-  # after it changed is ignored: the button the second tap meant is gone.
   def handle_event("join", _params, socket) do
     cond do
-      double_tap?(socket) -> {:noreply, socket}
       socket.assigns.in_queue -> {:noreply, socket}
       Slot.draining?() -> {:noreply, hand_off(socket, true)}
-      true -> {:noreply, socket |> toggled(:join) |> join_queue()}
+      true -> {:noreply, join_queue(socket)}
     end
   end
 
@@ -538,6 +541,26 @@ defmodule Website45sV3Web.QueueLive do
   # A seat outside 0-3, or a tap on a page with no seats.
   def handle_event("sit", _params, socket), do: {:noreply, socket}
 
+  # Seats 1-3 go round one place, so seat 0's partner is the next of the
+  # other three. The queue takes one swap a second; a page that is not
+  # seated has no button.
+  def handle_event("swap_partners", _params, %{assigns: %{in_queue: true}} = socket) do
+    case socket.assigns do
+      %{table: %{}} ->
+        {:noreply, socket}
+
+      %{private_id: id} when is_binary(id) ->
+        PrivateQueueManager.swap_partners(id, socket.assigns.user_id)
+        {:noreply, read_seating(socket)}
+
+      _public ->
+        QueueStarter.swap_partners(socket.assigns.user_id)
+        {:noreply, read_players(socket)}
+    end
+  end
+
+  def handle_event("swap_partners", _params, socket), do: {:noreply, socket}
+
   def handle_event("leave", _params, %{assigns: %{table: %{pid: pid} = table}} = socket) do
     # The table can start its next game while this waits on it, with the
     # player dealt in: `rematch` finds that seat and gives it up.
@@ -550,7 +573,7 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   def handle_event("leave", _params, socket) do
-    if double_tap?(socket), do: {:noreply, socket}, else: {:noreply, leave(socket)}
+    {:noreply, leave(socket)}
   end
 
   def handle_event("create_private", _params, socket) do
@@ -571,11 +594,6 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_event("request_bot", _params, socket) do
     cond do
-      # "Add a bot" seats whoever asks, so a tap on it just after Leave
-      # would put them straight back.
-      just_left?(socket) ->
-        {:noreply, socket}
-
       Slot.draining?() ->
         {:noreply, hand_off(socket)}
 
@@ -802,14 +820,14 @@ defmodule Website45sV3Web.QueueLive do
   # is skipped. If it disagrees with what this page holds (the player joined
   # or left from another page, or was matched), the queue settles it.
   def handle_info(
-        {:queue_players, version, _players},
+        {:queue_players, version, _players, _seats},
         %{assigns: %{queue_version: seen}} = socket
       )
       when version <= seen,
       do: {:noreply, socket}
 
-  def handle_info({:queue_players, version, players}, socket) do
-    socket = assign(socket, players: players, queue_version: version)
+  def handle_info({:queue_players, version, players, seats}, socket) do
+    socket = put_lineup(socket, version, players, seats)
 
     if queued_in?(players, socket.assigns.user_id) == socket.assigns.in_queue,
       do: {:noreply, socket},
@@ -831,26 +849,12 @@ defmodule Website45sV3Web.QueueLive do
       leave_queue(socket, "explicit")
     end
 
-    socket = socket |> toggled(:leave) |> cancel_bot_hint() |> assign(in_queue: false)
+    socket = socket |> cancel_bot_hint() |> assign(in_queue: false)
 
     case socket.assigns.live_action do
       :private_game -> socket |> assign(queue: Presence.list(topic)) |> read_seating()
       _public -> read_players(socket)
     end
-  end
-
-  defp toggled(socket, action),
-    do: assign(socket, last_toggle: {action, System.monotonic_time(:millisecond)})
-
-  defp double_tap?(%{assigns: %{last_toggle: {_action, at}}}), do: within_double_tap?(at)
-  defp double_tap?(_socket), do: false
-
-  defp just_left?(%{assigns: %{last_toggle: {:leave, at}}}), do: within_double_tap?(at)
-  defp just_left?(_socket), do: false
-
-  defp within_double_tap?(at) do
-    window = Application.get_env(:website_45s_v3, :queue_double_tap_ms, @double_tap_ms)
-    System.monotonic_time(:millisecond) - at < window
   end
 
   defp game_over(socket, game) do
@@ -1236,19 +1240,18 @@ defmodule Website45sV3Web.QueueLive do
 
   ## Components
 
-  # The public queue's four seats, filled in join order. The first four in
-  # the queue are dealt in seat order, so seats 0 and 2 play 1 and 3 and are
-  # drawn as partners, as at a private table. The player's own seat reads
-  # "You" only while this page has them in the queue.
-  attr :players, :list, required: true
+  # The public queue's four seats, taken in join order and dealt in seat
+  # order, so seats 0 and 2 play 1 and 3 and are drawn as partners, as at a
+  # private table. The player's own seat reads "You" only while this page
+  # has them in the queue.
+  attr :seats, :list, required: true
   attr :user_id, :string, required: true
   attr :in_queue, :boolean, required: true
 
   defp queue_seats(assigns) do
-    seats = Enum.take(assigns.players, 4)
-    seats = seats ++ List.duplicate(nil, 4 - length(seats))
-    pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(seats, &1)})
-    assigns = assign(assigns, :pairs, pairs)
+    pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(assigns.seats, &1)})
+    show_swap = assigns.in_queue and Enum.count(assigns.seats, & &1) >= 2
+    assigns = assign(assigns, pairs: pairs, show_swap: show_swap)
 
     ~H"""
     <div id="queue-seats" class="queue-cards table-seats queue-seats">
@@ -1267,7 +1270,7 @@ defmodule Website45sV3Web.QueueLive do
           <div :if={!player} id={"queue-seat-#{seat}"} class="seat-empty">Open</div>
         <% end %>
       </div>
-      <span class="seat-vs" aria-hidden="true">vs</span>
+      <.seat_vs swap={@show_swap} />
     </div>
     """
   end
@@ -1279,10 +1282,12 @@ defmodule Website45sV3Web.QueueLive do
   attr :seating, :list, required: true
   attr :user_id, :string, required: true
   attr :locked, :boolean, default: false
+  attr :swap, :boolean, default: false
 
   defp table_seats(assigns) do
     pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(assigns.seating, &1)})
-    assigns = assign(assigns, :pairs, pairs)
+    show_swap = assigns.swap and Enum.count(assigns.seating, & &1) >= 2
+    assigns = assign(assigns, pairs: pairs, show_swap: show_swap)
 
     ~H"""
     <div class="queue-cards table-seats">
@@ -1315,7 +1320,42 @@ defmodule Website45sV3Web.QueueLive do
           </button>
         <% end %>
       </div>
-      <span class="seat-vs" aria-hidden="true">vs</span>
+      <.seat_vs swap={@show_swap} />
+    </div>
+    """
+  end
+
+  # "vs" between the two pairs, and under it the button that changes the
+  # partners. `phx-throttle` sends one tap a second, as the queue takes.
+  attr :swap, :boolean, required: true
+
+  defp seat_vs(assigns) do
+    ~H"""
+    <div class="seat-vs">
+      <span aria-hidden="true">vs</span>
+      <button
+        :if={@swap}
+        id="swap-partners"
+        type="button"
+        class="seat-swap"
+        phx-click="swap_partners"
+        phx-throttle="1000"
+        aria-label="Swap partners"
+        title="Swap partners"
+      >
+        <svg
+          aria-hidden="true"
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4" />
+        </svg>
+      </button>
     </div>
     """
   end
@@ -1497,7 +1537,12 @@ defmodule Website45sV3Web.QueueLive do
         <.share_link private_id={@private_id} />
       </div>
 
-      <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
+      <.table_seats
+        seating={@seating}
+        user_id={@user_id}
+        locked={@active_game != nil}
+        swap={@in_queue}
+      />
 
       <.queue_actions
         in_queue={@in_queue}
@@ -1535,7 +1580,7 @@ defmodule Website45sV3Web.QueueLive do
         <h1 class="queue-title">Queue</h1>
         <p class="queue-subtitle">4 players, 2 teams</p>
 
-        <.queue_seats players={@players} user_id={@user_id} in_queue={@in_queue} />
+        <.queue_seats seats={@queue_seats} user_id={@user_id} in_queue={@in_queue} />
 
         <.queue_actions
           in_queue={@in_queue}

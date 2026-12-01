@@ -35,9 +35,9 @@ defmodule Website45sV3.Game.RulesPageTest do
   end
 
   describe "a bagged dealer must bid 15 (rules page: Bidding)" do
-    test "Rules.valid_bid?/5 refuses a bagged dealer's 20, 25 or 30" do
+    test "Rules.valid_bid?/4 refuses a bagged dealer's 20, 25 or 30" do
       for v <- [20, 25, 30], suit <- O.suits() do
-        refute Rules.valid_bid?(v, suit, 0, true, true),
+        refute Rules.valid_bid?(v, suit, 0, true),
                "a bagged dealer was allowed to bid #{v} #{suit}"
       end
     end

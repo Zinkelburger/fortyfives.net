@@ -2,8 +2,8 @@ defmodule Website45sV3Web.RulesGuide do
   @moduledoc """
   The rules as the site states them. `quick_rules/1` is the short form,
   shown on the rules page and in the Quick rules dialogs; the rest is what
-  the rules page (`page_html/learn.html.heex`) and the cheat sheet
-  (`page_html/cheat_sheet.html.heex`) show that the game can check. The card orders are sorted by `Card`'s own ranking, the score rows
+  the rules page (`page_html/learn.html.heex`) shows that the game can
+  check. The card orders are sorted by `Card`'s own ranking, the score rows
   are scored by `Rules.score_round/4`, and the example hand is the one
   `PlayAlong` plays, whose tricks `Rules.trick_winner/3` decides, so the
   page cannot say something the game does not do. `rules_guide_test.exs`
@@ -14,23 +14,28 @@ defmodule Website45sV3Web.RulesGuide do
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.Rules
 
+  # The five steps of a hand, as `{anchor, title}`. The same five words
+  # name them wherever the page goes through a hand: At a glance, the
+  # numbered steps and the example hand.
+  @steps [
+    {"deal", "Deal"},
+    {"bid", "Bid"},
+    {"keep", "Keep"},
+    {"play", "Play"},
+    {"score", "Score"}
+  ]
+
+  @deal_brief "5 cards each, 3 in the kitty."
+
   # The page's parts, each with the sections inside it, as
-  # `{anchor, title, [{anchor, title}]}`.
+  # `{anchor, title, [{anchor, title}]}`. The steps are numbered.
   @sections [
     {"glance", "At a glance", []},
-    {"try", "Try a trick", []},
     {"cards", "Card ranks", [{"trump-order", "Trump"}, {"off-suit-order", "Off suit"}]},
-    {"more", "More tricks", []},
-    {"game", "The game",
-     [
-       {"deal", "The deal"},
-       {"bidding", "Bidding"},
-       {"discarding", "Discarding"},
-       {"playing", "Playing"},
-       {"reneging", "Reneging"},
-       {"scoring", "Scoring"},
-       {"winning", "Winning"}
-     ]},
+    {"hand", "How a hand works",
+     for {{anchor, title}, number} <- Enum.with_index(@steps, 1) do
+       {anchor, "#{number}. #{title}"}
+     end},
     {"example", "Example hand", []},
     {"questions", "Questions", []},
     {"online", "Playing online", []}
@@ -46,8 +51,6 @@ defmodule Website45sV3Web.RulesGuide do
     {"What does bagged mean?", "The other three players passed, so the dealer has to bid 15."},
     {"What does set mean?",
      "The bidding team took less than it bid. It loses the amount of the bid and scores nothing for the hand."},
-    {"What is holding?",
-     "The dealer taking the bid at the amount already bid. Only the dealer can."},
     {"Do you have to trump if you cannot follow suit?",
      "No. With none of the suit led, you can play any card."},
     {"What does a bid of 30 take?",
@@ -79,8 +82,7 @@ defmodule Website45sV3Web.RulesGuide do
       %{
         title: "Bid",
         brief: "#{bids}, or pass. The high bidder names trump.",
-        detail:
-          "The dealer may hold the high bid. If everyone passes, the dealer is bagged at #{least_bid}."
+        detail: "If everyone passes, the dealer is bagged at #{least_bid}."
       },
       %{
         title: "Keep",
@@ -112,6 +114,20 @@ defmodule Website45sV3Web.RulesGuide do
   """
   def sections, do: @sections
 
+  @doc "The five steps of a hand in order, as `{anchor, title}`."
+  def steps, do: @steps
+
+  @doc """
+  At a glance on the rules page: the deal, then the Quick rules' briefs
+  (`quick_rules/1`), one line for each of the five steps and in their order.
+  """
+  def glance do
+    [
+      %{title: "Deal", brief: @deal_brief}
+      | Enum.map(quick_rules(), &Map.take(&1, [:title, :brief]))
+    ]
+  end
+
   @doc "The Questions section, as `{question, answer}`."
   def questions, do: @questions
 
@@ -135,61 +151,6 @@ defmodule Website45sV3Web.RulesGuide do
       },
       escape: :html_safe
     )
-  end
-
-  @doc """
-  The cheat sheet as schema.org `BreadcrumbList` JSON: the sheet under the
-  rules page, so a search result can show where it sits.
-  """
-  def cheat_sheet_json_ld do
-    crumb = fn position, name, path ->
-      %{
-        "@type" => "ListItem",
-        "position" => position,
-        "name" => name,
-        "item" => "https://fortyfives.net" <> path
-      }
-    end
-
-    Jason.encode!(
-      %{
-        "@context" => "https://schema.org",
-        "@type" => "BreadcrumbList",
-        "itemListElement" => [
-          crumb.(1, "Forty Fives", "/"),
-          crumb.(2, "45s Rules", "/rules"),
-          crumb.(3, "45s Cheat Sheet", "/rules/cheat-sheet")
-        ]
-      },
-      escape: :html_safe
-    )
-  end
-
-  @doc """
-  A hand on the cheat sheet (`page_html/cheat_sheet.html.heex`), one line a
-  term, as `{term, line}`: what the rules page says at length. The bids are
-  the game's own.
-  """
-  def hand_facts do
-    {low_bids, [top_bid]} = Enum.split(Rules.bid_values(), -1)
-
-    [
-      {"Deal", "5 cards each, 3 in the kitty."},
-      {"Bid",
-       "#{Enum.join(low_bids, ", ")} or #{top_bid}, or pass. Once around, from the dealer's left. The high bidder names trump."},
-      {"Hold", "The dealer can take the bid at the amount already bid."},
-      {"Bagged", "The other three pass: the dealer has to bid #{hd(low_bids)}."},
-      {"Keep",
-       "The high bidder picks up the kitty. Everyone keeps 1–5 cards and is dealt back up to 5."},
-      {"Play",
-       "The high bidder leads. Follow suit or play a trump. With none of the suit led, play any card."},
-      {"Trump led", "Play a trump if you have one."},
-      {"Renege",
-       "The 5 of trump, the Jack of trump and the Ace of Hearts do not have to follow a lower trump. A higher one forces them out."},
-      {"Score", "5 a trick and 5 for the highest trump played: 30 a hand."},
-      {"Set", "A team that takes less than it bid loses the bid and scores nothing."},
-      {"Game", "120. If both teams get there in the same hand, the bidders win."}
-    ]
   end
 
   @doc """
@@ -236,9 +197,12 @@ defmodule Website45sV3Web.RulesGuide do
 
   defp suit_cards(suit), do: for(value <- 1..13, do: Card.new(value, suit))
 
+  @doc "The three trumps that can renege, highest first: 5, Jack, Ace of Hearts."
+  def top_trumps, do: Enum.take(trump_order(:spades), 3)
+
   @doc """
-  Reneging cases with spades trump: the card led, a hand, and what the page
-  says may be played from it (`:any` for the whole hand).
+  Reneging cases with spades trump: the card led, a hand, the cards the
+  page shows as playable from it (`:any` for the whole hand) and why.
   """
   def renege_cases do
     [
@@ -246,19 +210,19 @@ defmodule Website45sV3Web.RulesGuide do
         led: card(6, :spades),
         hand: [card(11, :spades), card(13, :diamonds), card(9, :hearts)],
         may_play: :any,
-        says: "The Jack is your only trump and a lower trump is led. Play any card."
+        says: "The Jack is your only trump, and the 6 is lower."
       },
       %{
         led: card(6, :spades),
         hand: [card(11, :spades), card(7, :spades), card(13, :diamonds)],
         may_play: [card(11, :spades), card(7, :spades)],
-        says: "You also hold a lower trump. Play a trump: the 7 or the Jack."
+        says: "You also hold the 7. Play the 7 or the Jack."
       },
       %{
         led: card(5, :spades),
         hand: [card(11, :spades), card(13, :diamonds), card(9, :hearts)],
         may_play: [card(11, :spades)],
-        says: "The 5 beats the Jack. Play the Jack."
+        says: "The 5 is higher than the Jack. The Jack has to follow."
       }
     ]
   end
@@ -295,6 +259,39 @@ defmodule Website45sV3Web.RulesGuide do
   winner and a note. "You" and Partner play against Opponent 1 and Opponent 2.
   """
   def example, do: Website45sV3Web.PlayAlong.script()
+
+  # The seats of the Setup figure, clockwise from the reader, in the order
+  # of the example hand's players.
+  @replay_seats ~w(you left top right)
+
+  @doc """
+  The example hand as the Setup figure plays it back
+  (`PageHTML.seats/1`, `assets/js/hand_replay.mjs`): no cards are shown,
+  so only who deals, bids, keeps how many, plays in what order and takes
+  each trick, and the score. Players are named by their seat in the figure.
+  """
+  def replay do
+    hand = example()
+    seat = Map.new(Enum.zip(hand.players, @replay_seats))
+
+    %{
+      seats: @replay_seats,
+      dealer: seat[hand.dealer],
+      bidder: seat[hand.bidder],
+      bid: hand.bid,
+      trump: hand.trump,
+      bids: for({player, bid} <- hand.bids, do: %{seat: seat[player], bid: bid}),
+      kept: Map.new(hand.kept, fn {player, kept} -> {seat[player], kept} end),
+      tricks:
+        for trick <- hand.tricks do
+          %{
+            plays: for({player, _card} <- trick.plays, do: seat[player]),
+            winner: seat[trick.winner]
+          }
+        end,
+      scores: %{us: hand.changes.team1, them: hand.changes.team2}
+    }
+  end
 
   defp card(value, suit), do: Card.new(value, suit)
 end

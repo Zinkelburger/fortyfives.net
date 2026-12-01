@@ -5,26 +5,22 @@ defmodule Website45sV3.Game.BotPlayer do
   and are called by the game process with its full state.
   """
   alias Website45sV3.Game.Card
-  alias Website45sV3.Game.Rules
 
   @suits [:hearts, :diamonds, :clubs, :spades]
   @face_card_points %{5 => 12, 11 => 6, 1 => 4, 13 => 3, 12 => 2}
 
   @doc """
   Returns a bid value and suit based on the player's hand. The logic mirrors the
-  heuristics used by the selenium bot defined in `python/tbot.py`, plus the
-  dealer's option to hold at the current high bid.
+  heuristics used by the selenium bot defined in `python/tbot.py`.
   """
   def pick_bid(state, player_id) do
     hand = Map.get(state.hands, player_id, [])
     {bid, suit} = evaluate_hand_bid(hand)
     highest_bid = elem(state.winning_bid, 0)
-    dealer? = player_id == state.dealing_player_id
 
     cond do
       state.bagged and player_id == state.current_player_id -> {15, suit}
       bid > highest_bid -> {bid, suit}
-      Rules.hold?(bid, highest_bid, dealer?) -> {bid, suit}
       true -> {0, :pass}
     end
   end

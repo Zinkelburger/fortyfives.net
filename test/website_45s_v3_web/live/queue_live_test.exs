@@ -118,7 +118,7 @@ defmodule Website45sV3Web.QueueLiveTest do
     |> Enum.map(&LazyHTML.text/1)
   end
 
-  # The public queue's seats in seat (join) order; an open seat reads "Open".
+  # The public queue's seats in seat order; an open seat reads "Open".
   defp seat_names(html) do
     doc = LazyHTML.from_fragment(html)
 
@@ -472,7 +472,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       :ok
     end
 
-    test "four seats, filled in join order, the player's own reading You", %{conn: conn} do
+    test "four seats, taken in join order, the player's own reading You", %{conn: conn} do
       me = unique("qlt_user_")
       other = unique("qlt_user_")
       {:ok, mine, html} = conn |> anon_conn(me) |> live(~p"/play")
@@ -489,12 +489,38 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       wait_until(fn -> seat_names(render(theirs)) == ["You", "Anonymous2", "Open", "Open"] end)
 
-      # The first to join leaves: everyone moves up a seat.
+      # The first to join leaves: everyone else keeps their seat.
       render_click(theirs, "leave")
-      wait_until(fn -> seat_names(render(mine)) == ["You", "Open", "Open", "Open"] end)
+      wait_until(fn -> seat_names(render(mine)) == ["Open", "You", "Open", "Open"] end)
       assert seat_count(mine) == 4
 
       render_click(mine, "leave")
+    end
+
+    test "the swap button turns seats 1-3 for everyone, and only the queued have it",
+         %{conn: conn} do
+      me = unique("qlt_user_")
+      other = unique("qlt_user_")
+      {:ok, mine, _html} = conn |> anon_conn(me) |> live(~p"/play")
+      {:ok, theirs, _html} = conn |> anon_conn(other) |> live(~p"/play")
+      {:ok, visitor, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play")
+
+      render_click(theirs, "join")
+      refute has_element?(theirs, "#swap-partners")
+      render_click(mine, "join")
+      wait_until(fn -> has_element?(theirs, "#swap-partners") end)
+      refute has_element?(visitor, "#swap-partners")
+
+      html = mine |> element("#swap-partners") |> render_click()
+      assert seat_names(html) == ["Anonymous1", "Open", "You", "Open"]
+      wait_until(fn -> seat_names(render(theirs)) == ["You", "Open", "Anonymous2", "Open"] end)
+
+      # A page that is not in the queue moves nobody.
+      render_hook(visitor, "swap_partners", %{})
+      assert seat_names(render(mine)) == ["Anonymous1", "Open", "You", "Open"]
+
+      render_click(mine, "leave")
+      render_click(theirs, "leave")
     end
 
     test "out of the queue, no seat reads You and the page says so", %{conn: conn} do
@@ -513,15 +539,12 @@ defmodule Website45sV3Web.QueueLiveTest do
     end
   end
 
-  describe "a double tap on Join or Leave" do
+  describe "Join and Leave back to back" do
     setup do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
-      previous = Application.get_env(:website_45s_v3, :queue_double_tap_ms)
-      Application.put_env(:website_45s_v3, :queue_double_tap_ms, 300)
-      on_exit(fn -> Application.put_env(:website_45s_v3, :queue_double_tap_ms, previous) end)
     end
 
-    test "is one tap", %{conn: conn} do
+    test "each tap counts", %{conn: conn} do
       on_exit(&kill_all_bots/0)
       user = unique("qlt_user_")
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play")
@@ -530,24 +553,12 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert view |> element("#join-queue-button[phx-disable-with]") |> has_element?()
 
       render_click(view, "join")
-      render_click(view, "leave")
       assert QueueStarter.player_count() == 1
-      assert has_element?(view, "#leave-queue-button[phx-disable-with]")
-
-      Process.sleep(350)
       render_click(view, "leave")
       assert QueueStarter.player_count() == 0
-
-      # Nor does the next tap put them back, on Join or on "Add a bot".
-      render_click(view, "join")
-      render_click(view, "request_bot")
-      assert QueueStarter.player_count() == 0
-      assert BotSupervisor.bot_count() == 0
-      assert render(view) =~ "You are not in the queue"
-
-      Process.sleep(350)
       render_click(view, "join")
       assert QueueStarter.player_count() == 1
+      render_click(view, "leave")
       render_click(view, "request_bot")
       assert QueueStarter.player_count() == 2
     end
@@ -886,6 +897,31 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert seated.() == [owner, nil, nil, friend]
       assert has_element?(friend_view, ".seat-pair:nth-child(2) .player-card.seat-mine")
       wait_until(fn -> has_element?(owner_view, "#seat-2") end)
+    end
+
+    test "the swap button turns seats 1-3 once two are seated", %{conn: conn} do
+      owner = unique("qlt_user_")
+      friend = unique("qlt_user_")
+      private_id = create_private_lobby(owner)
+      path = ~p"/play/private/#{private_id}"
+      seated = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.id)) end
+
+      {:ok, owner_view, _html} = conn |> anon_conn(owner) |> live(path)
+      render_click(owner_view, "join")
+      refute has_element?(owner_view, "#swap-partners")
+
+      {:ok, friend_view, _html} = conn |> anon_conn(friend) |> live(path)
+      refute has_element?(friend_view, "#swap-partners")
+      render_click(friend_view, "join")
+      assert seated.() == [owner, friend, nil, nil]
+
+      friend_view |> element("#swap-partners") |> render_click()
+      assert seated.() == [owner, nil, friend, nil]
+      assert has_element?(friend_view, ".seat-pair:first-child .player-card.seat-mine")
+      wait_until(fn -> has_element?(owner_view, "#swap-partners") end)
+
+      owner_view |> element("#swap-partners") |> render_click()
+      assert seated.() == [owner, nil, nil, friend]
     end
 
     test "a second tab of a seated player moves them and offers Leave", %{conn: conn} do

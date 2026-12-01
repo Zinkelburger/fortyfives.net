@@ -1,7 +1,7 @@
 defmodule Website45sV3Web.PageHTML do
   use Website45sV3Web, :html
 
-  import Website45sV3Web.PlayAlongComponents, only: [play_along: 1, try_trick: 1]
+  import Website45sV3Web.PlayAlongComponents, only: [play_along: 1]
 
   alias Website45sV3.Game.Card
 
@@ -15,9 +15,11 @@ defmodule Website45sV3Web.PageHTML do
   A card on the rules page: its rank and suit on a small card face. With
   `suit={false}` only the rank shows, for a row that is all one suit (the
   ace of hearts keeps its heart there, being the one card from elsewhere).
+  `dim` greys a card that cannot be played, as the table does.
   """
   attr :card, Card, required: true
   attr :suit, :boolean, default: true
+  attr :dim, :boolean, default: false
   attr :class, :string, default: nil
 
   def rule_card(assigns) do
@@ -35,11 +37,139 @@ defmodule Website45sV3Web.PageHTML do
       )
 
     ~H"""
-    <span class={["learn-card", @red && "learn-card-red", @class]}>
-      <span aria-hidden="true">{@rank}</span><.pip :if={@show_suit} suit={@card.suit} /><span class="sr-only">{@label}</span>
+    <span class={["learn-card", @red && "learn-card-red", @dim && "learn-card-dim", @class]}>
+      <span aria-hidden="true">{@rank}</span><.pip :if={@show_suit} suit={@card.suit} /><span class="sr-only">{@label}{if @dim,
+        do: ", cannot be played"}</span>
     </span>
     """
   end
+
+  @doc """
+  The heading of one of a hand's five steps (`RulesGuide.steps/0`): its
+  number, then its name.
+  """
+  attr :number, :integer, required: true
+  attr :title, :string, required: true
+
+  def step_heading(assigns) do
+    ~H"""
+    <h3 class="learn-stage">
+      <span class="learn-stage-no" aria-hidden="true">{@number}</span>
+      <span><span class="sr-only">Step {@number}:</span> {@title}</span>
+    </h3>
+    """
+  end
+
+  @doc """
+  The three trumps that can renege (`RulesGuide.top_trumps/0`), highest
+  first, each over the next.
+  """
+  attr :cards, :list, required: true
+
+  def top_trumps(assigns) do
+    ~H"""
+    <p class="learn-order">
+      <span class="learn-case-label">Top three trumps</span>
+      <span class="learn-cards">
+        <%= for {card, place} <- Enum.with_index(@cards) do %>
+          <span :if={place > 0} class="learn-order-beats" aria-hidden="true">&gt;</span><span
+            :if={place > 0}
+            class="sr-only"
+          >beats</span>
+          <.rule_card card={card} suit={false} />
+        <% end %>
+      </span>
+    </p>
+    """
+  end
+
+  @doc """
+  The reneging cases (`RulesGuide.renege_cases/0`), a row each: the card
+  led and the hand, with the cards that cannot be played greyed; what to
+  play; and why.
+  """
+  attr :cases, :list, required: true
+
+  def renege_cases(assigns) do
+    ~H"""
+    <figure class="learn-renege">
+      <figcaption class="learn-case-label">With spades trump</figcaption>
+      <ul class="learn-cases">
+        <li :for={renege <- @cases}>
+          <span class="learn-case-cards">
+            <span class="learn-case-part">
+              <span class="learn-case-label">Led</span>
+              <.rule_card card={renege.led} />
+            </span>
+            <span class="learn-case-part">
+              <span class="learn-case-label">You hold</span>
+              <span class="learn-cards">
+                <.rule_card
+                  :for={card <- renege.hand}
+                  card={card}
+                  dim={renege.may_play != :any and card not in renege.may_play}
+                />
+              </span>
+            </span>
+          </span>
+          <strong :if={renege.may_play == :any} class="learn-verdict learn-verdict-any">
+            Play any card
+          </strong>
+          <strong :if={renege.may_play != :any} class="learn-verdict learn-verdict-trump">
+            Play a trump
+          </strong>
+          <span class="learn-case-says">{renege.says}</span>
+        </li>
+      </ul>
+      <p class="learn-renege-key">Greyed cards cannot be played. Online they are greyed out too.</p>
+    </figure>
+    """
+  end
+
+  @doc """
+  The tricks of the example hand (`RulesGuide.example/0`) as a table: a
+  column a seat, a row a trick with who led and who won, and under each
+  row the note on it.
+  """
+  attr :example, :map, required: true
+
+  def trick_table(assigns) do
+    ~H"""
+    <div class="learn-table-wrap learn-tricks">
+      <table class="learn-table">
+        <caption class="sr-only">
+          The five tricks: each player's card, who led and who won
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col"><span class="learn-tricks-label">Trick</span></th>
+            <th :for={player <- @example.players} scope="col">{player}</th>
+          </tr>
+        </thead>
+        <tbody :for={{trick, number} <- Enum.with_index(@example.tricks, 1)}>
+          <tr>
+            <th scope="row">{number}</th>
+            <td :for={player <- @example.players}>
+              <span class={["learn-play", player == trick.winner && "learn-play-wins"]}>
+                <.rule_card card={Map.new(trick.plays)[player]} />
+                <span class="learn-play-mark">{play_mark(player, trick)}</span>
+              </span>
+            </td>
+          </tr>
+          <tr class="learn-trick-note">
+            <td colspan={length(@example.players) + 1}>{trick.note}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  # What a card of the example hand did in its trick.
+  defp play_mark(player, %{leader: player, winner: player}), do: "led, wins"
+  defp play_mark(player, %{leader: player}), do: "led"
+  defp play_mark(player, %{winner: player}), do: "wins"
+  defp play_mark(_player, _trick), do: nil
 
   @doc "A suit symbol, drawn so that no platform swaps in an emoji."
   attr :suit, :atom, required: true
@@ -118,7 +248,7 @@ defmodule Website45sV3Web.PageHTML do
           </li>
         </ol>
         <p :if={Enum.all?(cards, &(&1.value != 1))} class="learn-rank-note">
-          No ace: the Ace of Hearts is always a trump.
+          No ace: the Ace of Hearts is always trump.
         </p>
       </div>
     </div>
@@ -154,7 +284,7 @@ defmodule Website45sV3Web.PageHTML do
     """
   end
 
-  @doc "The Print button of a page that prints well: the rules, the cheat sheet."
+  @doc "The Print button of the rules page."
   def print_button(assigns) do
     ~H"""
     <button type="button" class="learn-print" data-print>
@@ -188,62 +318,165 @@ defmodule Website45sV3Web.PageHTML do
   end
 
   @doc """
-  The four seats of a partners game, the reader at the bottom: each pair of
-  partners joined across the table, and the way the deal and play go round.
+  At a glance: the table of a partners game with the reader at the bottom,
+  and under it a hand in five lines (`RulesGuide.glance/0`), numbered as
+  the steps further down are.
+
+  On screen the two are one player (`assets/js/hand_replay.mjs`). It plays
+  the example hand on the table (`RulesGuide.replay/0`): the cards stay
+  blank and move from seat to seat, each player says their bid, and the
+  line of the step being shown is marked. A line shows its step when it is
+  picked, and the first line, Setup, is the table as dealt. Everything the
+  hand shows in words is rendered here, hidden, for the script to show in
+  turn.
+
+  On paper it is the table as dealt, titled and captioned, then the five
+  lines.
   """
+  attr :hand, :map, required: true
+  attr :steps, :list, required: true
+
   def seats(assigns) do
     ~H"""
-    <figure class="learn-seats">
-      <p class="learn-seats-title">Setup</p>
-      <div class="learn-seats-table">
-        <svg viewBox="0 0 300 212" aria-hidden="true" focusable="false">
-          <defs>
-            <marker
-              id="learn-seats-head"
-              viewBox="0 0 10 10"
-              refX="8"
-              refY="5"
-              markerWidth="10"
-              markerHeight="10"
-              markerUnits="userSpaceOnUse"
-              orient="auto"
-            >
-              <path class="learn-seats-turn" d="M2.5 1.5 8 5 2.5 8.5" />
-            </marker>
-          </defs>
-          <path
-            :for={d <- seat_turns()}
-            class="learn-seats-turn"
-            marker-end="url(#learn-seats-head)"
-            d={d}
-          />
-        </svg>
-        <span class="learn-seat learn-seat-top learn-seat-us">
-          <span class="learn-seat-name">Partner</span>
-          <.seat_cards count={5} />
-        </span>
-        <span class="learn-seat learn-seat-left">
-          <span class="learn-seat-name">Opponent</span>
-          <.seat_cards count={5} />
-        </span>
-        <span class="learn-seat learn-seat-kitty">
-          <.seat_cards count={3} />
-          <span class="learn-seat-label">Kitty</span>
-        </span>
-        <span class="learn-seat learn-seat-right">
-          <span class="learn-seat-name">Opponent</span>
-          <.seat_cards count={5} />
-        </span>
-        <span class="learn-seat learn-seat-you learn-seat-us">
-          <span class="learn-seat-name">You</span>
-          <.seat_cards count={5} />
-        </span>
+    <div
+      id="learn-player"
+      class="learn-player"
+      phx-hook="HandReplay"
+      phx-update="ignore"
+      data-hand={Jason.encode!(Map.take(@hand, [:seats, :dealer, :bidder, :bids, :kept, :tricks]))}
+    >
+      <div class="learn-player-stage">
+        <figure class="learn-seats">
+          <p class="learn-seats-title">Setup</p>
+          <div class="learn-seats-table">
+            <svg viewBox="0 0 300 212" aria-hidden="true" focusable="false">
+              <defs>
+                <marker
+                  id="learn-seats-head"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="10"
+                  markerHeight="10"
+                  markerUnits="userSpaceOnUse"
+                  orient="auto"
+                >
+                  <path class="learn-seats-turn" d="M2.5 1.5 8 5 2.5 8.5" />
+                </marker>
+              </defs>
+              <path
+                :for={d <- seat_turns()}
+                class="learn-seats-turn"
+                marker-end="url(#learn-seats-head)"
+                d={d}
+              />
+            </svg>
+            <span class="learn-seat learn-seat-top learn-seat-us" data-seat="top">
+              <.seat_head name="Partner" seat="top" hand={@hand} />
+              <.seat_cards count={5} />
+            </span>
+            <span class="learn-seat learn-seat-left" data-seat="left">
+              <.seat_head name="Opponent" seat="left" hand={@hand} />
+              <.seat_cards count={5} />
+            </span>
+            <span class="learn-seat learn-seat-kitty" data-seat="kitty">
+              <.seat_cards count={3} />
+              <span class="learn-seat-label">Kitty</span>
+            </span>
+            <span class="learn-seat learn-seat-right" data-seat="right">
+              <.seat_head name="Opponent" seat="right" hand={@hand} />
+              <.seat_cards count={5} />
+            </span>
+            <span class="learn-seat learn-seat-you learn-seat-us" data-seat="you">
+              <.seat_head name="You" seat="you" hand={@hand} />
+              <.seat_cards count={5} />
+            </span>
+            <span class="learn-seats-trick">
+              <span :for={seat <- @hand.seats} data-slot={seat}></span>
+            </span>
+            <span class="learn-seats-score" data-replay-score hidden>
+              <span class="learn-seats-us">
+                <span class="sr-only">You and Partner</span> {signed(@hand.scores.us)}
+              </span>
+              <span><span class="sr-only">Opponents</span> {signed(@hand.scores.them)}</span>
+            </span>
+          </div>
+          <figcaption>
+            Partners sit across from each other. <br /> The game moves clockwise (to the left).
+          </figcaption>
+        </figure>
+        <div class="learn-player-bar learn-screen">
+          <button type="button" class="learn-player-skip" data-replay-back hidden disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="m14.5 6-6 6 6 6" />
+            </svg>
+            Back
+          </button>
+          <button type="button" class="learn-player-play" data-replay-button hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path class="learn-player-icon-play" d="M8 5v14l11-7z" />
+              <path class="learn-player-icon-pause" d="M7 5h4v14H7zM13 5h4v14h-4z" />
+              <path class="learn-player-icon-again" d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4.5H9" />
+            </svg>
+            <span data-replay-label>Watch a hand</span>
+          </button>
+          <button type="button" class="learn-player-skip" data-replay-next hidden>
+            Next
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="m9.5 6 6 6-6 6" />
+            </svg>
+          </button>
+        </div>
       </div>
-      <figcaption>
-        Partners sit across from each other. <br /> The game moves clockwise (to the left). <br />
-        Each player is dealt 5 cards, and 3 cards are dealt to the Kitty.
-      </figcaption>
-    </figure>
+      <ol class="learn-steps">
+        <li class="learn-step learn-step-setup learn-screen is-current" data-replay-step="0">
+          <h3><button type="button" class="learn-step-go">Setup</button></h3>
+          <p>Partners sit across from each other. The game moves clockwise (to the left).</p>
+        </li>
+        <li
+          :for={{step, number} <- Enum.with_index(@steps, 1)}
+          class="learn-step"
+          data-replay-step={number}
+        >
+          <h3><button type="button" class="learn-step-go">{step.title}</button></h3>
+          <p>{step.brief}</p>
+        </li>
+      </ol>
+      <p class="sr-only" aria-live="polite" data-replay-live></p>
+    </div>
+    """
+  end
+
+  # A seat's name, and beside it what the hand puts there as it is played:
+  # what the player says when bidding, the bid that won with its trump, the
+  # tricks taken, and the deck by the dealer.
+  attr :name, :string, required: true
+  attr :seat, :string, required: true
+  attr :hand, :map, required: true
+
+  defp seat_head(assigns) do
+    bid = Enum.find_value(assigns.hand.bids, &(&1.seat == assigns.seat && &1.bid))
+    assigns = assign(assigns, :said, if(bid > 0, do: "Bid #{bid}", else: "Pass"))
+
+    ~H"""
+    <span class="learn-seat-head">
+      <span class="learn-seat-name">{@name}</span>
+      <span class="learn-seat-aside">
+        <span class="learn-seat-say" data-replay-say hidden>{@said}</span>
+        <span
+          :if={@seat == @hand.bidder}
+          class={["learn-seat-say", @hand.trump in [:hearts, :diamonds] && "learn-card-red"]}
+          data-replay-bid
+          hidden
+        >
+          {@hand.bid} <.pip suit={@hand.trump} /><span class="sr-only">{suit_name(@hand.trump)}</span>
+        </span>
+        <span class="learn-seat-tricks" data-replay-tricks></span>
+      </span>
+      <span :if={@seat == @hand.dealer} class="learn-seat-dealer" data-replay-dealer hidden>
+        <span class="learn-seat-deck" data-replay-deck></span> Dealer
+      </span>
+    </span>
     """
   end
 

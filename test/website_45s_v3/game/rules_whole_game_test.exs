@@ -65,7 +65,6 @@ defmodule Website45sV3.Game.RulesWholeGameTest do
     assert totals.set_back >= 50 * @scale
     assert totals.thirty_bids >= 12 * @scale
     assert totals.bagged >= 12 * @scale
-    assert totals.holds >= 12 * @scale
     assert totals.illegal_refused >= 500 * @scale
     # Both teams reaching 120 in one hand is about one game in eighty.
     if @scale >= 4, do: assert(totals.both_crossed >= 1)
@@ -453,7 +452,6 @@ defmodule Website45sV3.Game.RulesWholeGameTest do
       set_back: 0,
       thirty_bids: 0,
       bagged: 0,
-      holds: 0,
       no_trump_played: 0
     }
 
@@ -553,7 +551,7 @@ defmodule Website45sV3.Game.RulesWholeGameTest do
     else
       Enum.reduce_while(
         bids,
-        {:ok, 0, nil, nil, %{bagged: 0, holds: 0, thirty_bids: 0}},
+        {:ok, 0, nil, nil, %{bagged: 0, thirty_bids: 0}},
         &verify_bid(&1, &2, dealer)
       )
     end
@@ -581,7 +579,6 @@ defmodule Website45sV3.Game.RulesWholeGameTest do
     %{
       st
       | bagged: st.bagged + if(dealer? and high == 0, do: 1, else: 0),
-        holds: st.holds + if(dealer? and v == high, do: 1, else: 0),
         thirty_bids: st.thirty_bids + if(v == 30, do: 1, else: 0)
     }
   end

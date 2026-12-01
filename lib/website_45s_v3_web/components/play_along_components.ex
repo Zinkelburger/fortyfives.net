@@ -3,7 +3,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
   The play-along hand on the rules page, drawn as a small table: the four
   seats in a diamond with the reader's partner across, the reader's cards
   below, and the same two steps as the real table (tap, then confirm). A
-  scene is a closed row under its section until the reader opens it. `PlayAlong` holds the hand and each
+  scene sits open under its section, and its row closes it. `PlayAlong` holds the hand and each
   scene's state; this module only draws them.
   """
   use Website45sV3Web, :html
@@ -77,112 +77,6 @@ defmodule Website45sV3Web.PlayAlongComponents do
             class="play-next"
             href={"#play-#{elem(@next, 0)}"}
           >
-            {elem(@next, 1)}
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M12 5v14M6 13l6 6 6-6" />
-            </svg>
-          </a>
-          <button type="button" class="play-reset" {on_tap(@scene, "reset")}>Start over</button>
-        </div>
-      </div>
-    </div>
-    """
-  end
-
-  # Where a try scene sends the reader once its tricks are played.
-  @try_next %{first: {"#cards", "Next: card ranks"}, more: {"#game", "Next: the game"}}
-
-  @doc """
-  A scene of tricks to try (`PlayAlong.try_trick/2`), open from the start:
-  three cards played, the reader's to choose from, and under them what may
-  be played and why, then what came of the card played.
-  """
-  attr :scene, :atom, required: true
-  attr :state, :map, required: true
-
-  def try_trick(assigns) do
-    %{scene: scene, state: state} = assigns
-    trick = PlayAlong.try_trick(scene, state.index)
-    played = state.stage in [:played, :done]
-    result = if played, do: PlayAlong.try_result(trick, state.played)
-
-    assigns =
-      assign(assigns,
-        trick: trick,
-        played: played,
-        result: result,
-        shown: Map.new(if(played, do: result.plays, else: trick.plays)),
-        hand: trick.hand -- List.wrap(state.played),
-        legal: PlayAlong.try_legal(trick),
-        seats: %{players: PlayAlong.script().players, dealer: nil},
-        next: Map.fetch!(@try_next, scene)
-      )
-
-    ~H"""
-    <div id={"play-#{@scene}"} class="play play-try" data-stage={@state.stage}>
-      <div class="play-body">
-        <p class="play-status">
-          <span>
-            Trump
-            <PageHTML.pip suit={@trick.trump} /><span class="sr-only">{PageHTML.suit_name(
-              @trick.trump
-            )}</span>
-          </span>
-        </p>
-        <.table
-          script={@seats}
-          turn={!@played && "You"}
-          winner={@played && @result.winner}
-          leader={@trick.leader}
-        >
-          <:seat :let={player}>
-            <span
-              :if={@shown[player]}
-              id={"play-#{@scene}-#{@trick.number}-#{seat_id(player)}"}
-              class="play-card"
-            >
-              <.face card={@shown[player]} />
-            </span>
-            <span :if={!@shown[player]} class="play-slot"></span>
-          </:seat>
-        </.table>
-        <.hand
-          cards={@hand}
-          scene={!@played && @scene}
-          action="select"
-          selected={List.wrap(@state.selected)}
-          dimmed={if @played, do: [], else: @hand -- @legal}
-        />
-        <%!-- The button says what to do next. The note under the cards
-             says why they may or may not be played; a card that cannot be
-             played marks the note, so nothing moves, and the reason is also
-             read out. --%>
-        <div :if={@state.stage == :turn} class="play-actions">
-          <button
-            type="button"
-            class="play-confirm"
-            disabled={@state.selected == nil}
-            {on_tap(@scene, "confirm")}
-          >
-            {if @state.selected, do: "Play Card", else: "Tap a card"}
-          </button>
-        </div>
-        <div :if={@state.stage == :played} class="play-actions">
-          <button type="button" class="play-confirm" {on_tap(@scene, "next")}>Next trick</button>
-        </div>
-        <p class="sr-only" role="status">{@state.hint}</p>
-        <.why marked={@state.hint}>
-          <.result
-            :if={@played}
-            winner={@result.winner}
-            note={@result.note}
-            best={@result.best}
-            beaten={@result.beaten}
-          />
-          <p :if={!@played}><strong>{@trick.led_note}</strong> {@trick.why}</p>
-        </.why>
-        <div :if={@played} class="play-foot">
-          <a :if={@state.stage == :done} class="play-next" href={elem(@next, 0)}>
             {elem(@next, 1)}
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="M12 5v14M6 13l6 6 6-6" />
@@ -292,6 +186,12 @@ defmodule Website45sV3Web.PlayAlongComponents do
       )
 
     ~H"""
+    <p class="play-status">
+      <span>
+        Trump
+        <PageHTML.pip suit={@script.trump} /><span class="sr-only">{PageHTML.suit_name(@script.trump)}</span>
+      </span>
+    </p>
     <.hand
       cards={@cards}
       scene={!@done && :discarding}
@@ -318,9 +218,9 @@ defmodule Website45sV3Web.PlayAlongComponents do
     <.why marked={@state.hint} hint={@state.hint}>
       <.lead text={
         if @done,
-          do: "This is your hand. You discarded five and the dealer dealt you two.",
+          do: "This is your hand. You discarded six and the dealer dealt you three.",
           else:
-            "You hold your five cards and the three from the kitty. Tap the ones to keep: the 5 of Spades, the Ace of Hearts and the King of Diamonds. Then Confirm Keep."
+            "You hold your five cards and the three from the kitty. Tap your trumps to keep them: the 5 of Spades and the Ace of Hearts. Then Confirm Keep."
       } />
     </.why>
     """

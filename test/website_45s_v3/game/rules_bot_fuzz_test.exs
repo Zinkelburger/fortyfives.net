@@ -5,7 +5,7 @@ defmodule Website45sV3.Game.RulesBotFuzzTest do
   `BotPlayer` must never return a bid, keep or card the game would refuse:
   an illegal answer leaves the seat's turn unplayed and the table stalls.
   Fuzzed over seeded random game states against both the live rules
-  (`Rules.valid_bid?/5`, `Rules.validate_discard/2`, the legal-move map)
+  (`Rules.valid_bid?/4`, `Rules.validate_discard/2`, the legal-move map)
   and the rules page (`RulesOracle`).
   """
   use ExUnit.Case, async: true
@@ -50,7 +50,7 @@ defmodule Website45sV3.Game.RulesBotFuzzTest do
 
         live_ok =
           match?({:ok, ^bid, ^suit}, Rules.parse_bid(Integer.to_string(bid), suit)) and
-            Rules.valid_bid?(bid, suit, high, bagged, dealer?)
+            Rules.valid_bid?(bid, suit, high, bagged)
 
         if live_ok and {bid, suit} in O.legal_bids(high, dealer?) do
           {fails, r}

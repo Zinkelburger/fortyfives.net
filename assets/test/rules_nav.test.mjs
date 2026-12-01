@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {RulesNav, PrintPage, currentIndex} from '../js/rules_nav.mjs'
+import {RulesNav, currentIndex} from '../js/rules_nav.mjs'
 
 test('the section being read is the last whose heading reached the line', () => {
   assert.equal(currentIndex([300, 900, 1500], 24), 0)
@@ -136,24 +136,4 @@ test('the Print button prints the page', t => {
   listeners.click({target: {closest: selector => selector === '[data-print]' ? {} : null}})
   assert.equal(printed, 1)
   assert.equal(list.hidden, true)
-})
-
-test('a page with only the Print button prints too', t => {
-  let printed = 0
-  const listeners = {}
-  globalThis.window = {print: () => { printed += 1 }}
-  t.after(() => { delete globalThis.window })
-  const el = {
-    addEventListener(name, fn) { listeners[name] = fn },
-    removeEventListener(name) { delete listeners[name] },
-  }
-  const hook = {...PrintPage, el}
-  hook.mounted()
-
-  listeners.click({target: {closest: selector => selector === '[data-print]' ? {} : null}})
-  listeners.click({target: {closest: () => null}})
-  assert.equal(printed, 1)
-
-  hook.destroyed()
-  assert.equal(listeners.click, undefined)
 })

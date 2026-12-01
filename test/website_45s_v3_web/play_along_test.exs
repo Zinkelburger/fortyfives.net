@@ -1,12 +1,12 @@
 defmodule Website45sV3Web.PlayAlongTest do
   @moduledoc """
-  The rules page's play-along hand, replayed through the game's own rules,
-  and the taps a reader makes in each scene.
+  The taps a reader makes in each scene of the rules page's play-along hand.
   """
   use ExUnit.Case, async: true
 
+  import Phoenix.LiveViewTest, only: [render_component: 2]
+
   alias Website45sV3.Game.Card
-  alias Website45sV3.Game.Rules
   alias Website45sV3Web.PlayAlong
 
   defp tap(scenes, scene, action, arg \\ nil) do
@@ -18,165 +18,6 @@ defmodule Website45sV3Web.PlayAlongTest do
   end
 
   defp code(value, suit), do: Card.encode(Card.new(value, suit))
-
-  describe "the scripted hand" do
-    setup do
-      %{script: PlayAlong.script()}
-    end
-
-    test "is bid as the page tells it", %{script: script} do
-      # Bidding starts on the dealer's left and goes around once.
-      order = script.players
-      start = Enum.find_index(order, &(&1 == script.dealer)) + 1
-
-      assert Enum.map(script.bids, &elem(&1, 0)) ==
-               for(i <- 0..3, do: Enum.at(order, rem(start + i, 4)))
-
-      Enum.reduce(script.bids, 0, fn {player, bid}, highest ->
-        suit = if bid == 0, do: :pass, else: script.trump
-        assert Rules.valid_bid?(bid, suit, highest, false, player == script.dealer)
-        max(bid, highest)
-      end)
-
-      assert {script.bid, script.bidder, script.trump} == {20, "You", :spades}
-    end
-
-    test "keeps and draws a legal hand, with every card dealt once", %{script: script} do
-      held = script.dealt ++ script.kitty
-      assert length(script.dealt) == 5 and length(script.kitty) == 3
-      assert {:ok, _} = Rules.validate_discard(Enum.map(script.keep, &Card.encode/1), held)
-      assert Enum.sort(script.keep ++ script.drawn) == Enum.sort(script.hands["You"])
-
-      all = Enum.flat_map(Map.values(script.hands), & &1) ++ (held -- script.keep)
-      assert length(all) == 25 and all == Enum.uniq(all)
-      for hand <- Map.values(script.hands), do: assert(length(hand) == 5)
-    end
-
-    test "is five tricks of legal plays, each led by the last winner", %{script: script} do
-      order = script.players
-
-      {hands, _leader} =
-        Enum.reduce(script.tricks, {script.hands, script.bidder}, fn trick, {hands, leader} ->
-          assert trick.leader == leader
-
-          # Play goes to the left from the leader.
-          start = Enum.find_index(order, &(&1 == leader))
-
-          assert Enum.map(trick.plays, &elem(&1, 0)) ==
-                   for(i <- 0..3, do: Enum.at(order, rem(start + i, 4)))
-
-          hands =
-            Enum.reduce(trick.plays, hands, fn {player, card}, hands ->
-              hand = Map.fetch!(hands, player)
-
-              legal =
-                if player == leader,
-                  do: hand,
-                  else: Rules.legal_moves(hand, trick.led, script.trump)
-
-              assert card in legal,
-                     "#{player} cannot play #{Card.to_string(card)} on #{Card.to_string(trick.led)}"
-
-              Map.put(hands, player, hand -- [card])
-            end)
-
-          {hands, trick.winner}
-        end)
-
-      assert Enum.all?(Map.values(hands), &(&1 == []))
-    end
-
-    test "is won and scored as the page tells it", %{script: script} do
-      assert Enum.map(script.tricks, & &1.winner) == [
-               "You",
-               "Opponent 2",
-               "Opponent 2",
-               "Partner",
-               "You"
-             ]
-
-      assert script.tricks_taken == %{team1: 3, team2: 2}
-      assert script.best_trump.player_id == "You"
-      assert script.best_trump.card == Card.new(5, :spades)
-      assert script.points == %{team1: 20, team2: 10}
-      assert script.changes == %{team1: 20, team2: 10}
-    end
-
-    test "trick 3 makes the reader follow suit", %{script: script} do
-      trick = PlayAlong.trick_at(:playing, 2)
-      hand = PlayAlong.hand_before(trick)
-
-      assert trick.number == 3 and trick.led == Card.new(11, :hearts)
-      assert Card.new(4, :clubs) in hand
-
-      assert Enum.sort(PlayAlong.legal(trick, hand)) ==
-               Enum.sort([Card.new(1, :hearts), Card.new(9, :hearts)])
-
-      assert script.trump == :spades
-    end
-
-    test "trick 4 is a renege: the Ace of Hearts may be kept or played", %{script: script} do
-      trick = PlayAlong.trick_at(:reneging, 0)
-      hand = PlayAlong.hand_before(trick)
-
-      assert trick.number == 4 and trick.led == Card.new(8, :spades)
-      assert Enum.filter(hand, &Card.trump?(&1, script.trump)) == [Card.new(1, :hearts)]
-      assert Enum.sort(PlayAlong.legal(trick, hand)) == Enum.sort(hand)
-    end
-  end
-
-  describe "the tricks to try" do
-    # Each trick, the cards the game allows, and who wins with each.
-    @tries [
-      {:first, 0, [{{13, :spades}, "You"}]},
-      {:more, 0, [{{12, :diamonds}, "Opponent 1"}, {{2, :spades}, "You"}]},
-      {:more, 1, [{{3, :spades}, "You"}, {{1, :hearts}, "You"}, {{10, :diamonds}, "Opponent 2"}]}
-    ]
-
-    test "allow the cards the game allows, and the game names the winner" do
-      for {scene, index, outcomes} <- @tries do
-        trick = PlayAlong.try_trick(scene, index)
-        legal = for {{value, suit}, _winner} <- outcomes, do: Card.new(value, suit)
-
-        assert Enum.sort(PlayAlong.try_legal(trick)) == Enum.sort(legal)
-        assert length(trick.plays) == 3 and length(trick.hand) == 3
-
-        for {{value, suit}, winner} <- outcomes do
-          result = PlayAlong.try_result(trick, Card.new(value, suit))
-          assert result.winner == winner
-          assert is_binary(result.note)
-        end
-      end
-    end
-
-    test "trump led leaves one card to play; the others are refused" do
-      scenes = tap(PlayAlong.new(), :first, "select", code(8, :hearts))
-      assert scenes.first.selected == nil
-      assert scenes.first.hint == "Trump is led. You have to play a trump."
-      assert tap(scenes, :first, "confirm").first.stage == :turn
-
-      scenes = scenes |> tap(:first, "select", code(13, :spades)) |> tap(:first, "confirm")
-      assert %{stage: :done, played: %Card{value: 13, suit: :spades}} = scenes.first
-      assert tap(scenes, :first, "reset") == PlayAlong.new()
-    end
-
-    test "the later tricks come one after the other" do
-      scenes =
-        PlayAlong.new()
-        |> tap(:more, "select", code(2, :spades))
-        |> tap(:more, "confirm")
-
-      assert %{stage: :played, index: 0} = scenes.more
-
-      scenes = tap(scenes, :more, "next")
-      assert scenes.more == %{stage: :turn, index: 1, selected: nil, played: nil, hint: nil}
-
-      scenes = scenes |> tap(:more, "select", code(1, :hearts)) |> tap(:more, "confirm")
-      assert %{stage: :done, index: 1} = scenes.more
-      assert tap(scenes, :more, "next") == scenes
-      assert tap(scenes, :more, "select", code(5, :spades)) == scenes
-    end
-  end
 
   describe "bidding" do
     test "15 cannot be picked over the 15 already bid, and the scripted bid ends the scene" do
@@ -212,11 +53,12 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert tap(scenes, :discarding, "confirm").discarding.stage == :turn
 
       other = scenes |> tap(:discarding, "toggle", code(7, :clubs)) |> tap(:discarding, "confirm")
-      assert other.discarding.stage == :turn and other.discarding.hint =~ "keep the 5 of Spades"
+
+      assert other.discarding.stage == :turn and
+               other.discarding.hint =~ "the 5 of Spades and the Ace of Hearts"
 
       kept =
-        Enum.reduce([code(5, :spades), code(1, :hearts), code(13, :diamonds)], scenes, fn card,
-                                                                                          scenes ->
+        Enum.reduce([code(5, :spades), code(1, :hearts)], scenes, fn card, scenes ->
           tap(scenes, :discarding, "toggle", card)
         end)
 
@@ -303,6 +145,78 @@ defmodule Website45sV3Web.PlayAlongTest do
           ] do
         assert PlayAlong.handle(scenes, params) == scenes
       end
+    end
+  end
+
+  describe "the hand the Setup figure plays back" do
+    alias Website45sV3Web.RulesGuide
+
+    test "everyone keeps 1 to 5 cards, the reader the scripted two" do
+      script = PlayAlong.script()
+
+      assert Map.keys(script.kept) == Enum.sort(script.players)
+      assert Enum.all?(Map.values(script.kept), &(&1 in 1..5))
+      assert script.kept["You"] == length(script.keep)
+    end
+
+    test "it is the example hand, with the players named by their seats" do
+      replay = RulesGuide.replay()
+
+      assert replay.seats == ~w(you left top right)
+      assert %{dealer: "top", bidder: "you", bid: 20, trump: :spades} = replay
+
+      # Bidding starts on the dealer's left and ends with the dealer.
+      assert Enum.map(replay.bids, & &1.seat) == ~w(right you left top)
+      assert Enum.map(replay.bids, & &1.bid) == [15, 20, 0, 0]
+
+      assert replay.kept == %{"you" => 2, "left" => 1, "top" => 2, "right" => 3}
+      assert Enum.map(replay.tricks, & &1.winner) == ~w(you right right top you)
+      assert hd(replay.tricks).plays == ~w(you left top right)
+
+      # Each trick is led by the bidder, then by whoever took the one before.
+      leaders = Enum.map(replay.tricks, &hd(&1.plays))
+      assert leaders == ["you" | replay.tricks |> Enum.map(& &1.winner) |> Enum.drop(-1)]
+
+      assert replay.scores == %{us: 20, them: 10}
+    end
+
+    test "the player renders what the hand shows, hidden until it is played" do
+      html =
+        render_component(&Website45sV3Web.PageHTML.seats/1,
+          hand: RulesGuide.replay(),
+          steps: RulesGuide.glance()
+        )
+
+      doc = LazyHTML.from_fragment(html)
+      count = fn selector -> doc |> LazyHTML.query(selector) |> Enum.count() end
+
+      text = fn selector ->
+        doc |> LazyHTML.query(selector) |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+      end
+
+      assert Enum.sort(text.("[data-replay-say][hidden]")) == ["Bid 15", "Bid 20", "Pass", "Pass"]
+      assert [bid] = text.(~s([data-seat="you"] [data-replay-bid][hidden]))
+      assert bid =~ "20" and bid =~ "Spades"
+      assert count.(~s([data-seat="top"] [data-replay-dealer][hidden] [data-replay-deck])) == 1
+      assert [score] = text.("[data-replay-score][hidden]")
+      assert score =~ "+20" and score =~ "+10"
+
+      # The bar's buttons wait for the script.
+      for button <- ~w(back button next) do
+        assert count.("button[data-replay-#{button}][hidden]") == 1
+      end
+
+      # The lines: Setup, for the screen and marked from the start, then the
+      # five steps, each picked by its name.
+      assert text.("[data-replay-step] .learn-step-go") == ~w(Setup Deal Bid Keep Play Score)
+      assert count.(~s(.learn-screen.is-current[data-replay-step="0"])) == 1
+      assert count.(".learn-screen[data-replay-step]") == 1
+
+      # As dealt: five cards a seat and three in the kitty.
+      assert count.(".learn-seat-card") == 23
+
+      assert [json] = doc |> LazyHTML.query("#learn-player") |> LazyHTML.attribute("data-hand")
+      assert %{"seats" => _, "dealer" => "top", "tricks" => [_ | _]} = Jason.decode!(json)
     end
   end
 end

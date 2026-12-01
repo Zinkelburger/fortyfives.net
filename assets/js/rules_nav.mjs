@@ -94,15 +94,3 @@ export const RulesNav = {
     }
   },
 }
-
-// A page with the Print button and no contents (the cheat sheet).
-export const PrintPage = {
-  mounted() {
-    this.onClick = event => { if (event.target.closest?.('[data-print]')) window.print() }
-    this.el.addEventListener('click', this.onClick)
-  },
-
-  destroyed() {
-    this.el.removeEventListener('click', this.onClick)
-  },
-}

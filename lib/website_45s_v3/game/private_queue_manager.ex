@@ -8,6 +8,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   and 2 are partners against seats 1 and 3. A player takes the first open
   seat, or the one they ask for, and can move to an open seat while the
   table fills (`move_player/3`), which is how a group picks its partners.
+  `swap_partners/2` turns seats 1-3 one place, so pressing it again and
+  again goes through all three pairings.
 
   As in the public queue, the process that adds a player holds their seat
   (see `QueueHolders`): once every tab holding it has released it, the player
@@ -46,6 +48,9 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # straight away, and the network limit bounds everything else.
   @create_cooldown_s 15
   @default_max_queues 100
+  # A lobby's partners change at most this often (`config :partner_swap_ms`),
+  # so two players pressing at once do not undo each other.
+  @partner_swap_ms 1_000
   # How soon a full lobby whose game could not start (the server is at its
   # game cap) tries again.
   @retry_start_ms 1_000
@@ -109,6 +114,15 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   """
   def move_player(id, user_id, seat) do
     GenServer.call(__MODULE__, {:move_player, id, user_id, seat})
+  end
+
+  @doc """
+  Turns the players in seats 1-3 one seat on (1 to 2, 2 to 3, 3 to 1), open
+  seats with them, so seat 0's partner is the next of the other three. Only
+  a seated player can, and only once per `@partner_swap_ms` in a lobby.
+  """
+  def swap_partners(id, user_id) do
+    GenServer.call(__MODULE__, {:swap_partners, id, user_id})
   end
 
   def queue_players(id) do
@@ -205,6 +219,21 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   def handle_call({:move_player, id, user_id, seat}, _from, state) do
     {result, state} = move(state, id, user_id, seat)
     {:reply, result, state}
+  end
+
+  def handle_call({:swap_partners, id, user_id}, _from, state) do
+    now = System.monotonic_time(:millisecond)
+    window = Application.get_env(:website_45s_v3, :partner_swap_ms, @partner_swap_ms)
+
+    with %{seats: seats} = queue <- state.queues[id],
+         true <- Map.has_key?(seats, user_id),
+         true <- now - Map.get(queue, :swapped_at, now - window) >= window do
+      seats = Map.new(seats, fn {player, seat} -> {player, next_seat(seat)} end)
+      announce(id)
+      {:reply, :ok, put_in(state.queues[id], Map.merge(queue, %{seats: seats, swapped_at: now}))}
+    else
+      _ -> {:reply, {:error, :not_swapped}, state}
+    end
   end
 
   def handle_call({:queue_players, id}, _from, state) do
@@ -643,6 +672,10 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       end
     end)
   end
+
+  # Seat 0 stays; 1, 2 and 3 go round.
+  defp next_seat(0), do: 0
+  defp next_seat(seat), do: rem(seat, 3) + 1
 
   # A joining player's choice of seat, if it is open.
   defp ask_seat(%{seats: seats} = queue, user_id, seat) do

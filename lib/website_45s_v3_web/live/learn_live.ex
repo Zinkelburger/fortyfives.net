@@ -14,18 +14,20 @@ defmodule Website45sV3Web.LearnLive do
        json_ld: RulesGuide.questions_json_ld(),
        sections: RulesGuide.sections(),
        questions: RulesGuide.questions(),
-       quick_rules: RulesGuide.quick_rules(),
+       glance: RulesGuide.glance(),
        trump_rows: RulesGuide.trump_rows(),
        off_suit_rows: RulesGuide.off_suit_rows(),
+       top_trumps: RulesGuide.top_trumps(),
        renege_cases: RulesGuide.renege_cases(),
        score_rows: RulesGuide.score_rows(),
        example: RulesGuide.example(),
+       replay: RulesGuide.replay(),
        play_along: PlayAlong.new(),
-       play_open: MapSet.new()
+       play_open: MapSet.new(PlayAlong.scenes())
      )}
   end
 
-  # A play-along scene is a closed row under its section until it is opened.
+  # A play-along scene is open under its section until its row is closed.
   def handle_event("play_along_show", %{"scene" => name}, socket) do
     open = socket.assigns.play_open
 

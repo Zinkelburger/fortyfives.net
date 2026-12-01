@@ -198,7 +198,7 @@ defmodule Website45sV3.Game.QueueTest do
       assert :ok = in_tab(tab_b, fn -> QueueStarter.remove_player({"Alice", user_id}) end)
       assert holders.() == []
       assert QueueStarter.player_count() == 0
-      assert_receive {:queue_players, new_version, []}
+      assert_receive {:queue_players, new_version, [], [nil, nil, nil, nil]}
       assert new_version > version
     end
 
@@ -208,9 +208,12 @@ defmodule Website45sV3.Game.QueueTest do
       [first, second] = for _ <- 1..2, do: unique("queue_user_")
 
       {_tab, :ok} = tab(fn -> QueueStarter.add_player({"Anonymous", first}) end)
-      assert_receive {:queue_players, v1, [{"Anonymous1", ^first}]}
+      assert_receive {:queue_players, v1, [{"Anonymous1", ^first}], _seats}
       {_tab, :ok} = tab(fn -> QueueStarter.add_player({"Anonymous", second}) end)
-      assert_receive {:queue_players, v2, [{"Anonymous1", ^first}, {"Anonymous2", ^second}]}
+
+      assert_receive {:queue_players, v2, [{"Anonymous1", ^first}, {"Anonymous2", ^second}],
+                      [{_, ^first}, {_, ^second}, nil, nil]}
+
       assert v2 == v1 + 1
       assert {^v2, [{_, ^first}, {_, ^second}]} = QueueStarter.players()
 
@@ -221,12 +224,14 @@ defmodule Website45sV3.Game.QueueTest do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       user_id = unique("queue_user_")
 
-      {late, {:not_queued, _version, []}} = tab(fn -> QueueStarter.hold_if_queued(user_id) end)
+      {late, {:not_queued, _version, [], _seats}} =
+        tab(fn -> QueueStarter.hold_if_queued(user_id) end)
+
       assert QueueStarter.player_count() == 0
 
       {joined, :ok} = tab(fn -> QueueStarter.add_player({"Alice", user_id}) end)
 
-      assert {:queued, _version, [{"Alice", ^user_id}]} =
+      assert {:queued, _version, [{"Alice", ^user_id}], _seats} =
                in_tab(late, fn -> QueueStarter.hold_if_queued(user_id) end)
 
       # The page that joined goes away (a reconnect): the other keeps the place.
@@ -237,7 +242,10 @@ defmodule Website45sV3.Game.QueueTest do
 
       # Once the player has left, catching up does not put them back.
       :ok = QueueStarter.remove_player({"Alice", user_id})
-      assert {:not_queued, _, []} = in_tab(late, fn -> QueueStarter.hold_if_queued(user_id) end)
+
+      assert {:not_queued, _, [], _} =
+               in_tab(late, fn -> QueueStarter.hold_if_queued(user_id) end)
+
       assert QueueStarter.player_count() == 0
     end
 
@@ -303,6 +311,54 @@ defmodule Website45sV3.Game.QueueTest do
       for game_name <- Enum.uniq(games), do: kill_game_on_exit(game_name)
       assert length(Enum.uniq(games)) == 2
       assert QueueStarter.player_count() == 0
+    end
+
+    test "swapping partners turns seats 1-3, and the game is dealt in seat order" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      [a, b, c, d] = for name <- ~w(A B C D), do: {name, unique("queue_user_")}
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(a, 1)}")
+      seats = fn -> QueueStarter.lineup() |> elem(2) |> Enum.map(&(&1 && elem(&1, 0))) end
+
+      for player <- [a, b, c], do: :ok = QueueStarter.add_player(player)
+      assert seats.() == ["A", "B", "C", nil]
+
+      # Not in the queue: nothing moves.
+      assert {:error, :not_swapped} = QueueStarter.swap_partners(unique("queue_user_"))
+
+      assert :ok = QueueStarter.swap_partners(elem(b, 1))
+      assert seats.() == ["A", nil, "B", "C"]
+      assert :ok = QueueStarter.swap_partners(elem(a, 1))
+      assert seats.() == ["A", "C", nil, "B"]
+
+      # A leaving frees a seat without moving anyone; the next to join takes it.
+      :ok = QueueStarter.remove_player(c)
+      assert seats.() == ["A", nil, nil, "B"]
+      :ok = QueueStarter.add_player(c)
+      assert seats.() == ["A", "C", nil, "B"]
+
+      :ok = QueueStarter.add_player(d)
+      assert_receive {:redirect, "/game/" <> game_name}, 2_000
+      kill_game_on_exit(game_name)
+      [{game_pid, _}] = Registry.lookup(Website45sV3.Registry, game_name)
+
+      assert GameController.get_game_state(game_pid).player_ids ==
+               Enum.map([a, c, d, b], &elem(&1, 1))
+
+      assert seats.() == [nil, nil, nil, nil]
+    end
+
+    test "the partners change at most once a second" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      # Another test's swap does not count against this one.
+      :sys.replace_state(QueueStarter, &%{&1 | swapped_at: nil})
+      Application.put_env(:website_45s_v3, :partner_swap_ms, 60_000)
+      on_exit(fn -> Application.put_env(:website_45s_v3, :partner_swap_ms, 0) end)
+      [a, b] = players = for name <- ~w(A B), do: {name, unique("queue_user_")}
+      on_exit(fn -> for player <- players, do: QueueStarter.remove_player(player) end)
+
+      for player <- players, do: :ok = QueueStarter.add_player(player)
+      assert :ok = QueueStarter.swap_partners(elem(a, 1))
+      assert {:error, :not_swapped} = QueueStarter.swap_partners(elem(b, 1))
     end
 
     test "a player's bots leave the queue with them" do
@@ -723,6 +779,44 @@ defmodule Website45sV3.Game.QueueTest do
 
       assert GameController.get_game_state(game_pid).player_ids ==
                Enum.map([a, d, b, c], &elem(&1, 1))
+    end
+
+    test "swapping partners goes through the three pairings" do
+      private_id = create_lobby()
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "private_queue:#{private_id}")
+      [a, b, c] = for name <- ~w(A B C), do: {name, unique("user_")}
+      names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
+
+      for player <- [a, b, c], do: :ok = PrivateQueueManager.add_player(private_id, player)
+      assert names.() == ["A", "B", "C", nil]
+
+      assert {:error, :not_swapped} =
+               PrivateQueueManager.swap_partners(private_id, unique("user_"))
+
+      flush_lobby_changes()
+      assert :ok = PrivateQueueManager.swap_partners(private_id, elem(c, 1))
+      assert_receive :lobby_changed
+      assert names.() == ["A", nil, "B", "C"]
+      assert :ok = PrivateQueueManager.swap_partners(private_id, elem(a, 1))
+      assert names.() == ["A", "C", nil, "B"]
+      assert :ok = PrivateQueueManager.swap_partners(private_id, elem(a, 1))
+      assert names.() == ["A", "B", "C", nil]
+    end
+
+    test "a lobby's partners change at most once a second" do
+      private_id = create_lobby()
+      Application.put_env(:website_45s_v3, :partner_swap_ms, 60_000)
+      on_exit(fn -> Application.put_env(:website_45s_v3, :partner_swap_ms, 0) end)
+      [a, b] = for name <- ~w(A B), do: {name, unique("user_")}
+
+      for player <- [a, b], do: :ok = PrivateQueueManager.add_player(private_id, player)
+      assert :ok = PrivateQueueManager.swap_partners(private_id, elem(a, 1))
+      assert {:error, :not_swapped} = PrivateQueueManager.swap_partners(private_id, elem(b, 1))
+
+      # Another lobby has its own second.
+      other = create_lobby()
+      :ok = PrivateQueueManager.add_player(other, a)
+      assert :ok = PrivateQueueManager.swap_partners(other, elem(a, 1))
     end
 
     test "a seated player asking for another open seat moves to it" do

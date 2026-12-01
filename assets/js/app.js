@@ -18,7 +18,8 @@ import {ResumeAnywhere} from "./resume_anywhere.mjs"
 import {TurnAttention} from "./turn_attention.mjs"
 import {Celebrate} from "./confetti.mjs"
 import {Turnstile} from "./turnstile_hook.mjs"
-import {RulesNav, PrintPage} from "./rules_nav.mjs"
+import {RulesNav} from "./rules_nav.mjs"
+import {HandReplay} from "./hand_replay.mjs"
 import {createSessionRecorder} from "./session_recorder.mjs"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
@@ -119,7 +120,7 @@ Hooks.AutoDismissFlash = {
 Hooks.ScoringCountdown = ScoringCountdown
 Hooks.PauseClock = PauseClock
 Hooks.RulesNav = RulesNav
-Hooks.PrintPage = PrintPage
+Hooks.HandReplay = HandReplay
 
 Hooks.GameDialog = {
   mounted() {

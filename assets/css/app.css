@@ -681,44 +681,6 @@ input[type='checkbox'], input[type='radio'] {
         margin: 14px 0 0;
 }
 
-/* The cheat sheet (page_html/cheat_sheet.html.heex): the rules page's
-   blocks alone, close together, in one column with no contents. */
-.learn-sheet .learn-layout {
-        display: block;
-        max-width: 31rem;
-}
-
-.learn-sheet .learn-body > section {
-        margin-top: 40px;
-}
-
-.learn-page .learn-sheet-note {
-        margin: -8px 0 0;
-        color: var(--learn-quiet);
-        font-size: var(--learn-note);
-}
-
-/* A term beside its line. */
-.learn-facts-rows {
-        display: block;
-}
-
-.learn-facts.learn-facts-rows > div {
-        grid-template-columns: 5.5em minmax(0, 1fr);
-        gap: 0 14px;
-        align-items: baseline;
-        border-left: 0;
-}
-
-.learn-facts.learn-facts-rows > div:nth-child(2) {
-        border-top: 1px solid var(--learn-line);
-}
-
-.learn-facts-rows dd {
-        font-size: var(--learn-note);
-        line-height: 1.5;
-}
-
 .learn-body > section > section {
         margin-top: 44px;
         padding-top: 24px;
@@ -1059,6 +1021,16 @@ input[type='checkbox'], input[type='radio'] {
         fill: currentColor;
 }
 
+/* A card with no rank, only its suit: the trump of the example hand. */
+.learn-card-suit {
+        margin-left: 2px;
+}
+
+.learn-card-suit .learn-pip {
+        width: 1.15em;
+        height: 1.15em;
+}
+
 .learn-page .learn-cards {
         display: inline-flex;
         flex-wrap: wrap;
@@ -1080,6 +1052,15 @@ input[type='checkbox'], input[type='radio'] {
         outline-offset: 1px;
 }
 
+/* Under a card order's heading: what its outlined cards are. */
+.learn-page .learn-ranks-key {
+        margin: 0 0 14px;
+}
+
+.learn-ranks-key strong {
+        color: #ffffff;
+}
+
 /* A line under a row of cards, on what is missing from it. */
 .learn-page .learn-rank-note {
         margin: 0;
@@ -1094,8 +1075,7 @@ input[type='checkbox'], input[type='radio'] {
 .learn-facts,
 .learn-ranks,
 .learn-cases,
-.learn-table-wrap,
-.learn-tricks {
+.learn-table-wrap {
         margin-bottom: 18px;
         border: 1px solid var(--learn-line);
         border-radius: 12px;
@@ -1104,22 +1084,23 @@ input[type='checkbox'], input[type='radio'] {
 
 .learn-facts > div,
 .learn-rank,
-.learn-cases > li,
-.learn-trick {
+.learn-cases > li {
         padding: 13px 16px;
         border-top: 1px solid var(--learn-line);
 }
 
 .learn-facts > div:first-child,
 .learn-rank:first-child,
-.learn-cases > li:first-child,
-.learn-trick:first-child {
+.learn-cases > li:first-child {
         border-top: 0;
 }
 
 /* The table of a partners game as it is dealt (PageHTML.seats/1): five
    cards at each seat, three in the kitty, your side filled and the other
-   outlined, and the turn going round to the left. */
+   outlined, and the turn going round to the left. Everything on the table
+   is sized in em, so the table's font size is its scale. These rules are
+   the figure as paper has it, with its title and caption; on screen it is
+   the player further down. */
 .learn-seats {
         display: flex;
         flex-wrap: wrap;
@@ -1142,9 +1123,10 @@ input[type='checkbox'], input[type='radio'] {
         margin: 0 auto;
         border-radius: 10px;
         background: #041624;
+        font-size: var(--learn-small);
 }
 
-.learn-seats-table svg {
+.learn-seats-table > svg {
         position: absolute;
         inset: 0;
         width: 100%;
@@ -1164,8 +1146,7 @@ input[type='checkbox'], input[type='radio'] {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 5px;
-        font-size: var(--learn-small);
+        gap: 0.45em;
         font-weight: 700;
         line-height: 1.3;
         white-space: nowrap;
@@ -1189,15 +1170,21 @@ input[type='checkbox'], input[type='radio'] {
         font-weight: 400;
 }
 
+.learn-seat-head {
+        position: relative;
+        display: flex;
+}
+
 .learn-seat-cards {
         display: flex;
-        gap: 2px;
+        gap: 0.18em;
 }
 
 .learn-seat-card {
-        width: 9px;
-        height: 13px;
-        border-radius: 2px;
+        flex: none;
+        width: 0.8em;
+        height: 1.16em;
+        border-radius: 0.18em;
         background: #f1f6fa;
 }
 
@@ -1205,13 +1192,461 @@ input[type='checkbox'], input[type='radio'] {
 .learn-seat-you { bottom: 5%; left: 50%; transform: translateX(-50%); }
 .learn-seat-left { top: 50%; left: 4%; transform: translateY(-50%); }
 .learn-seat-right { top: 50%; right: 4%; transform: translateY(-50%); }
-.learn-seat-kitty { top: 50%; left: 50%; gap: 2px; transform: translate(-50%, -50%); }
+.learn-seat-kitty { top: 50%; left: 50%; gap: 0.18em; transform: translate(-50%, -50%); }
 
 .learn-seats figcaption {
         flex: 1 1 11rem;
         font-size: var(--learn-note);
         line-height: 1.5;
 }
+
+/* A line of At a glance is picked by its name, a button that reads as the
+   heading it is in. The first line, Setup, is for the screen. */
+.learn-step-go {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        letter-spacing: inherit;
+        text-align: left;
+        appearance: none;
+}
+
+.learn-step.learn-step-setup {
+        counter-increment: none;
+}
+
+/* On screen, At a glance is a player (assets/js/hand_replay.mjs): the
+   table at the full width of its panel, a bar to play the example hand on
+   it or step through it, and the lines of the hand. The line of the step
+   on the table is marked, and picking a line shows its step. */
+@media screen {
+        .learn-player {
+                margin: 0 0 18px;
+                border: 1px solid var(--learn-line);
+                border-radius: 12px;
+                background: var(--learn-panel);
+                scroll-margin-top: calc(var(--learn-bar) + 10px);
+        }
+
+        /* The table and its bar scroll with the lines under them: the
+           player moves as one piece. */
+        .learn-player-stage {
+                border-bottom: 1px solid var(--learn-line);
+                border-radius: 11px 11px 0 0;
+                background: var(--learn-panel);
+        }
+
+        .learn-player .learn-seats {
+                display: block;
+                margin: 0;
+                padding: 4px 0;
+                border: 0;
+                border-radius: 11px 11px 0 0;
+                background: #041624;
+        }
+
+        .learn-player .learn-seats-title,
+        .learn-player figcaption {
+                display: none;
+        }
+
+        /* The table is as wide as its panel, up to a width that leaves a
+           short window room for the lines under it. Everything on it is
+           sized by its width. */
+        .learn-player .learn-seats-table {
+                max-width: min(26rem, 78vh - 100px);
+                border-radius: 0;
+                background: none;
+                container-type: inline-size;
+        }
+
+        .learn-player .learn-seats-table > * {
+                font-size: 0.85rem;
+                font-size: 4.12cqw;
+        }
+
+        .learn-player .learn-seats-table > .learn-seats-score {
+                font-size: 1rem;
+                font-size: 4.7cqw;
+        }
+
+        .learn-seats-table > svg {
+                transition: opacity 0.2s ease-out;
+        }
+
+        /* The turn arrows belong to Setup; a hand needs their room. */
+        .learn-player[data-step]:not([data-step="0"]) .learn-seats-table > svg {
+                opacity: 0;
+        }
+
+        /* A seat keeps its place when its cards are all played. */
+        .learn-seat-cards {
+                min-height: 1.16em;
+        }
+
+        /* Beside each name go what the player says when bidding, the bid
+           that won with its trump, and the tricks taken; by the dealer,
+           the deck. */
+        .learn-seat-aside,
+        .learn-seat-dealer {
+                position: absolute;
+                top: 0;
+                display: flex;
+                align-items: center;
+                gap: 0.45em;
+                height: 100%;
+        }
+
+        .learn-seat-top .learn-seat-aside { right: calc(100% + 0.7em); flex-direction: row-reverse; }
+        .learn-seat-you .learn-seat-aside { left: calc(100% + 0.7em); }
+        .learn-seat-left .learn-seat-aside { top: auto; bottom: calc(100% + 0.6em); left: 0; }
+        .learn-seat-right .learn-seat-aside { top: auto; bottom: calc(100% + 0.6em); right: 0; flex-direction: row-reverse; }
+
+        .learn-seat-top .learn-seat-dealer { left: calc(100% + 0.8em); }
+        .learn-seat-you .learn-seat-dealer { right: calc(100% + 0.8em); }
+        .learn-seat-left .learn-seat-dealer,
+        .learn-seat-right .learn-seat-dealer { top: calc(100% + 2.1em); left: 0; }
+
+        .learn-seat-dealer[hidden],
+        .learn-seat-say[hidden],
+        .learn-seats-score[hidden] {
+                display: none;
+        }
+
+        .learn-seat-deck {
+                flex: none;
+                width: 0.8em;
+                height: 1.16em;
+                margin-right: 0.18em;
+                border-radius: 0.18em;
+                background: #f1f6fa;
+                box-shadow: 0.18em 0.18em 0 #9fc3dc;
+        }
+
+        /* What a player says: a card-white bubble, its point toward the
+           name. */
+        .learn-seat-say {
+                position: relative;
+                display: inline-flex;
+                align-items: center;
+                gap: 0.25em;
+                padding: 0.3em 0.6em;
+                border-radius: 0.6em;
+                background: #f1f6fa;
+                color: #0b1b27;
+        }
+
+        .learn-seat-say.learn-card-red {
+                color: #b3261e;
+        }
+
+        .learn-seat-say::after {
+                content: "";
+                position: absolute;
+                width: 0.6em;
+                height: 0.6em;
+                background: inherit;
+                transform: rotate(45deg);
+        }
+
+        .learn-seat-top .learn-seat-say::after { top: calc(50% - 0.3em); right: -0.25em; }
+        .learn-seat-you .learn-seat-say::after { top: calc(50% - 0.3em); left: -0.25em; }
+        .learn-seat-left .learn-seat-say::after { bottom: -0.25em; left: 1em; }
+        .learn-seat-right .learn-seat-say::after { bottom: -0.25em; right: 1em; }
+
+        /* A trick taken: a card lying on its side, over the other three. */
+        .learn-seat-tricks {
+                display: flex;
+                gap: 0.36em;
+        }
+
+        .learn-seat-trick {
+                flex: none;
+                width: 1.16em;
+                height: 0.8em;
+                border-radius: 0.18em;
+                background: #f1f6fa;
+                box-shadow: 0.13em 0.13em 0 #9fc3dc;
+        }
+
+        .learn-seat-kitty.is-taken .learn-seat-label {
+                visibility: hidden;
+        }
+
+        /* The four places of a trick, each on its player's side of the
+           middle. */
+        .learn-seats-trick {
+                position: absolute;
+                top: 50%;
+                left: 50%;
+        }
+
+        .learn-seats-trick [data-slot] {
+                position: absolute;
+                display: flex;
+                width: 0.8em;
+                height: 1.16em;
+                margin: -0.58em 0 0 -0.4em;
+        }
+
+        .learn-seats-trick [data-slot="top"] { top: -1em; }
+        .learn-seats-trick [data-slot="you"] { top: 1em; }
+        .learn-seats-trick [data-slot="left"] { left: -1.25em; }
+        .learn-seats-trick [data-slot="right"] { left: 1.25em; }
+
+        .learn-seat-card.is-best {
+                outline: 0.18em solid #81cbf8;
+                outline-offset: 0.09em;
+        }
+
+        /* The score: your side filled and the other outlined, as the names
+           are. */
+        .learn-seats-score {
+                position: absolute;
+                top: 50%;
+                left: 50%;
+                display: grid;
+                gap: 0.4em;
+                justify-items: center;
+                font-weight: 700;
+                line-height: 1.3;
+                transform: translate(-50%, -50%);
+        }
+
+        .learn-seats-score > span {
+                padding: 0.2em 0.75em;
+                border: 1px solid #4d7491;
+                border-radius: 999px;
+                background: #071f31;
+        }
+
+        .learn-seats-score > .learn-seats-us {
+                border-color: #81cbf8;
+                background: #81cbf8;
+                color: #041624;
+        }
+
+        /* The bar: Back, the button that plays and pauses, Next. */
+        .learn-player-bar {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 8px;
+                padding: 8px 10px;
+        }
+
+        .learn-player-bar button {
+                display: inline-flex;
+                flex: none;
+                align-items: center;
+                justify-content: center;
+                gap: 6px;
+                min-height: 44px;
+                border: 1px solid #4d7491;
+                border-radius: 999px;
+                background: none;
+                color: #f0f7fc;
+                font: inherit;
+                font-weight: 700;
+                line-height: 1;
+                cursor: pointer;
+                transition: background-color 0.14s ease-out;
+        }
+
+        .learn-player-bar button[hidden] {
+                display: none;
+        }
+
+        .learn-player-bar button:hover {
+                background: #0d3049;
+        }
+
+        .learn-player-bar button:disabled {
+                border-color: var(--learn-line);
+                background: none;
+                color: #5f7f96;
+                cursor: default;
+        }
+
+        .learn-player-bar svg {
+                flex: none;
+                width: 18px;
+                height: 18px;
+        }
+
+        .learn-player-skip {
+                padding: 0 12px;
+        }
+
+        .learn-player-skip svg {
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2.4;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+        }
+
+        .learn-player-skip:first-child { padding-left: 6px; }
+        .learn-player-skip:last-child { padding-right: 6px; }
+
+        /* Wide enough for its longest label, so the bar holds still. */
+        .learn-player-bar .learn-player-play {
+                flex: 0 1 11rem;
+                min-width: 0;
+                padding: 0 10px;
+                white-space: nowrap;
+                border-color: #81cbf8;
+                background: #81cbf8;
+                color: #041624;
+        }
+
+        .learn-player-bar .learn-player-play:hover {
+                background: #a5dafa;
+        }
+
+        .learn-player-play svg {
+                fill: currentColor;
+        }
+
+        .learn-player-play .learn-player-icon-again {
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2.4;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+        }
+
+        .learn-player-icon-pause,
+        .learn-player-icon-again,
+        .learn-player[data-replay="playing"] .learn-player-icon-play,
+        .learn-player[data-replay="done"] .learn-player-icon-play {
+                display: none;
+        }
+
+        .learn-player[data-replay="playing"] .learn-player-icon-pause,
+        .learn-player[data-replay="done"] .learn-player-icon-again {
+                display: inline;
+        }
+
+        /* The lines of the hand: number, name, what happens. */
+        .learn-page .learn-player .learn-steps {
+                margin: 0;
+        }
+
+        .learn-player .learn-step {
+                padding: 9px 14px 9px 54px;
+                border-top: 1px solid var(--learn-line);
+                cursor: pointer;
+                transition: background-color 0.14s ease-out;
+        }
+
+        .learn-player .learn-step:first-child {
+                border-top: 0;
+        }
+
+        .learn-player .learn-step:last-child {
+                border-radius: 0 0 11px 11px;
+        }
+
+        .learn-player .learn-step::before {
+                left: 14px;
+                top: 8px;
+                width: 28px;
+                height: 28px;
+        }
+
+        .learn-player .learn-step-setup::before {
+                content: "";
+                background: radial-gradient(circle, #9fc3dc 0 3px, transparent 3.5px);
+        }
+
+        .learn-page .learn-player .learn-step h3,
+        .learn-page .learn-player .learn-step p {
+                display: inline;
+                margin: 0;
+                line-height: 1.55;
+        }
+
+        .learn-page .learn-player .learn-step h3 {
+                margin-right: 0.45em;
+                font-size: 1em;
+                color: #f0f7fc;
+        }
+
+        .learn-step-go {
+                cursor: pointer;
+        }
+
+        .learn-player .learn-step:hover {
+                background: #0a2a40;
+        }
+
+        /* The step on the table. */
+        .learn-player .learn-step.is-current {
+                background: #0d3049;
+                box-shadow: inset 4px 0 0 #81cbf8;
+        }
+
+        .learn-player .learn-step.is-current::before {
+                border-color: #81cbf8;
+                background: #81cbf8;
+                color: #041624;
+        }
+
+        .learn-player .learn-step-setup.is-current::before {
+                background: radial-gradient(circle, #041624 0 3px, #81cbf8 3.5px);
+        }
+}
+
+/* Phones: the three buttons fit one row. */
+@media screen and (max-width: 600px) {
+        .learn-player-bar {
+                gap: 6px;
+                font-size: 1rem;
+        }
+
+        .learn-player-bar .learn-player-skip {
+                gap: 3px;
+                padding: 0 10px;
+        }
+
+        .learn-player-bar .learn-player-skip:first-child { padding-left: 4px; }
+        .learn-player-bar .learn-player-skip:last-child { padding-right: 4px; }
+
+        .learn-player-skip svg {
+                width: 16px;
+                height: 16px;
+        }
+}
+
+/* Wide screens: a line's name in a column of its own. */
+@media screen and (min-width: 601px) {
+        .learn-player .learn-step {
+                display: grid;
+                grid-template-columns: 4.4rem minmax(0, 1fr);
+                padding-left: 58px;
+        }
+
+        .learn-player .learn-step::before {
+                left: 16px;
+        }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+        .learn-seat-say,
+        .learn-seat-trick,
+        .learn-seats-score {
+                animation: learn-seats-pop 0.18s ease-out backwards;
+        }
+}
+
+@keyframes learn-seats-pop {
+        from { opacity: 0; scale: 0.8; }
+}
+
 
 /* Each label sits over its fact. */
 .learn-facts > div {
@@ -1223,8 +1658,7 @@ input[type='checkbox'], input[type='radio'] {
 .learn-facts dt,
 .learn-seats-title,
 .learn-rank-suit,
-.learn-case-label,
-.learn-trick-title {
+.learn-case-label {
         color: var(--learn-quiet);
         font-size: var(--learn-small);
         font-weight: 700;
@@ -1301,12 +1735,29 @@ input[type='checkbox'], input[type='radio'] {
         list-style: disc outside;
 }
 
+/* A reneging case: the card led and the hand, what to play set apart at
+   the end of the row, and why on a line under them. */
+.learn-renege {
+        margin: 0 0 18px;
+}
+
+.learn-renege figcaption {
+        margin-bottom: 8px;
+}
+
+.learn-renege .learn-cases {
+        margin-bottom: 8px;
+}
+
 .learn-cases > li {
-        display: grid;
-        gap: 8px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 16px;
 }
 
 .learn-case-cards {
+        flex: 1 1 auto;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -1317,6 +1768,58 @@ input[type='checkbox'], input[type='radio'] {
         display: inline-flex;
         align-items: center;
         gap: 8px;
+}
+
+.learn-verdict {
+        flex: none;
+        padding: 0.4em 0.8em;
+        border: 1px solid currentColor;
+        border-radius: 999px;
+        font-size: var(--learn-small);
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        white-space: nowrap;
+}
+
+.learn-verdict-any {
+        background: rgba(125, 219, 163, 0.12);
+        color: #7ddba3;
+}
+
+.learn-verdict-trump {
+        background: rgba(245, 196, 81, 0.12);
+        color: #f5c451;
+}
+
+.learn-case-says {
+        flex: 0 0 100%;
+        font-size: var(--learn-note);
+}
+
+/* A card that cannot be played, greyed as the table greys it. */
+.learn-card-dim {
+        opacity: 0.35;
+        box-shadow: none;
+}
+
+.learn-page .learn-renege-key {
+        margin: 0;
+        font-size: var(--learn-note);
+}
+
+/* The top three trumps, each over the next. */
+.learn-page .learn-order {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 12px;
+}
+
+.learn-order-beats {
+        color: var(--learn-quiet);
+        font-weight: 700;
 }
 
 .learn-table-wrap {
@@ -1353,23 +1856,64 @@ input[type='checkbox'], input[type='radio'] {
         text-align: left;
 }
 
-.learn-page .learn-trick-title {
-        margin: 0 0 8px;
+/* The example hand, step by step, and its tricks as a table: a column a
+   seat, a row a trick, the note on a trick under its row. */
+.learn-walk > div {
+        margin-bottom: 16px;
 }
 
-.learn-page .learn-plays {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 6px;
-        margin-bottom: 10px;
-}
-
-.learn-play {
+/* The reader's five cards, as they stand before the first trick. */
+.learn-page .learn-hand {
         display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        margin-top: 8px;
+}
+
+.learn-tricks {
+        margin: 10px 0 0;
+}
+
+.learn-tricks .learn-table th,
+.learn-tricks .learn-table td {
+        padding: 8px 4px 0;
+        text-align: center;
+        vertical-align: top;
+}
+
+.learn-tricks .learn-table th:first-child,
+.learn-tricks .learn-table td:first-child {
+        padding-left: 12px;
+        text-align: left;
+}
+
+.learn-tricks .learn-table thead th {
+        padding-bottom: 8px;
+}
+
+.learn-tricks .learn-table th:last-child,
+.learn-tricks .learn-table td:last-child {
+        padding-right: 8px;
+}
+
+.learn-tricks .learn-table tbody th {
+        border-top: 1px solid var(--learn-line);
+        color: var(--learn-quiet);
+        font-size: var(--learn-small);
+        font-weight: 700;
+        line-height: 2.2rem;
+}
+
+/* A play: the card and under it what it did, "led" or "wins". The line
+   is kept for every card so that they sit level. */
+.learn-play {
+        display: inline-flex;
         flex-direction: column;
         align-items: center;
-        gap: 6px;
-        padding: 8px 2px;
+        gap: 3px;
+        min-width: 2.9em;
+        padding: 5px 2px 3px;
         border: 1px solid transparent;
         border-radius: 8px;
         font-size: var(--learn-note);
@@ -1377,44 +1921,62 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 /* The winning card: outlined and labelled, not only tinted. */
-/* The reader's five cards, shown before the example hand's first trick. */
-.learn-page .learn-hand {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 6px 10px;
-}
-
-/* A seat's name over its card. Where four of them are too wide for the
-   row, a name takes two lines and every card still sits level. */
-.learn-play-name {
-        font-size: var(--learn-small);
-        line-height: 1.3;
-        text-align: center;
-}
-
-@media screen and (max-width: 480px) {
-        .learn-play-name {
-                display: grid;
-                align-items: center;
-                min-height: 2.6em;
-        }
-}
-
 .learn-play-wins {
         border-color: #81cbf8;
         background: rgba(129, 203, 248, 0.1);
 }
 
 .learn-play-mark {
-        color: #81cbf8;
+        min-height: 1.2em;
         font-size: var(--learn-small);
         font-weight: 700;
+        text-align: center;
 }
 
-.learn-page .learn-trick-note {
-        margin: 0;
+/* The narrowest phones: the rows are numbered without the word over them,
+   and "led, wins" takes two lines, so the four seats fit the window. */
+@media screen and (max-width: 400px) {
+        .learn-tricks .learn-table th,
+        .learn-tricks .learn-table td {
+                padding-left: 2px;
+                padding-right: 2px;
+        }
+
+        .learn-tricks .learn-table th:first-child,
+        .learn-tricks .learn-table td:first-child {
+                padding-left: 10px;
+        }
+
+        .learn-tricks-label {
+                position: absolute;
+                width: 1px;
+                height: 1px;
+                overflow: hidden;
+                clip-path: inset(50%);
+                white-space: nowrap;
+        }
+}
+
+@media screen and (max-width: 340px) {
+        .learn-tricks .learn-table thead th {
+                font-size: 0.6875rem;
+        }
+
+        .learn-play {
+                min-width: 2.7em;
+        }
+}
+
+.learn-play-wins .learn-play-mark {
+        color: #81cbf8;
+}
+
+.learn-table .learn-trick-note td {
+        padding: 4px 12px 10px;
+        border-top: 0;
         font-size: var(--learn-note);
+        line-height: 1.45;
+        text-align: left;
 }
 
 /* Questions and the steps of playing online: headings one step over the
@@ -1472,6 +2034,49 @@ input[type='checkbox'], input[type='radio'] {
 
 .learn-page .learn-step p {
         margin: 0;
+}
+
+/* The heading of a step of a hand: its number, filled, then its name. The
+   numbers are the ones At a glance and the contents lists count by. */
+.learn-page .learn-stage {
+        margin-bottom: 14px;
+}
+
+.learn-stage-no {
+        display: inline-grid;
+        place-items: center;
+        width: 1.7em;
+        height: 1.7em;
+        margin: -0.2em 0.5em 0 0;
+        vertical-align: middle;
+        border-radius: 50%;
+        background: #81cbf8;
+        color: #041624;
+        font-size: 0.8em;
+        line-height: 1;
+        font-variant-numeric: lining-nums;
+}
+
+/* On screen a step is long, so its named parts (What you can play,
+   Reneging, Winning) each open under a hairline with room over it, and the
+   rule over the step itself is a shade stronger than those. */
+@media screen {
+        .learn-body > section > section {
+                border-top-color: #4d7491;
+        }
+
+        .learn-body section section h4 {
+                margin: 40px 0 12px;
+                padding-top: 26px;
+                border-top: 1px solid var(--learn-line);
+                font-size: 1.15em;
+                line-height: 1.3;
+        }
+}
+
+/* A jump to a heading inside a step stops clear of the bar. */
+.learn-page h4[id] {
+        scroll-margin-top: calc(var(--learn-bar) + 16px);
 }
 
 /* Play along (components/play_along_components.ex): a row under a section
@@ -1548,14 +2153,6 @@ input[type='checkbox'], input[type='radio'] {
 
 .play-body {
         padding: 2px 16px 16px;
-}
-
-.play-try {
-        margin-top: 0;
-}
-
-.play-try .play-body {
-        padding-top: 14px;
 }
 
 /* Under a scene once it is begun: the way on, and the way back. */
@@ -1818,10 +2415,12 @@ input[type='checkbox'], input[type='radio'] {
         font-weight: 700;
 }
 
-/* Eight cards, the hand and the kitty: two rows of four on a phone. */
+/* Eight cards, the hand and the kitty: two rows of four on a phone. The
+   cards line up along their tops; the kitty's have their label under them. */
 .play-hand-wide {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 64px));
+        align-items: start;
         gap: 8px 6px;
 }
 
@@ -2151,8 +2750,8 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 /* Rules page on paper: the rules alone, black on white, in two columns.
-   The site's header and footer, the contents lists, the tricks to try, the
-   play-along rows, the Questions (they repeat the rules) and the Playing
+   The site's header and footer, the contents lists, the play-along rows,
+   the Questions (they repeat the rules) and the Playing
    online part stay on the screen. */
 @media print {
         @page {
@@ -2176,9 +2775,11 @@ input[type='checkbox'], input[type='radio'] {
         .learn-bar,
         .learn-rail,
         .learn-print,
+        .learn-seat-aside,
+        .learn-seat-dealer,
+        .learn-seats-trick,
+        .learn-seats-score,
         .learn-page .play,
-        .learn-page #try,
-        .learn-page #more,
         .learn-page #questions,
         .learn-page .learn-screen,
         .learn-page #online {
@@ -2244,41 +2845,6 @@ input[type='checkbox'], input[type='radio'] {
                 border-top: 0;
         }
 
-        /* The sheet has the page to itself, so it is set larger than the
-           rules: read across a table. A card order still fits a column. */
-        .learn-sheet {
-                --learn-text: 10pt;
-                --learn-note: 9.2pt;
-                --learn-small: 8pt;
-                line-height: 1.4;
-        }
-
-        .learn-sheet .learn-card {
-                font-size: 8.4pt;
-        }
-
-        .learn-sheet .learn-layout {
-                max-width: none;
-        }
-
-        .learn-sheet .learn-body > section {
-                margin-top: 4.5mm;
-                break-inside: avoid;
-        }
-
-        .learn-sheet .learn-body > .learn-hero + section {
-                margin-top: 0;
-        }
-
-        .learn-page .learn-sheet-note {
-                margin: -1.5mm 0 0;
-        }
-
-        .learn-facts.learn-facts-rows > div {
-                grid-template-columns: 17mm minmax(0, 1fr);
-                border-top-color: var(--learn-line);
-        }
-
         .learn-body > section > section {
                 margin-top: 3mm;
                 padding-top: 2mm;
@@ -2326,8 +2892,7 @@ input[type='checkbox'], input[type='radio'] {
 
         .learn-page #trump-order,
         .learn-page #off-suit-order,
-        .learn-page #deal,
-        .learn-page #winning {
+        .learn-page #deal {
                 break-inside: avoid;
         }
 
@@ -2348,8 +2913,7 @@ input[type='checkbox'], input[type='radio'] {
         .learn-facts,
         .learn-ranks,
         .learn-cases,
-        .learn-table-wrap,
-        .learn-tricks {
+        .learn-table-wrap {
                 margin-bottom: 3mm;
                 border-width: 0.5pt;
                 border-radius: 2mm;
@@ -2360,7 +2924,6 @@ input[type='checkbox'], input[type='radio'] {
         .learn-ranks,
         .learn-table-wrap,
         .learn-cases > li,
-        .learn-trick,
         .learn-question,
         .learn-terms > div,
         .learn-list li {
@@ -2369,37 +2932,110 @@ input[type='checkbox'], input[type='radio'] {
 
         .learn-facts > div,
         .learn-rank,
-        .learn-cases > li,
-        .learn-trick {
+        .learn-cases > li {
                 padding: 1.3mm 2.5mm;
                 border-top-width: 0.5pt;
         }
 
         /* Lists long enough to run on to the next column are boxed case by
            case, so no box is left open at the foot of one. */
-        .learn-cases,
-        .learn-tricks {
+        .learn-cases {
                 border: 0;
         }
 
         .learn-cases > li,
-        .learn-cases > li:first-child,
-        .learn-page .learn-trick {
+        .learn-cases > li:first-child {
                 margin-bottom: 1.2mm;
                 border: 0.5pt solid var(--learn-line);
                 border-radius: 2mm;
         }
 
         .learn-cases > li {
-                gap: 1mm;
+                gap: 1mm 3mm;
         }
 
-        .learn-page .learn-tricks {
+        .learn-renege {
                 margin-bottom: 3mm;
         }
 
-        .learn-page .learn-trick-title {
-                margin-bottom: 0.5mm;
+        .learn-renege figcaption,
+        .learn-renege .learn-cases {
+                margin-bottom: 1mm;
+        }
+
+        /* What to play is told by its words on paper; a card that cannot
+           be played is struck through. */
+        .learn-verdict {
+                padding: 0.5mm 1.6mm;
+                border-width: 0.6pt;
+                background: none;
+                color: #000000;
+        }
+
+        .learn-card.learn-card-dim {
+                opacity: 1;
+                border-style: dashed;
+                border-color: #8a9299;
+                color: #8a9299;
+                text-decoration: line-through;
+        }
+
+        .learn-stage-no {
+                border: 0.6pt solid #000000;
+                background: none;
+                color: #000000;
+        }
+
+        .learn-page .learn-stage {
+                margin-bottom: 1.5mm;
+        }
+
+        /* The example's steps run on from their names, to keep the page
+           count: "1. Deal Your partner deals." */
+        .learn-walk > div {
+                margin-bottom: 1.2mm;
+        }
+
+        .learn-walk dt,
+        .learn-walk dd {
+                display: inline;
+        }
+
+        .learn-page .learn-hand {
+                margin-top: 1mm;
+        }
+
+        .learn-tricks {
+                margin-top: 1.5mm;
+        }
+
+        .learn-tricks .learn-table th,
+        .learn-tricks .learn-table td {
+                padding: 0.6mm 0.5mm 0;
+        }
+
+        .learn-tricks .learn-table th:first-child,
+        .learn-tricks .learn-table td:first-child {
+                padding-left: 2mm;
+        }
+
+        .learn-tricks .learn-table thead th {
+                padding-bottom: 1mm;
+        }
+
+        .learn-tricks .learn-table th:last-child,
+        .learn-tricks .learn-table td:last-child {
+                padding-right: 1mm;
+        }
+
+        .learn-tricks .learn-table tbody th {
+                border-top-width: 0.5pt;
+                line-height: 1.9em;
+        }
+
+        .learn-table .learn-trick-note td {
+                padding: 0 2mm 1mm;
+                line-height: 1.3;
         }
 
         .learn-facts > div {
@@ -2544,18 +3180,10 @@ input[type='checkbox'], input[type='radio'] {
                 margin-bottom: 1.5mm;
         }
 
-        .learn-page .learn-plays {
-                margin-bottom: 1mm;
-        }
-
-        /* A play is the seat's name over its card, with "wins" under it. */
+        /* A play is its card with "led" or "wins" under it. */
         .learn-play {
-                padding: 0.8mm 0.5mm;
-                gap: 0.6mm;
-        }
-
-        .learn-play-name {
-                white-space: nowrap;
+                padding: 0.6mm 0.5mm 0.3mm;
+                gap: 0.4mm;
         }
 
         .learn-play-wins {
@@ -2563,7 +3191,7 @@ input[type='checkbox'], input[type='radio'] {
                 background: none;
         }
 
-        .learn-play-mark {
+        .learn-play-wins .learn-play-mark {
                 color: #000000;
         }
 
@@ -2722,8 +3350,45 @@ input[type='checkbox'], input[type='radio'] {
 .seat-vs {
         grid-column: 2;
         grid-row: 1;
+        position: relative;
+        min-width: 2.75rem;
+        text-align: center;
         font-size: 0.85rem;
         color: #9fc3dc;
+}
+
+/* Changes the partners: a round button under "vs", out of the flow so the
+   seats do not move when it appears. */
+.seat-swap {
+        position: absolute;
+        top: calc(100% + 10px);
+        left: 50%;
+        margin-left: -1.375rem;
+        display: grid;
+        place-items: center;
+        width: 2.75rem;
+        height: 2.75rem;
+        padding: 0;
+        border: 1px solid #4d7491;
+        border-radius: 999px;
+        background: #102c40;
+        color: #d2e8f9;
+        cursor: pointer;
+        transition: border-color 120ms, color 120ms, transform 200ms;
+}
+
+.seat-swap svg { width: 1.375rem; height: 1.375rem; }
+
+.seat-swap:hover, .seat-swap:focus-visible {
+        border-color: #81cbf8;
+        color: #fff;
+}
+
+.seat-swap:active { transform: rotate(180deg); }
+
+@media (prefers-reduced-motion: reduce) {
+        .seat-swap { transition: none; }
+        .seat-swap:active { transform: none; }
 }
 
 .table-seats .player-card, .seat-open {

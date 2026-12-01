@@ -43,33 +43,15 @@
           Forty Fives is a fast-paced, trick-taking card game.
           This guide covers the 4-player, partnered, Merrimack Valley version.
         </p>
-        <p class="learn-lead">Two teams of two play to 120 points.</p>
-        <p class="learn-also learn-screen">
-          On one page: <.link navigate={~p"/rules/cheat-sheet"}>45s cheat sheet</.link>
-        </p>
         <p class="learn-paper">From fortyfives.net, where you can play 45s online.</p>
       </header>
 
       <section id="glance" data-rules-section="At a glance">
         <h2>At a glance</h2>
-        <.seats />
-        <%!-- The game in four lines: the briefs of the Quick rules the table
-             and the analysis board show (RulesGuide.quick_rules/1). --%>
-        <ol class="learn-steps">
-          <li :for={rule <- @quick_rules} class="learn-step">
-            <h3>{rule.title}</h3>
-            <p>{rule.brief}</p>
-          </li>
-        </ol>
-      </section>
-
-      <%!-- Tricks to try (PlayAlong.try_trick/2): one before the card orders,
-           and harder ones after them. The rules they turn on are all in the
-           reference sections; these only let a reader try them. --%>
-      <section id="try" data-rules-section="Try a trick">
-        <h2>Try a trick</h2>
-        <p>Each player plays one card, and the best card takes the trick.</p>
-        <.try_trick scene={:first} state={@play_along.first} />
+        <%!-- The table, and a hand in five lines numbered as the steps below
+             are: the deal, then the briefs of the Quick rules the table and
+             the analysis board show (RulesGuide.glance/0). --%>
+        <.seats hand={@replay} steps={@glance} />
       </section>
 
       <section id="cards" data-rules-section="Card ranks">
@@ -85,7 +67,7 @@
         <ul class="learn-list learn-points">
           <li>
             <strong>Top three trumps:</strong>
-            The 5 of trump, the Jack of trump, then the Ace of Hearts, which is always a trump.
+            The 5 of trump, the Jack of trump, then the Ace of Hearts, which is always trump.
           </li>
           <li>
             <strong>Other aces:</strong>
@@ -106,45 +88,41 @@
 
         <section id="off-suit-order" data-rules-section="Off suit">
           <h3>Off suit, highest first</h3>
+          <p class="learn-ranks-key">
+            The outlined <strong>5, Jack, and Ace</strong> change value when off suit.
+          </p>
           <.off_suit_ranks rows={@off_suit_rows} />
         </section>
       </section>
 
-      <section id="more" data-rules-section="More tricks">
-        <h2>More tricks</h2>
-        <.try_trick scene={:more} state={@play_along.more} />
-      </section>
+      <%!-- A hand in its five steps (RulesGuide.steps/0), each numbered in its
+           heading and in the contents lists. What belongs to a step sits
+           inside it: Bagged in Bid, Reneging in Play, Winning in
+           Score. A play-along row ends the part it plays. --%>
+      <section id="hand" data-rules-section="How a hand works">
+        <h2>How a hand works</h2>
+        <p>Hands repeat until a team has 120 points.</p>
 
-      <section id="game" data-rules-section="The game">
-        <h2>The game</h2>
-        <p>
-          A hand has five parts: the deal, bidding, discarding, playing and scoring. Hands
-          repeat until a team has 120 points.
-        </p>
-
-        <section id="deal" data-rules-section="The deal">
-          <h3>The deal</h3>
+        <section id="deal" data-rules-section="1. Deal">
+          <.step_heading number={1} title="Deal" />
           <p>
             The dealer gives each player 5 cards and puts 3 face down in the kitty.
             The deal passes to the left after every hand.
           </p>
         </section>
 
-        <section id="bidding" data-rules-section="Bidding">
-          <h3>Bidding</h3>
-          <p>
-            Bidding starts with the player to the dealer's left and goes around once.
-            Each player bids 15, 20, 25, 30, or passes. A bid has to be higher than the one
-            before it. The high bidder names trump.
-          </p>
+        <section id="bid" data-rules-section="2. Bid">
+          <.step_heading number={2} title="Bid" />
+          <ul class="learn-list learn-points">
+            <li>
+              Bidding starts with the player <strong>to the dealer's left</strong>
+              and goes around once, ending at the dealer.
+            </li>
+            <li>Each player bids <strong>15, 20, 25, 30</strong>, or passes.</li>
+            <li>A bid has to be <strong>higher</strong> than the one before it.</li>
+            <li>The <strong>high bidder names trump</strong>.</li>
+          </ul>
           <dl class="learn-terms">
-            <div>
-              <dt>Hold</dt>
-              <dd>
-                The dealer bids last and can match the high bid instead of raising it. The
-                dealer then has the bid at that amount.
-              </dd>
-            </div>
             <div>
               <dt>Bagged</dt>
               <dd>If the other three pass, the dealer has to bid 15 and name trump.</dd>
@@ -157,13 +135,18 @@
           />
         </section>
 
-        <section id="discarding" data-rules-section="Discarding">
-          <h3>Discarding</h3>
-          <p>
-            The high bidder picks up the kitty and holds 8 cards. Each player then keeps 1 to 5
-            cards and discards the rest, so the high bidder discards at least 3. The dealer
-            deals everyone back up to 5 cards, starting on the dealer's left.
-          </p>
+        <section id="keep" data-rules-section="3. Keep">
+          <.step_heading number={3} title="Keep" />
+          <ol class="learn-list">
+            <li>The high bidder picks up the kitty and holds 8 cards.</li>
+            <li>
+              Each player keeps 1 to 5 cards and discards the rest. The high bidder discards
+              at least 3.
+            </li>
+            <li>
+              The dealer deals everyone back up to 5 cards, starting on the dealer's left.
+            </li>
+          </ol>
           <.play_along
             scene={:discarding}
             state={@play_along.discarding}
@@ -171,12 +154,18 @@
           />
         </section>
 
-        <section id="playing" data-rules-section="Playing">
-          <h3>Playing</h3>
+        <section id="play" data-rules-section="4. Play">
+          <.step_heading number={4} title="Play" />
           <p>
-            The high bidder leads the first trick. Play goes to the left, one card each, and
-            whoever wins a trick leads the next. A hand is five tricks.
+            A hand is five tricks. In a trick each player plays one card, and the best card
+            takes it.
           </p>
+          <p>
+            The high bidder leads the first trick, and whoever wins a trick leads the next.
+            Play goes to the left.
+          </p>
+
+          <h4>What you can play</h4>
           <p>The suit of the first card played in a trick is the suit led.</p>
           <ul class="learn-list learn-points">
             <li>
@@ -190,56 +179,36 @@
             <li>
               <strong>Trump is led:</strong>
               Play a trump if you have one, unless you can <a href="#reneging">renege</a>. The
-              Ace of Hearts is always a trump, so leading it leads trump.
+              Ace of Hearts is always trump, so leading it leads trump.
             </li>
           </ul>
-          <dl class="learn-terms">
-            <div>
-              <dt>Winning a trick</dt>
-              <dd>
-                The highest trump wins. With no trump in the trick, the highest card of the suit
-                led wins. See <a href="#cards">Card ranks</a>.
-              </dd>
-            </div>
-          </dl>
+
+          <h4>Who wins the trick</h4>
+          <p>
+            The highest trump. With no trump in the trick, the highest card of the suit led.
+            See <a href="#cards">Card ranks</a>.
+          </p>
           <.play_along
             scene={:playing}
             state={@play_along.playing}
             open={:playing in @play_open}
           />
-        </section>
 
-        <section id="reneging" data-rules-section="Reneging">
-          <h3>Reneging</h3>
-          <p>
-            When trump is led, everyone has to play a trump. The top three trumps are the
-            exception: the 5 of trump, the Jack of trump and the Ace of Hearts do not have to
-            follow a lower trump. If a lower trump is led and these are the only trumps you
-            hold, you can keep them and play any card.
-          </p>
-          <p>
-            A higher trump still forces them out: the 5 forces the Jack and the Ace of Hearts,
-            and the Jack forces the Ace of Hearts.
-          </p>
-          <h4>With spades trump</h4>
-          <ul class="learn-cases">
-            <li :for={renege <- @renege_cases}>
-              <span class="learn-case-cards">
-                <span class="learn-case-part">
-                  <span class="learn-case-label">Led</span>
-                  <.rule_card card={renege.led} />
-                </span>
-                <span class="learn-case-part">
-                  <span class="learn-case-label">You hold</span>
-                  <span class="learn-cards">
-                    <.rule_card :for={card <- renege.hand} card={card} />
-                  </span>
-                </span>
-              </span>
-              <span class="learn-case-says">{renege.says}</span>
+          <h4 id="reneging">Reneging</h4>
+          <p>The top three trumps do not have to follow a lower trump.</p>
+          <.top_trumps cards={@top_trumps} />
+          <ul class="learn-list learn-points">
+            <li>
+              <strong>A lower trump is led:</strong>
+              You can keep them. If they are your only trumps, play any card.
+            </li>
+            <li>
+              <strong>A higher trump is led:</strong>
+              They have to follow. The 5 forces the Jack and the Ace of Hearts, and the Jack
+              forces the Ace of Hearts.
             </li>
           </ul>
-          <p class="learn-screen">Online, the cards you cannot play are greyed out.</p>
+          <.renege_cases cases={@renege_cases} />
           <.play_along
             scene={:reneging}
             state={@play_along.reneging}
@@ -247,21 +216,35 @@
           />
         </section>
 
-        <section id="scoring" data-rules-section="Scoring">
-          <h3>Scoring</h3>
+        <section id="score" data-rules-section="5. Score">
+          <.step_heading number={5} title="Score" />
           <p>
             Each trick is 5 points. The highest trump played in the hand is worth 5 more to the
             team that played it. That makes 30 points a hand.
           </p>
-          <p>
-            If the bidding team takes at least what it bid, it scores everything it took. If it
-            falls short, it is set: it loses the amount of the bid and scores nothing for the
-            hand. The other team always scores what it took.
-          </p>
+          <ul class="learn-list learn-points">
+            <li>
+              <strong>The bidding team takes at least its bid:</strong>
+              It scores everything it took.
+            </li>
+            <li>
+              <strong>The bidding team takes less:</strong>
+              It is set. It loses the amount of the bid and scores nothing for the hand.
+            </li>
+            <li>
+              <strong>The other team:</strong> It always scores what it took.
+            </li>
+          </ul>
           <.score_table rows={@score_rows} />
           <p>
             A bid of 30 takes all five tricks: 25 for the tricks and 5 for the highest trump.
             A score can go below zero.
+          </p>
+
+          <h4 id="winning">Winning</h4>
+          <p>
+            The first team to 120 points wins. If both teams reach 120 in the same hand, the
+            bidding team wins, even if the other team has more points.
           </p>
           <.play_along
             scene={:scoring}
@@ -269,51 +252,61 @@
             open={:scoring in @play_open}
           />
         </section>
-
-        <section id="winning" data-rules-section="Winning">
-          <h3>Winning</h3>
-          <p>
-            The first team to 120 points wins. If both teams reach 120 in the same hand, the
-            bidding team wins, even if the other team has more points.
-          </p>
-        </section>
       </section>
 
+      <%!-- One hand through the same five steps (RulesGuide.example/0): the
+           hand the play-along rows play. --%>
       <section id="example" data-rules-section="Example hand">
         <h2>Example hand</h2>
-        <p>
-          One hand from the deal to the score. Your partner deals. Opponent 2 bids 15, you
-          bid 20 in spades, and Opponent 1 and your partner pass. You pick up the kitty, keep
-          three cards and draw two.
-        </p>
-        <p class="learn-hand">
-          <span class="learn-case-label">Your hand</span>
-          <span class="learn-cards">
-            <.rule_card :for={card <- @example.hands["You"]} card={card} />
-          </span>
-        </p>
-        <ol class="learn-tricks">
-          <li :for={{trick, number} <- Enum.with_index(@example.tricks, 1)} class="learn-trick">
-            <p class="learn-trick-title">Trick {number}</p>
-            <ol class="learn-plays">
-              <li
-                :for={{player, card} <- trick.plays}
-                class={["learn-play", player == trick.winner && "learn-play-wins"]}
+        <dl class="learn-terms learn-walk">
+          <div>
+            <dt>1. Deal</dt>
+            <dd>Your partner deals.</dd>
+          </div>
+          <div>
+            <dt>2. Bid</dt>
+            <dd>
+              Opponent 2 bids 15, you bid 20 in spades, and Opponent 1 and your partner pass.
+            </dd>
+          </div>
+          <div>
+            <dt>3. Keep</dt>
+            <dd>
+              You pick up the kitty, keep your two trumps and draw three.
+              <span class="learn-hand">
+                <span class="learn-case-label">Your hand</span>
+                <span class="learn-cards">
+                  <.rule_card :for={card <- @example.hands["You"]} card={card} />
+                </span>
+              </span>
+            </dd>
+          </div>
+          <div>
+            <dt>4. Play</dt>
+            <dd>
+              You lead. Spades are trump.
+              <span
+                class={[
+                  "learn-card learn-card-suit",
+                  @example.trump in [:hearts, :diamonds] && "learn-card-red"
+                ]}
+                aria-hidden="true"
               >
-                <span class="learn-play-name">{player}</span>
-                <.rule_card card={card} />
-                <span :if={player == trick.winner} class="learn-play-mark">wins</span>
-              </li>
-            </ol>
-            <p class="learn-trick-note">{trick.note}</p>
-          </li>
-        </ol>
-        <p>
-          You and your partner took {@example.tricks_taken.team1} tricks for {@example.tricks_taken.team1 *
-            5}, and your 5 of Spades was the highest trump for 5 more: {@example.points.team1}.
-          You bid {@example.bid}, so you score {@example.changes.team1}.
-          Your opponents score {@example.changes.team2}.
-        </p>
+                <.pip suit={@example.trump} />
+              </span>
+              <.trick_table example={@example} />
+            </dd>
+          </div>
+          <div>
+            <dt>5. Score</dt>
+            <dd>
+              You and your partner took {@example.tricks_taken.team1} tricks for {@example.tricks_taken.team1 *
+                5}, and your 5 of Spades was the highest trump for 5 more: {@example.points.team1}.
+              You bid {@example.bid}, so you score {@example.changes.team1}.
+              Your opponents score {@example.changes.team2}.
+            </dd>
+          </div>
+        </dl>
       </section>
 
       <section id="questions" data-rules-section="Questions">
@@ -338,7 +331,7 @@
           <li class="learn-step">
             <h3>Bid</h3>
             <p>
-              Pick a number and a suit, then Confirm Bid. Or Pass, then Confirm Pass. A bagged dealer can't pass; the dealer can hold.
+              Pick a number and a suit, then Confirm Bid. Or Pass, then Confirm Pass. A bagged dealer can't pass.
             </p>
           </li>
           <li class="learn-step">

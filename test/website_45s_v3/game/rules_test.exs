@@ -225,12 +225,11 @@ defmodule Website45sV3.Game.RulesTest do
     end
   end
 
-  describe "valid_bid?/5" do
+  describe "valid_bid?/4" do
     test "a pass is valid unless the dealer is bagged" do
       assert Rules.valid_bid?(0, :pass, 0, false)
+      assert Rules.valid_bid?(0, :pass, 20, false)
       refute Rules.valid_bid?(0, :pass, 0, true)
-      assert Rules.valid_bid?(0, :pass, 20, false, true)
-      refute Rules.valid_bid?(0, :pass, 0, true, true)
     end
 
     test "a bid must exceed the current highest bid" do
@@ -242,16 +241,11 @@ defmodule Website45sV3.Game.RulesTest do
 
     test "a bagged dealer may bid 15" do
       assert Rules.valid_bid?(15, :clubs, 0, true)
-      assert Rules.valid_bid?(15, :clubs, 0, true, true)
     end
 
-    test "only the dealer may hold at the current high bid" do
-      assert Rules.valid_bid?(20, :clubs, 20, false, true)
-      refute Rules.valid_bid?(20, :clubs, 20, false, false)
-      # holding is not a way to bid lower
-      refute Rules.valid_bid?(15, :clubs, 20, false, true)
-      # the dealer may still raise
-      assert Rules.valid_bid?(25, :clubs, 20, false, true)
+    test "the high bid cannot be matched, by the dealer or anyone" do
+      refute Rules.valid_bid?(20, :clubs, 20, false)
+      assert Rules.valid_bid?(25, :clubs, 20, false)
     end
 
     test "rejects bids outside the allowed values" do
@@ -260,30 +254,19 @@ defmodule Website45sV3.Game.RulesTest do
     end
   end
 
-  describe "bid_allowed?/3" do
-    test "matches valid_bid?/5 for every real bid, so the buttons match the game" do
-      for bid <- Rules.bid_values(),
-          highest <- [0 | Rules.bid_values()],
-          dealer? <- [false, true] do
-        assert Rules.bid_allowed?(bid, highest, dealer?) ==
-                 Rules.valid_bid?(bid, :hearts, highest, false, dealer?),
-               "bid #{bid} over #{highest}, dealer: #{dealer?}"
+  describe "bid_allowed?/2" do
+    test "matches valid_bid?/4 for every real bid, so the buttons match the game" do
+      for bid <- Rules.bid_values(), highest <- [0 | Rules.bid_values()] do
+        assert Rules.bid_allowed?(bid, highest) ==
+                 Rules.valid_bid?(bid, :hearts, highest, false),
+               "bid #{bid} over #{highest}"
       end
     end
 
-    test "the dealer may hold, nobody else may" do
-      assert Rules.bid_allowed?(20, 20, true)
-      refute Rules.bid_allowed?(20, 20, false)
-      refute Rules.bid_allowed?(15, 20, true)
-    end
-  end
-
-  describe "hold?/3" do
-    test "is true only for the dealer matching a real bid" do
-      assert Rules.hold?(20, 20, true)
-      refute Rules.hold?(20, 20, false)
-      refute Rules.hold?(25, 20, true)
-      refute Rules.hold?(0, 0, true)
+    test "a bid has to raise" do
+      assert Rules.bid_allowed?(25, 20)
+      refute Rules.bid_allowed?(20, 20)
+      refute Rules.bid_allowed?(15, 20)
     end
   end
 

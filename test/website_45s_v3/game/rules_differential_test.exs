@@ -318,7 +318,7 @@ defmodule Website45sV3.Game.RulesDifferentialTest do
 
                 live =
                   candidates
-                  |> Enum.filter(fn {v, s} -> Rules.valid_bid?(v, s, high, bagged?, dealer?) end)
+                  |> Enum.filter(fn {v, s} -> Rules.valid_bid?(v, s, high, bagged?) end)
                   |> set()
 
                 if engine == expected and live == expected do
@@ -612,7 +612,7 @@ defmodule Website45sV3.Game.RulesDifferentialTest do
         {v, i} -> {v, O.suit_atom(i)}
       end)
 
-    live = live_bids(s.high, bagged?, dealer?)
+    live = live_bids(s.high, bagged?)
 
     live_ok =
       if bagged?, do: MapSet.subset?(set(expected), set(live)), else: set(live) == set(expected)
@@ -734,10 +734,10 @@ defmodule Website45sV3.Game.RulesDifferentialTest do
   end
 
   # The bids the live rules accept over `high`.
-  defp live_bids(high, bagged?, dealer?) do
+  defp live_bids(high, bagged?) do
     for v <- [0 | O.bid_values()],
         st <- [:pass | O.suits()],
-        Rules.valid_bid?(v, st, high, bagged?, dealer?),
+        Rules.valid_bid?(v, st, high, bagged?),
         do: {v, st}
   end
 

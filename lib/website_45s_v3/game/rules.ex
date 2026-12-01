@@ -34,42 +34,31 @@ defmodule Website45sV3.Game.Rules do
   def parse_bid(_bid, _suit), do: :error
 
   @doc """
-  Whether a bid is valid given the current highest bid, whether the dealer
-  is bagged (forced to bid because everyone else passed) and whether the
-  bidder is the dealer.
+  Whether a bid is valid given the current highest bid and whether the
+  dealer is bagged (forced to bid because everyone else passed).
 
-  Everyone must outbid the current high bid, except the dealer who bids
-  last and may "hold": take the contract at the current high bid without
-  raising it. A bagged dealer can only bid 15.
+  Everyone, the dealer too, must outbid the current high bid. A bagged
+  dealer can only bid 15.
   """
-  def valid_bid?(bid, suit, highest_bid, bagged?, dealer? \\ false)
-
-  def valid_bid?(0, :pass, _highest_bid, bagged?, _dealer?), do: not bagged?
+  def valid_bid?(0, :pass, _highest_bid, bagged?), do: not bagged?
 
   # A bagged dealer takes it for 15.
-  def valid_bid?(bid, suit, _highest_bid, true, _dealer?), do: bid == 15 and suit in @suits
+  def valid_bid?(bid, suit, _highest_bid, true), do: bid == 15 and suit in @suits
 
-  def valid_bid?(bid, suit, highest_bid, _bagged?, dealer?)
+  def valid_bid?(bid, suit, highest_bid, _bagged?)
       when bid in @bid_values and suit in @suits do
-    bid_allowed?(bid, highest_bid, dealer?)
+    bid_allowed?(bid, highest_bid)
   end
 
-  def valid_bid?(_bid, _suit, _highest_bid, _bagged?, _dealer?), do: false
+  def valid_bid?(_bid, _suit, _highest_bid, _bagged?), do: false
 
   @doc """
   Whether a real bid (not a pass) of `bid` may be made over `highest_bid`:
-  it must raise, or be the dealer holding. The single place the outbid/hold
-  rule lives; the bidding buttons in the table view ask this too, so what a
-  player can click is exactly what the game will accept.
+  it must raise. The single place the outbid rule lives; the bidding
+  buttons in the table view ask this too, so what a player can click is
+  exactly what the game will accept.
   """
-  def bid_allowed?(bid, highest_bid, dealer?) when is_integer(bid) do
-    bid > highest_bid or hold?(bid, highest_bid, dealer?)
-  end
-
-  @doc """
-  Whether the dealer may hold at `bid` given the current highest bid.
-  """
-  def hold?(bid, highest_bid, dealer?), do: dealer? and bid > 0 and bid == highest_bid
+  def bid_allowed?(bid, highest_bid) when is_integer(bid), do: bid > highest_bid
 
   @doc """
   Returns the cards from `hand` that may legally be played when `card_led`

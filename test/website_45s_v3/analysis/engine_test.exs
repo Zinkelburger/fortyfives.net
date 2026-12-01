@@ -18,7 +18,8 @@ defmodule Website45sV3.Analysis.EngineTest do
       assert length(hands) >= 250
 
       checked = Enum.count(hands, &check_hand(variant, &1))
-      # Hands where a bagged dealer bid over 15 (the site allows only 15) are skipped.
+      # Hands where a bagged dealer bid over 15 (the site allows only 15), or a
+      # dealer matched the high bid (the site has no such bid), are skipped.
       assert checked >= length(hands) * 0.6
     end
   end
@@ -85,7 +86,10 @@ defmodule Website45sV3.Analysis.EngineTest do
       assert Engine.legal_bids(state) == for(s <- 0..3, do: {15, s})
       if elem(chosen, 0) != 15, do: throw(:skip)
     else
-      assert Engine.legal_bids(state) == theirs
+      # The research engine lets the dealer match the high bid.
+      matches = fn {v, _} -> v > 0 and v == state.high end
+      assert Engine.legal_bids(state) == Enum.reject(theirs, matches)
+      if matches.(chosen), do: throw(:skip)
     end
 
     apply!(state, {:bid, seat, chosen})

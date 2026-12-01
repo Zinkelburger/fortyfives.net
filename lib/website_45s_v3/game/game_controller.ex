@@ -1983,10 +1983,9 @@ defmodule Website45sV3.Game.GameController do
          from_bot
        ) do
     {highest_bid, _player, _suit} = state.winning_bid
-    dealer? = player_id == state.dealing_player_id
 
     with {:ok, bid_value, bid_suit} <- Rules.parse_bid(bid, suit),
-         true <- Rules.valid_bid?(bid_value, bid_suit, highest_bid, state.bagged, dealer?) do
+         true <- Rules.valid_bid?(bid_value, bid_suit, highest_bid, state.bagged) do
       handle_player_bid(player_id, bid_value, bid_suit, state, from_bot)
     else
       _ -> {:noreply, state}
@@ -2012,20 +2011,11 @@ defmodule Website45sV3.Game.GameController do
 
   defp record_bid(state, player_id, bid, suit) do
     name = state.player_map[player_id]
-    {highest_bid, _player, _suit} = state.winning_bid
-    dealer? = player_id == state.dealing_player_id
 
     {action, winning_bid} =
-      cond do
-        bid == 0 ->
-          {"#{name} passed", state.winning_bid}
-
-        Rules.hold?(bid, highest_bid, dealer?) ->
-          {"#{name} held at #{bid}", {bid, player_id, suit}}
-
-        true ->
-          {"#{name} bid #{bid}", {bid, player_id, suit}}
-      end
+      if bid == 0,
+        do: {"#{name} passed", state.winning_bid},
+        else: {"#{name} bid #{bid}", {bid, player_id, suit}}
 
     %{
       state

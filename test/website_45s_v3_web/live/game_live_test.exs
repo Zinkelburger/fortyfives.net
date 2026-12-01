@@ -107,7 +107,7 @@ defmodule Website45sV3Web.GameLiveTest do
   end
 
   # Makes `user_id` the dealer, on turn, facing a 20 hearts bid.
-  defp set_up_dealer_hold(pid, user_id) do
+  defp set_up_dealer_turn(pid, user_id) do
     :sys.replace_state(pid, fn state ->
       bidder = Enum.find(state.player_ids, &(&1 != user_id))
 
@@ -460,31 +460,37 @@ defmodule Website45sV3Web.GameLiveTest do
   end
 
   describe "bidding" do
-    test "the dealer is offered a hold at the current high bid", %{conn: conn} do
+    test "the dealer has to outbid too: the high bid cannot be matched", %{conn: conn} do
       user = unique("glt_user_")
       {game_name, pid} = start_game(user)
-      set_up_dealer_hold(pid, user)
+      set_up_dealer_turn(pid, user)
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
 
-      refute html =~ "You can hold at"
-      # The bid to hold is under its bidder; dealing is on your own line.
+      # The high bid is under its bidder; dealing is on your own line.
       assert html =~ ~r/id="seat-chip-1".*Ann.*20.*♥/s
       assert html =~ ~r/class="hand-seat".*You.*Dealer/s
       assert html =~ ~s(data-dealer="true")
       assert html =~ ~s(data-current-bid="20")
-      # 15 is below the bid, 20 is the hold, 25 raises
+      # 15 is below the bid, 20 matches it, 25 raises
       assert html =~ ~r/phx-value-bid-number="15"[^>]*disabled/
-      refute html =~ ~r/phx-value-bid-number="20"[^>]*disabled/
+      assert html =~ ~r/phx-value-bid-number="20"[^>]*disabled/
       refute html =~ ~r/phx-value-bid-number="25"[^>]*disabled/
 
-      view |> element(~s(button[phx-value-bid-number="20"])) |> render_click()
+      # Even if the client forges the selection, the view and the game refuse it.
+      render_click(view, "set_bid_number", %{"bid-number" => "20"})
+      render_click(view, "set_bid_suit", %{"bid-suit" => "clubs"})
+      assert render_click(view, "confirm_bid") =~ "Your bid must be higher than the current bid."
+      send(pid, {:player_bid, user, "20", :clubs})
+      assert {20, _bidder, :hearts} = GameController.get_game_state(pid).winning_bid
+
+      view |> element(~s(button[phx-value-bid-number="25"])) |> render_click()
       view |> element(~s(button[phx-value-bid-suit="clubs"])) |> render_click()
       view |> element("#confirm-bid-button") |> render_click()
 
       wait_until(fn -> GameController.get_game_state(pid).phase == :discard end)
       state = GameController.get_game_state(pid)
-      assert state.winning_bid == {20, user, :clubs}
+      assert state.winning_bid == {25, user, :clubs}
       assert state.trump == :clubs
 
       assert render(view) =~ ~s(data-phase="Discard")
@@ -529,7 +535,6 @@ defmodule Website45sV3Web.GameLiveTest do
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
 
-      refute html =~ "You can hold"
       assert html =~ ~r/phx-value-bid-number="20"[^>]*disabled/
       refute html =~ ~r/phx-value-bid-number="25"[^>]*disabled/
 

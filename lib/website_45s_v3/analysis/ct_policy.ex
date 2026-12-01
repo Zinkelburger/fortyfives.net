@@ -22,7 +22,7 @@ defmodule Website45sV3.Analysis.CtPolicy do
   @b_ps 99
   @b_tr 114
   @b_bag 118
-  @b_hold 119
+  # Input 119 is unused: it was the dealer matching the high bid.
   @b_np 120
   @p_pos 52
   @p_high 58
@@ -62,11 +62,10 @@ defmodule Website45sV3.Analysis.CtPolicy do
 
   @doc "Value of every legal bid: `[{{value, suit_or_nil}, q}]`, pass first (omitted when bagged)."
   def bid_values(p, v) do
-    dealer? = v.seat == v.dealer
     pass = if v.bagged, do: [], else: [{{0, nil}, Net.eval(p.nets.pass, feat_pass(v))}]
 
     bids =
-      for b <- [15, 20, 25, 30], s <- 0..3, b > v.high or (dealer? and b == v.high) do
+      for b <- if(v.bagged, do: [15], else: [15, 20, 25, 30]), s <- 0..3, b > v.high do
         {{b, s}, Net.eval(p.nets.bid, feat_bid(v, b, s))}
       end
 
@@ -94,8 +93,7 @@ defmodule Website45sV3.Analysis.CtPolicy do
         @b_np + v.n - 2
       ] ++
       prior ++
-      if(v.bagged, do: [@b_bag], else: []) ++
-      if(b == v.high, do: [@b_hold], else: [])
+      if(v.bagged, do: [@b_bag], else: [])
   end
 
   defp same_suit(0, _, _), do: 0

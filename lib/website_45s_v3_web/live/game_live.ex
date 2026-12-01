@@ -557,7 +557,7 @@ defmodule Website45sV3Web.GameLive do
     suit = parse_suit!(suit)
 
     with {:ok, value, ^suit} <- Rules.parse_bid(bid, suit),
-         true <- Rules.bid_allowed?(value, current_bid, assigns.dealer) do
+         true <- Rules.bid_allowed?(value, current_bid) do
       {:ok, bid, suit}
     else
       _ -> {:error, "Your bid must be higher than the current bid."}
@@ -1072,7 +1072,7 @@ defmodule Website45sV3Web.GameLive do
   defp on_turn?(state, id), do: id == state.current_player_id
 
   # What sits under a player's name. While bidding: their bid or pass, or
-  # that they deal (the dealer bids last and may hold). After it, only the
+  # that they deal (the dealer bids last). After it, only the
   # bid that won stays, and from a player's keep to the end of the hand how
   # many cards they kept.
   defp seat_status(%{phase: :bidding} = state, id) do
@@ -1183,7 +1183,7 @@ defmodule Website45sV3Web.GameLive do
         </button>
         <div class="bid-numbers" role="group" aria-label="Bid amount">
           <%= for bid <- @bid_values do %>
-            <% available = Rules.bid_allowed?(bid, @current_bid, @dealer) and @can_control %>
+            <% available = Rules.bid_allowed?(bid, @current_bid) and @can_control %>
             <button
               type="button"
               class={["bid-key", @selected_bid == Integer.to_string(bid) && "active"]}

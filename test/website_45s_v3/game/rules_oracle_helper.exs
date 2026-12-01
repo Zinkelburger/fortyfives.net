@@ -146,15 +146,15 @@ defmodule Website45sV3.Game.RulesOracle do
 
   @doc """
   Legal bids, as `{value, suit}` with `{0, :pass}` for a pass, for the seat
-  bidding when the high bid is `high` (0 if none). The dealer bids last, may
-  hold at the high bid, and when everyone else passed is bagged at 15.
+  bidding when the high bid is `high` (0 if none). Every bid has to raise.
+  The dealer bids last, and when everyone else passed is bagged at 15.
   """
   def legal_bids(high, dealer?) do
     if dealer? and high == 0 do
       for s <- @suits, do: {15, s}
     else
       [{0, :pass}] ++
-        for v <- @bids, v > high or (dealer? and v == high), s <- @suits, do: {v, s}
+        for v <- @bids, v > high, s <- @suits, do: {v, s}
     end
   end
 

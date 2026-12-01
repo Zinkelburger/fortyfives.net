@@ -208,7 +208,7 @@ defmodule Website45sV3.Game.GameControllerTest do
   end
 
   describe "bidding" do
-    test "the dealer may hold at the current high bid and names trump" do
+    test "the dealer cannot match the high bid, and takes it by raising" do
       pid = start_test_game(@humans)
       state = GameController.get_game_state(pid)
       dealer = state.dealing_player_id
@@ -218,21 +218,24 @@ defmodule Website45sV3.Game.GameControllerTest do
       bid!(pid, second, "0", :pass)
       bid!(pid, third, "0", :pass)
 
+      send(pid, {:player_bid, dealer, "20", :clubs})
+
       state = GameController.get_game_state(pid)
+      assert state.phase == :bidding
       assert state.current_player_id == dealer
       assert state.winning_bid == {20, first, :hearts}
 
-      bid!(pid, dealer, "20", :clubs)
+      bid!(pid, dealer, "25", :clubs)
 
       state = GameController.get_game_state(pid)
       assert state.phase == :discard
-      assert state.winning_bid == {20, dealer, :clubs}
+      assert state.winning_bid == {25, dealer, :clubs}
       assert state.trump == :clubs
       # the dealer received the kitty
       assert length(state.hands[dealer]) == 8
     end
 
-    test "a player who is not the dealer cannot hold" do
+    test "a player who is not the dealer cannot match the high bid either" do
       pid = start_test_game(@humans)
       state = GameController.get_game_state(pid)
       [first, second, _third] = bidders_before_dealer(state)

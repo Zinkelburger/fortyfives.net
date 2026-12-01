@@ -4,8 +4,9 @@
 //
 //   - Cards that stay in your hand slide from their old place to the new one
 //     (FLIP on the real buttons, so they stay tappable throughout).
-//   - Cards new to your hand come from the middle of the table: the deal, the
-//     kitty and the cards dealt back after the keep.
+//   - Cards new to your hand come from the middle of the table: the deal and
+//     the kitty. The cards dealt back after the keep come from the dealer's
+//     pack instead, on the deal's own schedule (deal.mjs).
 //   - Cards that leave your hand without reaching the trick (the discard)
 //     rise toward the table and fade.
 //   - A card that lands in the trick comes from your hand or from its
@@ -144,7 +145,7 @@ export function planMotion(before, after, running = new Set()) {
         fromOpacity: was.opacity, base: card.transform, opacity: card.opacity,
         duration: resuming && !regrouped ? TIMING.resume : TIMING.move,
       })
-    } else if (source) {
+    } else if (source && !card.dealt) {
       steps.push({
         kind: 'enter', key, value: card.value, from: around(source, card.rect), to: card.rect,
         base: card.transform, opacity: card.opacity,
@@ -212,6 +213,8 @@ export function readTable(doc) {
     const img = button.querySelector('img')
     return {
       value: button.dataset.card,
+      // The deal after the keep brings this card itself (deal.mjs).
+      dealt: button.hasAttribute('data-deal-at'),
       rect: box(button),
       transform: s.transform === 'none' ? '' : s.transform,
       opacity: parseFloat(s.opacity),

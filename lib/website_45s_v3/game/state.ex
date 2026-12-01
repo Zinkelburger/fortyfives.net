@@ -30,15 +30,28 @@ defmodule Website45sV3.Game.State do
 
   @typedoc """
   A running turn or discard timer: who it plays for (`:bot` moves the seat,
-  `:idle` hands an idle human's seat to a bot) and, for idle timers, the
-  `deadline` shown to the player as a countdown.
+  `:idle` hands an idle human's seat to a bot, `:expired` is the bot's move
+  for a player whose clock ran out, even if they take the seat back) and,
+  for idle and expired timers, the `deadline` shown to the player.
   """
   @type timer :: %{
-          required(:kind) => :idle | :bot,
+          required(:kind) => :idle | :bot | :expired,
           required(:ref) => reference(),
           optional(:player_id) => player_id(),
           optional(:phase) => Phase.t(),
           optional(:deadline) => integer() | nil
+        }
+
+  @typedoc """
+  The deal after the keep while the table shows it (`Website45sV3.Game.Deal`):
+  when it began (system milliseconds), each card's throw, the time to the
+  bidder's lead and the cards each seat is given, in the order thrown.
+  """
+  @type deal :: %{
+          started_at: integer(),
+          throws: [%{to: player_id(), at: non_neg_integer()}],
+          total: non_neg_integer(),
+          dealt: %{player_id() => [Card.t()]}
         }
 
   @typedoc """
@@ -72,6 +85,7 @@ defmodule Website45sV3.Game.State do
           bids_placed: 0..4,
           received_discards_from: [player_id()],
           kept: %{player_id() => non_neg_integer()},
+          deal: deal() | nil,
           bagged: boolean(),
           suit_led: Suit.t() | nil,
           trump: Suit.t() | nil,
@@ -132,6 +146,7 @@ defmodule Website45sV3.Game.State do
     :bids_placed,
     :received_discards_from,
     :kept,
+    :deal,
     :bagged,
     :suit_led,
     :trump,

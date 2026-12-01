@@ -21,6 +21,7 @@ defmodule Website45sV3.Game.GameController do
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.BotPlayer
   alias Website45sV3.Game.Card
+  alias Website45sV3.Game.Deal
   alias Website45sV3.Game.Deck
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
@@ -40,6 +41,9 @@ defmodule Website45sV3.Game.GameController do
     discard_timeout: 30_000,
     bot_move_delay: 1_000,
     trick_transition: 2_000,
+    # How long the deal after the keep holds the bidder's lead: `:planned`
+    # for the deal's own length (`Website45sV3.Game.Deal`), or milliseconds.
+    deal_display: :planned,
     scoring_display: 6_000,
     final_scoring_timeout: 60_000,
     # How long a finished private table waits for a player to start its
@@ -67,7 +71,7 @@ defmodule Website45sV3.Game.GameController do
   defguardp is_transition(message)
             when message in [:transition_to_scoring, :transition_to_final_scoring, :end_scoring] or
                    (is_tuple(message) and tuple_size(message) == 2 and
-                      elem(message, 0) == :transition_to_end_bid)
+                      elem(message, 0) in [:transition_to_end_bid, :end_deal])
 
   # Moves, and the clocks and bot timers that make them, which a paused
   # game ignores.
@@ -293,6 +297,7 @@ defmodule Website45sV3.Game.GameController do
       auto_playing: auto_playing?(state, player_id),
       abandoned: abandoned?(state, player_id),
       kept: state.kept,
+      deal: deal_view(state, player_id),
       hand_points: hand_points(state),
       high_trump: high_trump(state),
       ready: MapSet.member?(state.ready, player_id),
@@ -349,7 +354,13 @@ defmodule Website45sV3.Game.GameController do
 
   defp idle_deadline(%{phase: :discard} = state, player_id) do
     cond do
-      player_id in state.received_discards_from or bot_controlled?(state, player_id) ->
+      player_id in state.received_discards_from ->
+        nil
+
+      match?(%{kind: :expired}, state.discard_timers[player_id]) ->
+        state.discard_timers[player_id].deadline
+
+      bot_controlled?(state, player_id) ->
         nil
 
       match?(%{kind: :idle}, state.discard_timers[player_id]) ->
@@ -363,6 +374,9 @@ defmodule Website45sV3.Game.GameController do
   defp idle_deadline(%{current_player_id: player_id, phase: phase} = state, player_id)
        when phase in [:bidding, :playing] do
     cond do
+      match?(%{player_id: ^player_id, phase: ^phase, kind: :expired}, state.turn_timer) ->
+        state.turn_timer.deadline
+
       bot_controlled?(state, player_id) ->
         nil
 
@@ -499,6 +513,8 @@ defmodule Website45sV3.Game.GameController do
       received_discards_from: [],
       # How many cards each seat kept in the discard, once it has.
       kept: %{},
+      # The deal after the keep, while the table shows it.
+      deal: nil,
       bagged: false,
       suit_led: nil,
       trump: nil,
@@ -682,9 +698,12 @@ defmodule Website45sV3.Game.GameController do
   # Timers are reconciled, not restarted: `ensure_timers/1` compares what is
   # running against what the phase needs and only starts or cancels timers
   # where they differ, so presence changes or repeated events never reset a
-  # player's clock. A timer record is `%{kind: :idle | :bot, ref: ref}`
+  # player's clock. A timer record is `%{kind: :idle | :bot | :expired, ref: ref}`
   # plus, for the turn timer, the `player_id` and `phase` it was armed for.
   # Idle timers also carry the `deadline` shown to the player as a countdown.
+  # An `:expired` timer is the bot's move for a player whose clock ran out:
+  # it stands even if the player takes the seat back before it fires, so
+  # tapping Resume (or reloading) cannot start their clock over.
   # A paused game runs none (see "Pausing").
 
   defp ensure_timers(%{pause: %{}} = state) do
@@ -705,7 +724,8 @@ defmodule Website45sV3.Game.GameController do
     kind = control_kind(state, player_id)
 
     case state.turn_timer do
-      %{player_id: ^player_id, phase: ^phase, kind: ^kind} ->
+      %{player_id: ^player_id, phase: ^phase, kind: timer_kind}
+      when timer_kind in [kind, :expired] ->
         state
 
       _ ->
@@ -720,6 +740,12 @@ defmodule Website45sV3.Game.GameController do
     message = {:bot_execute, player_id, phase}
     ref = Process.send_after(self(), message, timing(:bot_move_delay))
     %{player_id: player_id, phase: phase, kind: :bot, ref: ref, deadline: nil}
+  end
+
+  defp start_turn_timer(:expired, player_id, phase, _left) do
+    ms = timing(:bot_move_delay)
+    ref = Process.send_after(self(), {:bot_execute, player_id, phase}, ms)
+    %{player_id: player_id, phase: phase, kind: :expired, ref: ref, deadline: now_ms() + ms}
   end
 
   defp start_turn_timer(:idle, player_id, phase, left) do
@@ -740,7 +766,7 @@ defmodule Website45sV3.Game.GameController do
 
     kept =
       Enum.reduce(state.discard_timers, %{}, fn {player_id, timer}, acc ->
-        if player_id in pending and timer.kind == control_kind(state, player_id) do
+        if player_id in pending and timer.kind in [control_kind(state, player_id), :expired] do
           Map.put(acc, player_id, timer)
         else
           Process.cancel_timer(timer.ref)
@@ -761,6 +787,12 @@ defmodule Website45sV3.Game.GameController do
   defp start_discard_timer(:bot, player_id, _left) do
     ref = Process.send_after(self(), {:bot_execute, player_id, :discard}, timing(:bot_move_delay))
     %{kind: :bot, ref: ref}
+  end
+
+  defp start_discard_timer(:expired, player_id, _left) do
+    ms = timing(:bot_move_delay)
+    ref = Process.send_after(self(), {:bot_execute, player_id, :discard}, ms)
+    %{kind: :expired, ref: ref, deadline: now_ms() + ms}
   end
 
   defp start_discard_timer(:idle, player_id, left) do
@@ -795,6 +827,26 @@ defmodule Website45sV3.Game.GameController do
       _ ->
         state
     end
+  end
+
+  # Clears the bot clock that just fired for `player_id`'s turn and says
+  # whether the bot moves: it plays the seat, or the player's own clock ran
+  # out on this move.
+  defp take_bot_turn(state, player_id) do
+    expired? = match?(%{player_id: ^player_id, kind: :expired}, state.turn_timer)
+
+    state =
+      state
+      |> clear_fired_turn_timer(player_id, :bot)
+      |> clear_fired_turn_timer(player_id, :expired)
+
+    {state, expired? or bot_controlled?(state, player_id)}
+  end
+
+  defp expire_discard_clock(state, player_id) do
+    with %{ref: ref} <- state.discard_timers[player_id], do: Process.cancel_timer(ref)
+    timer = start_discard_timer(:expired, player_id, nil)
+    %{state | discard_timers: Map.put(state.discard_timers, player_id, timer)}
   end
 
   defp control_kind(state, player_id) do
@@ -957,12 +1009,21 @@ defmodule Website45sV3.Game.GameController do
 
   # The trick and score screens move on after a delay, kept track of so a
   # pause can hold them.
-  defp schedule_transition(state, message) do
-    ref = Process.send_after(self(), message, transition_delay(message))
+  # No delay (the deal in tests) puts the message straight in the mailbox,
+  # ahead of anything sent after it.
+  defp schedule_transition(state, message, delay \\ nil) do
+    ref =
+      case delay || transition_delay(message) do
+        0 -> send(self(), message) && make_ref()
+        ms -> Process.send_after(self(), message, ms)
+      end
+
     %{state | transitions: [{ref, message} | state.transitions]}
   end
 
   defp transition_delay(:end_scoring), do: timing(:scoring_display)
+  # Only after a pause: the deal is shown finished by then.
+  defp transition_delay({:end_deal, _bidder}), do: 0
   defp transition_delay(_message), do: timing(:trick_transition)
 
   defp forget_transition(state, message) do
@@ -1380,6 +1441,8 @@ defmodule Website45sV3.Game.GameController do
       state
       |> clear_fired_turn_timer(player_id, :idle)
       |> enable_auto_play(player_id)
+      |> cancel_turn_timer()
+      |> then(&%{&1 | turn_timer: start_turn_timer(:expired, player_id, phase, nil)})
 
     broadcast_state(new_state)
     {:noreply, new_state}
@@ -1394,7 +1457,7 @@ defmodule Website45sV3.Game.GameController do
       |> then(fn state ->
         if player_id in state.received_discards_from,
           do: state,
-          else: enable_auto_play(state, player_id)
+          else: state |> enable_auto_play(player_id) |> expire_discard_clock(player_id)
       end)
 
     if new_state.auto_play_players != state.auto_play_players, do: broadcast_state(new_state)
@@ -1404,9 +1467,9 @@ defmodule Website45sV3.Game.GameController do
   defp handle_message({:discard_idle_timeout, _player_id}, state), do: {:noreply, state}
 
   defp handle_message({:bot_execute, player_id, :bidding}, %{phase: :bidding} = state) do
-    state = clear_fired_turn_timer(state, player_id, :bot)
+    {state, bot_move?} = take_bot_turn(state, player_id)
 
-    if bot_controlled?(state, player_id) and state.current_player_id == player_id do
+    if bot_move? and state.current_player_id == player_id do
       {bid, suit} = BotPlayer.pick_bid(state, player_id)
       maybe_player_bid(player_id, Integer.to_string(bid), suit, state, true)
     else
@@ -1415,9 +1478,15 @@ defmodule Website45sV3.Game.GameController do
   end
 
   defp handle_message({:bot_execute, player_id, :discard}, %{phase: :discard} = state) do
-    state = clear_fired_discard_timer(state, player_id, :bot)
+    expired? = match?(%{kind: :expired}, state.discard_timers[player_id])
 
-    if bot_controlled?(state, player_id) and player_id not in state.received_discards_from do
+    state =
+      state
+      |> clear_fired_discard_timer(player_id, :bot)
+      |> clear_fired_discard_timer(player_id, :expired)
+
+    if (expired? or bot_controlled?(state, player_id)) and
+         player_id not in state.received_discards_from do
       cards = BotPlayer.pick_discard(state, player_id)
       maybe_confirm_discard(player_id, cards, state, true)
     else
@@ -1426,9 +1495,9 @@ defmodule Website45sV3.Game.GameController do
   end
 
   defp handle_message({:bot_execute, player_id, :playing}, %{phase: :playing} = state) do
-    state = clear_fired_turn_timer(state, player_id, :bot)
+    {state, bot_move?} = take_bot_turn(state, player_id)
 
-    if bot_controlled?(state, player_id) and state.current_player_id == player_id do
+    if bot_move? and state.current_player_id == player_id do
       card = BotPlayer.pick_card(state, player_id)
       maybe_play_card(player_id, card, state, true)
     else
@@ -1734,6 +1803,15 @@ defmodule Website45sV3.Game.GameController do
   end
 
   defp transition({:transition_to_end_bid, _winning_player_id}, state), do: {:noreply, state}
+
+  # The last card of the deal has landed: the bidder leads.
+  defp transition({:end_deal, bidder}, %{phase: :playing, deal: %{}} = state) do
+    new_state = %{state | current_player_id: bidder, deal: nil}
+    broadcast_state(new_state)
+    {:noreply, new_state}
+  end
+
+  defp transition({:end_deal, _bidder}, state), do: {:noreply, state}
 
   defp transition(:transition_to_scoring, state) do
     new_state = %{
@@ -2173,11 +2251,16 @@ defmodule Website45sV3.Game.GameController do
     }
   end
 
-  # Once everyone has discarded, hands are refilled and the bidder leads.
+  # Once everyone has discarded, hands are refilled and the bidder leads,
+  # once the table has shown the deal (`Website45sV3.Game.Deal`): until
+  # then nobody is on turn.
   defp maybe_start_playing(state) do
     if length(state.received_discards_from) == length(state.player_ids) do
-      {hands, deck} = deal_additional_cards(state, from_dealers_left(state))
+      order = from_dealers_left(state)
+      {hands, deck} = deal_additional_cards(state, order)
       {_bid, winning_bid_player_id, _suit} = state.winning_bid
+      plan = Deal.plan(order, state.kept)
+      dealt = Map.new(order, &{&1, hands[&1] -- Map.get(state.hands, &1, [])})
 
       state = %{
         state
@@ -2186,14 +2269,43 @@ defmodule Website45sV3.Game.GameController do
           hands: hands,
           deck: deck,
           actions: [],
-          current_player_id: winning_bid_player_id
+          current_player_id: nil,
+          deal: Map.merge(plan, %{started_at: now_ms(), dealt: dealt})
       }
 
-      log(state, "play_start", %{hands: GameEvents.hands(state)})
+      state
+      |> schedule_transition({:end_deal, winning_bid_player_id}, deal_delay(plan))
+      |> log("play_start", %{hands: GameEvents.hands(state)})
     else
       state
     end
   end
+
+  defp deal_delay(plan) do
+    case timing(:deal_display) do
+      :planned -> plan.total
+      ms -> ms
+    end
+  end
+
+  # The deal as a page draws it: each throw, the time since it began and
+  # the cards it gives this seat with when each is thrown. A paused
+  # game shows it finished.
+  defp deal_view(%{deal: %{} = deal} = state, player_id) do
+    elapsed = if paused?(state), do: deal.total, else: now_ms() - deal.started_at
+
+    %{
+      throws: deal.throws,
+      total: deal.total,
+      elapsed: max(elapsed, 0),
+      flight: Deal.flight(),
+      dealt: Enum.zip(Map.get(deal.dealt, player_id, []), throw_times(deal, player_id))
+    }
+  end
+
+  defp deal_view(_state, _player_id), do: nil
+
+  defp throw_times(deal, player_id), do: for(%{to: ^player_id, at: at} <- deal.throws, do: at)
 
   # The seats in the order the dealer fills their hands: the player to the
   # dealer's left first, the dealer last.

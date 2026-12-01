@@ -673,14 +673,15 @@ defmodule Website45sV3Web.GameLiveTest do
 
       send(pid, {:confirm_discard, ben, keep})
       wait_until(fn -> ben in GameController.get_game_state(pid).received_discards_from end)
-      # A seat shows how many cards it kept from its keep on.
+      # While everyone keeps, a seat shows how many cards it kept.
       assert render(view) =~ ~r/id="seat-chip-2".*Ben.*Kept 5.*id="seat-chip-3"/s
 
+      # In the tricks only the bid that won stays.
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert html =~ ~r/id="seat-chip-1".*Ann.*20.*♠.*Kept 5.*id="seat-chip-2"/s
-      assert html =~ ~r/id="seat-chip-2".*Ben.*Kept 5.*id="seat-chip-3"/s
+      assert html =~ ~r/id="seat-chip-1".*Ann.*20.*♠.*id="seat-chip-2"/s
+      refute html =~ "Kept"
     end
 
     test "your own bid shows above your hand", %{conn: conn} do
@@ -692,7 +693,7 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_playing(pid)
 
       {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      assert html =~ ~r/class="hand-seat".*You.*25.*♦.*Kept 5/s
+      assert html =~ ~r/class="hand-seat".*You.*25.*♦/s
       # The top bar has this hand's points; the hand panel does not repeat them.
       refute html =~ "Tricks:"
     end
@@ -1541,6 +1542,11 @@ defmodule Website45sV3Web.GameLiveTest do
       hd(Regex.run(~r/id="seat-chip-#{position}".*?<\/div>/s, html))
     end
 
+    # A place on the table, up to the next one (or trump, after the last).
+    defp slot(html, position) do
+      hd(Regex.run(~r/id="seat-#{position}".*?(?=id="seat-\d"|id="trump-chip")/s, html))
+    end
+
     defp paused?(html), do: html =~ ~s(data-paused="true")
 
     test "the top bar has the totals outside play and this hand's points during it",
@@ -1548,7 +1554,15 @@ defmodule Website45sV3Web.GameLiveTest do
       user = unique("bar_user_")
       {game_name, pid} = start_game(user)
       [_me, ann, ben, _cat] = GameController.get_game_state(pid).player_ids
-      :sys.replace_state(pid, &%{&1 | team_scores: %{team1: 35, team2: 40}})
+
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | team_scores: %{team1: 35, team2: 40},
+            team_1_history: ["35 +35"],
+            team_2_history: ["40 +40"]
+        }
+      end)
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       bar = score_bar(html)
@@ -1566,7 +1580,7 @@ defmodule Website45sV3Web.GameLiveTest do
       bar = view |> push_state(pid, user) |> score_bar()
       assert bar =~ ~s(aria-label="This hand: your team 0, opponents 0")
       assert bar =~ ~s(class="game-score score-hand")
-      assert bar =~ ~r/class="score-tag"[^>]*>Hand</
+      refute bar =~ "score-tag"
       assert bar =~ ~r/You <strong>0<\/strong>.*Them <strong>0<\/strong>/s
       refute bar =~ "High"
 
@@ -1605,9 +1619,11 @@ defmodule Website45sV3Web.GameLiveTest do
       assert bar =~ ~r/<strong[^>]*>\s*10♠\s*</
       refute bar =~ "suit-red"
 
-      # Scores keeps the totals.
+      # Scores keeps the totals: the latest hand's row.
       html = view |> element("#open-scores") |> render_click()
-      assert html =~ ~r/Your team<\/span><strong>35</
+
+      assert html =~
+               ~r/<td class="score-you">\s*<span class="score-cell">\s*<span class="score-total">35</
 
       # The hand's results: the totals again.
       end_hand(pid, :scoring, 1, 20, ["40 +5"], ["60 +20"], %{team1: 40, team2: 60})
@@ -1616,7 +1632,7 @@ defmodule Website45sV3Web.GameLiveTest do
       refute bar =~ "High"
     end
 
-    test "each seat shows how many cards it kept, from its keep to the end of the hand",
+    test "each seat shows how many cards it kept while keeping, and not in the tricks",
          %{conn: conn} do
       user = unique("kept_user_")
       {game_name, pid} = start_game(user)
@@ -1645,13 +1661,81 @@ defmodule Website45sV3Web.GameLiveTest do
       html = render_hook(view, "refresh_hand", %{})
       assert html =~ ~r/class="hand-seat".*You.*Kept 3/s
 
-      # It stays through the tricks.
+      # As at a real table, nobody's count is written down in the tricks.
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert seat_chip(html, 1) =~ "Kept 2"
-      assert seat_chip(html, 2) =~ "Kept 5"
-      assert html =~ ~r/class="hand-seat".*You.*Kept 3/s
+      assert seat_chip(html, 1) =~ "20"
+      refute html =~ "Kept"
+    end
+
+    test "the deal lays each hand kept on the table, the dealer's pack and every count",
+         %{conn: conn} do
+      user = unique("deal_user_")
+      {game_name, pid} = start_game(user)
+      [me, ann, ben, cat] = GameController.get_game_state(pid).player_ids
+
+      :sys.replace_state(pid, fn state -> %{state | current_player_id: ann} end)
+      send(pid, {:player_bid, ann, "20", :spades})
+      drive_to_playing(pid)
+
+      # The table as it is a second into a deal by Ben: Cat kept 3, you 4,
+      # Ann 1, Ben all five.
+      hand = GameController.get_game_state(pid).hands[me]
+      dealt = List.last(hand)
+
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | current_player_id: nil,
+            dealing_player_id: ben,
+            kept: %{cat => 3, me => 4, ann => 1, ben => 5},
+            deal: %{
+              started_at: System.system_time(:millisecond) - 1_000,
+              throws:
+                [%{to: cat, at: 600}, %{to: cat, at: 700}, %{to: me, at: 1200}] ++
+                  for(n <- 0..3, do: %{to: ann, at: 1700 + n * 100}),
+              total: 3_120,
+              dealt: %{me => [dealt]}
+            }
+        }
+      end)
+
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert html =~ "Ben deals"
+      assert html =~ ~r/id="deal-clock"[^>]*data-total="3120"/s
+      [elapsed] = Regex.run(~r/data-elapsed="(\d+)"/, html, capture: :all_but_first)
+      assert String.to_integer(elapsed) in 1_000..3_000
+
+      # Ann (left): one card kept, four to come, and her count.
+      ann_spot = slot(html, 1)
+      assert length(Regex.scan(~r/class="deal-card"/, ann_spot)) == 5
+      assert length(Regex.scan(~r/data-deal-at=/, ann_spot)) == 4
+      assert ann_spot =~ ~r/Kept\s*<strong>1<\/strong>/
+
+      # Ben (partner) deals: his five and the pack.
+      ben_spot = slot(html, 2)
+      assert ben_spot =~ ~s(id="deal-pack")
+      assert ben_spot =~ ~r/Kept\s*<strong>5<\/strong>/
+      refute ben_spot =~ "data-deal-at"
+
+      # Your place has your count; your card comes to your hand.
+      mine = slot(html, 0)
+      assert mine =~ ~r/Kept\s*<strong>4<\/strong>/
+      refute mine =~ "deal-hand"
+      assert html =~ ~r/id="card-button-#{Card.encode(dealt)}"[^>]*data-deal-at="1200"/s
+      # Nobody leads and no card can be played yet.
+      buttons = Regex.scan(~r/<button[^>]*data-card=[^>]*>/s, html) |> List.flatten()
+      assert length(buttons) == 5
+      assert Enum.all?(buttons, &(&1 =~ "disabled"))
+      refute seat_chip(html, 1) =~ "Kept"
+
+      # The lead clears the table.
+      send(pid, {:end_deal, ann})
+      wait_until(fn -> GameController.get_game_state(pid).current_player_id == ann end)
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      refute html =~ "deal-spot"
+      refute html =~ "Kept"
     end
 
     test "the player alone with bots can redeal until they bid", %{conn: conn} do

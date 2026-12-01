@@ -11,6 +11,7 @@ import topbar from "../vendor/topbar"
 import {record} from "../vendor/rrweb-record"
 import {CardSelection} from "./card_selection.mjs"
 import {CardMotion, cardMotionPatches} from "./card_motion.mjs"
+import {Deal, dealPatches} from "./deal.mjs"
 import {TurnClock} from "./turn_clock.mjs"
 import {PauseClock} from "./pause_clock.mjs"
 import {ScoringCountdown} from "./scoring_countdown.mjs"
@@ -86,6 +87,7 @@ Hooks.CopyShareLink = {
 Hooks.CardSelection = CardSelection
 Hooks.ResumeAnywhere = ResumeAnywhere
 Hooks.CardMotion = CardMotion
+Hooks.Deal = Deal
 Hooks.TurnClock = TurnClock
 Hooks.TurnAttention = TurnAttention
 Hooks.Celebrate = Celebrate
@@ -254,8 +256,15 @@ let liveSocket = new LiveSocket("/live", Socket, {
     _name: storedName()
   }),
   hooks: Hooks,
-  // Card motion reads the table around every patch (card_motion.mjs).
-  dom: cardMotionPatches
+  // Card motion reads the table around every patch (card_motion.mjs); the
+  // deal looks for cards the hand's own patch brings (deal.mjs).
+  dom: {
+    onPatchStart: container => cardMotionPatches.onPatchStart(container),
+    onPatchEnd: container => {
+      cardMotionPatches.onPatchEnd(container)
+      dealPatches.onPatchEnd(container)
+    },
+  }
 })
 
 // A deploy moved the site to the other copy of the app (Website45sV3.Slot):

@@ -795,8 +795,9 @@ defmodule Website45sV3Web.GameLive do
   end
 
   # The top bar: the game's totals, except while a hand is played, when it
-  # is that hand's points so far (the high trump's 5 included) and the high
-  # trump itself once one has been played. Scores keeps the totals.
+  # is that hand's points so far (the high trump's 5 included), in the
+  # accent, and the high trump itself once one has been played. Scores
+  # keeps the totals.
   defp header_score(%{game_state: %{phase: :playing} = state, teams: teams}) do
     points = state[:hand_points] || %{}
 
@@ -827,7 +828,6 @@ defmodule Website45sV3Web.GameLive do
       role="img"
       aria-label={score_label(@score)}
     >
-      <span :if={@score.hand} class="score-tag" aria-hidden="true">Hand</span>
       <span class="score-side" aria-hidden="true">You <strong>{@score.you}</strong></span>
       <span class="score-divider" aria-hidden="true">/</span>
       <span class="score-side" aria-hidden="true">Them <strong>{@score.them}</strong></span>
@@ -1097,6 +1097,13 @@ defmodule Website45sV3Web.GameLive do
     if won_game?(assigns, team_summary(assigns)), do: "Your team wins!", else: "Opponents win"
   end
 
+  defp turn_message(%{game_state: %{phase: :playing, deal: %{}}} = assigns) do
+    case who(assigns, assigns.game_state.dealing_player_id) do
+      "You" -> "You deal"
+      dealer -> "#{dealer} deals"
+    end
+  end
+
   defp turn_message(%{game_state: %{trick_winner_id: winner}} = assigns)
        when is_binary(winner) do
     "#{who(assigns, winner)} won the trick"
@@ -1192,9 +1199,10 @@ defmodule Website45sV3Web.GameLive do
   defp on_turn?(state, id), do: id == state.current_player_id
 
   # What sits under a player's name. While bidding: their bid or pass, or
-  # that they deal (the dealer bids last). After it, only the
-  # bid that won stays, and from a player's keep to the end of the hand how
-  # many cards they kept.
+  # that they deal (the dealer bids last). After it, only the bid that won
+  # stays, and while everyone keeps, how many cards a player kept. The deal
+  # shows each count on the table once more; after it, as at a real table,
+  # nobody's count is written down.
   defp seat_status(%{phase: :bidding} = state, id) do
     {_high, bidder, _suit} = state.winning_bid
 
@@ -1214,7 +1222,7 @@ defmodule Website45sV3Web.GameLive do
       end
 
     case {state.phase, Map.get(state[:kept] || %{}, id)} do
-      {_phase, kept} when is_integer(kept) -> bid ++ [{:kept, kept}]
+      {:discard, kept} when is_integer(kept) -> bid ++ [{:kept, kept}]
       {:discard, nil} when bid == [] -> [:waiting]
       _ -> bid
     end
@@ -1253,16 +1261,29 @@ defmodule Website45sV3Web.GameLive do
   # no room for it beside the hand.
   defp render_table(assigns) do
     seats = seats(assigns)
-    played = Map.new(assigns.game_state.played_cards, &{&1.player_id, &1.card})
-    bidding = assigns.game_state.phase == :bidding
+    state = assigns.game_state
+    played = Map.new(state.played_cards, &{&1.player_id, &1.card})
+    bidding = state.phase == :bidding
+    deal = state[:deal]
 
     assigns =
       assigns
       |> assign(:seats, Enum.reject(seats, &(&1.position == 0)))
       |> assign(
         :places,
-        if(bidding, do: [], else: Enum.map(seats, &Map.put(&1, :card, played[&1.id])))
+        if(bidding,
+          do: [],
+          else:
+            Enum.map(seats, fn seat ->
+              Map.merge(seat, %{
+                card: played[seat.id],
+                deal: deal && seat_deal(state, deal, seat.id)
+              })
+            end)
+        )
       )
+      |> assign(:deal, deal)
+      |> assign(:back, ~p"/images/cards/back-red.png")
       |> assign(:redeal, bidding and assigns.can_redeal)
 
     ~H"""
@@ -1298,22 +1319,46 @@ defmodule Website45sV3Web.GameLive do
           seat.id == @game_state.trick_winner_id && "trick-winner"
         ]}
       >
-        <%= if seat.card do %>
-          <img
-            class="card"
-            src={get_image_location({seat.card.value, seat.card.suit})}
-            alt={"#{seat.name} played the #{Card.to_string(seat.card)}"}
-            phx-value-card={card_dom_value(seat.card)}
-            width="160"
-            height="245"
-            decoding="sync"
-          />
-        <% else %>
-          <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
+        <%= cond do %>
+          <% seat.card -> %>
+            <img
+              class="card"
+              src={get_image_location({seat.card.value, seat.card.suit})}
+              alt={"#{seat.name} played the #{Card.to_string(seat.card)}"}
+              phx-value-card={card_dom_value(seat.card)}
+              width="160"
+              height="245"
+              decoding="sync"
+            />
+          <% seat.deal -> %>
+            <div class={["deal-spot", seat.deal.dealer && "deal-dealer"]}>
+              <span :if={seat.position != 0} class="deal-hand" aria-hidden="true">
+                <span :for={_ <- 1..seat.deal.kept//1} class="deal-card"></span>
+                <span :for={at <- seat.deal.throws} class="deal-card" data-deal-at={at}></span>
+              </span>
+              <span :if={seat.deal.dealer} id="deal-pack" class="deal-pack" aria-hidden="true">
+                <span :for={_ <- 1..4} class="deal-card"></span>
+              </span>
+              <span class="deal-kept">
+                <span class="sr-only">{seat.name}</span> Kept <strong>{seat.deal.kept}</strong>
+              </span>
+            </div>
+          <% true -> %>
+            <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
         <% end %>
       </div>
       <.trump_chip :if={@places != []} suit={@game_state.trump} />
       <.redeal_button :if={@redeal} id="redeal-button" class="redeal-table" />
+      <span
+        :if={@deal}
+        id="deal-clock"
+        phx-hook="Deal"
+        data-elapsed={@deal.elapsed}
+        data-total={@deal.total}
+        data-flight={@deal.flight}
+        data-back={@back}
+        hidden
+      ></span>
     </div>
     """
   end
@@ -1437,6 +1482,8 @@ defmodule Website45sV3Web.GameLive do
   end
 
   defp hand_cards(state, locked, my_turn) do
+    deal_at = dealt_times(state)
+
     state.hand
     |> sort_hand(state.trump)
     |> Enum.map(fn card ->
@@ -1444,6 +1491,7 @@ defmodule Website45sV3Web.GameLive do
 
       %{
         card: card,
+        deal_at: deal_at[card],
         value: card_dom_value(card),
         name: Card.to_string(card),
         playable: not locked and (state.phase != :playing or legal),
@@ -1453,6 +1501,10 @@ defmodule Website45sV3Web.GameLive do
       }
     end)
   end
+
+  # While the deal is shown: card => when it leaves the pack for your hand.
+  defp dealt_times(%{deal: %{dealt: dealt}}), do: Map.new(dealt)
+  defp dealt_times(_state), do: %{}
 
   # Whether the hand's cards are out of reach: someone else's turn, a bot
   # in the seat, cards already kept, the bidding (cards are not chosen) or
@@ -1525,6 +1577,7 @@ defmodule Website45sV3Web.GameLive do
             id={"card-button-#{card.value}"}
             class="card-button"
             data-card={card.value}
+            data-deal-at={card.deal_at}
             aria-label={card.name}
             aria-pressed="false"
             aria-disabled={to_string(not card.playable)}
@@ -1600,6 +1653,16 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
+  # A seat's part in the deal: how many cards it kept, when each card
+  # thrown to it leaves the pack, and whether it deals.
+  defp seat_deal(state, deal, id) do
+    %{
+      kept: Map.get(state[:kept] || %{}, id, 5),
+      throws: for(%{to: ^id, at: at} <- deal.throws, do: at),
+      dealer: id == state.dealing_player_id
+    }
+  end
+
   defp team_summary(assigns) do
     state = assigns.game_state
 
@@ -1661,25 +1724,30 @@ defmodule Website45sV3Web.GameLive do
       data-game-result={@game_result}
       data-celebrate={@celebrate}
     >
-      <div class="score-totals">
-        <div>
-          <span>Your team</span><strong>{@teams.you.score}</strong><small>{@teams.you.names}</small>
-        </div>
-        <div>
-          <span>Opponents</span><strong>{@teams.them.score}</strong><small>{@teams.them.names}</small>
-        </div>
-      </div>
-      <div class="score-history" tabindex="0" aria-label="Score history, latest hand first">
+      <%!-- The latest hand's row is the game score; no separate totals. --%>
+      <div
+        class="score-history score-sheet"
+        tabindex="0"
+        aria-label="Score history, latest hand first"
+      >
         <table>
           <thead>
             <tr>
-              <th scope="col">Hand</th><th scope="col">You</th><th scope="col">Them</th>
+              <th scope="col" class="score-hand-col">Hand</th>
+              <th scope="col" class="score-you">
+                <span class="score-side-name">You</span>
+                <small>{@teams.you.names}</small>
+              </th>
+              <th scope="col">
+                <span class="score-side-name">Opponents</span>
+                <small>{@teams.them.names}</small>
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr :for={{{you, them}, hand} <- @rows}>
-              <th scope="row">{hand}</th>
-              <td><.score_cell entry={you} /></td>
+              <th scope="row" class="score-hand-col">{hand}</th>
+              <td class="score-you"><.score_cell entry={you} /></td>
               <td><.score_cell entry={them} /></td>
             </tr>
             <tr :if={@rows == []}>
@@ -1777,9 +1845,11 @@ defmodule Website45sV3Web.GameLive do
 
     ~H"""
     <%= if @total do %>
-      <span class="score-total">{minus(@total)}</span>
-      <span class={["score-change", String.starts_with?(@change, "-") && "negative"]}>
-        {if @change == "0", do: "±0", else: minus(@change)}
+      <span class="score-cell">
+        <span class="score-total">{minus(@total)}</span>
+        <span class={["score-change", String.starts_with?(@change, "-") && "negative"]}>
+          {if @change == "0", do: "±0", else: minus(@change)}
+        </span>
       </span>
     <% else %>
       —

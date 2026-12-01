@@ -4,8 +4,9 @@ browser, and checks the table's top bar, the kept cards and pausing.
   1. The top bar shows the game's totals while bidding, keeping and on the
      hand's results, and this hand's points (with "High" and the card once a
      trump is down) while the hand is played.
-  2. Every seat, yours included, says how many cards it kept, from its keep
-     through the tricks.
+  2. Your seat says how many cards you kept while the others keep. The deal
+     after the keep lays every count on the table, then nobody leads until
+     it is over; in the tricks no count is shown.
   3. Pause holds the table: the bots stop, "Paused" counts down the time
      left, the cards are out of reach. Leaving the page and coming back by
      Rejoin Game finds it still paused; Resume lets the bots go on.
@@ -149,9 +150,17 @@ class Solo:
             check("playing: the high trump's 5 is counted", total >= 5 and 'High card' in score['label'], score)
         return score
 
-    def kept_everywhere(self):
-        seats = [self.text(f"#seat-chip-{p} .seat-line") for p in (1, 2, 3)] + [self.text('.hand-seat')]
-        check("every seat says how many cards it kept", all(s and re.search(r'Kept [1-5]', s) for s in seats), seats)
+    def deal_shown(self):
+        counts = [e.text for e in self.d.find_elements(By.CSS_SELECTOR, '#table .deal-kept')]
+        check("the deal: every place on the table has its count", len(counts) == 4
+              and all(re.search(r'Kept\s*[1-5]', c) for c in counts), counts)
+        check("the deal: one pack, at the dealer's place", len(self.d.find_elements(By.ID, 'deal-pack')) == 1)
+        check("the deal: nobody can play yet", not self.present('button[data-card]:not(:disabled)'))
+        self.d.save_screenshot(str(self.out / "deal-390x844.png"))
+
+    def no_counts(self):
+        seats = [self.text(f"#seat-chip-{p} .seat-line") or '' for p in (1, 2, 3)] + [self.text('.hand-seat') or '']
+        check("in the tricks no seat shows a count kept", not any('Kept' in s for s in seats), seats)
 
     # ---- Moves ------------------------------------------------------------
 
@@ -285,8 +294,14 @@ class Solo:
                     mine = self.text('.hand-seat') or ''
                     check("your seat says how many you kept", bool(re.search(r'Kept [1-5]', mine)), mine)
             elif phase == 'Playing':
+                if self.present('#deal-clock'):
+                    if 'deal' not in self.done:
+                        self.deal_shown()
+                        self.done.add('deal')
+                    time.sleep(.1)
+                    continue
                 if 'kept' not in self.done:
-                    self.kept_everywhere()
+                    self.no_counts()
                     self.done.add('kept')
                 if self.present('#high-card') and 'high' not in self.done:
                     self.hand_shown()
@@ -306,7 +321,7 @@ class Solo:
             elif phase == 'Scoring':
                 if 'scores-seen' not in self.done:
                     score = self.totals_shown('scoring')
-                    totals = [int(e.text) for e in self.d.find_elements(By.CSS_SELECTOR, '#scoring-panel .score-totals strong')]
+                    totals = [int(e.text) for e in self.d.find_elements(By.CSS_SELECTOR, '#scoring-panel .score-sheet tbody tr:first-child .score-total')]
                     check("scoring: the top bar's totals are the scores'", totals == [score['you'], score['them']], (totals, score))
                     # The scores stay up for six seconds: pause first, measure after.
                     self.d.save_screenshot(str(self.out / "scoring-390x844.png"))
@@ -315,7 +330,7 @@ class Solo:
             elif phase == 'Final Scoring':
                 break
             time.sleep(.1)
-        for name in ('bidding', 'discard', 'playing', 'pause-play', 'scores-seen', 'kept'):
+        for name in ('bidding', 'discard', 'playing', 'pause-play', 'scores-seen', 'deal', 'kept'):
             check(f"reached: {name}", name in self.done)
         check("a trump was played and shown as High", 'high' in self.done)
 

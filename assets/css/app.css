@@ -3913,17 +3913,14 @@ input[type='checkbox'], input[type='radio'] {
 .score-button { min-height: 44px; min-width: 44px; border: 1px solid #49677b; border-radius: 9px; padding: 6px 10px; color: #d2e8f9; background: #102c40; font-size: .875rem; cursor: pointer; }
 .score-button:hover { background: #1b3d54; }
 /* While a hand is played the score is that hand's: in the accent, with the
-   high trump beside it, and tagged where the bar has room for the word.
-   The score takes whatever the buttons leave (a container), so the
-   buttons never move and the bar never wraps. */
+   high trump beside it. The score takes whatever the buttons leave (a
+   container), so the buttons never move and the bar never wraps. */
 .game-live .game-score { container: score / inline-size; min-width: 0; }
-.game-score .score-tag { display: none; flex: none; padding: 0 5px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: .625rem; font-weight: 700; line-height: 1.4; }
 .game-score.score-hand { gap: 6px; }
 .game-score.score-hand strong { color: var(--accent); }
 .game-score.score-hand .score-divider { display: none; }
 .game-score .score-high strong { font-size: 1.125rem; line-height: 1.3; color: #f0f7fc; }
 .game-score .score-high strong.suit-red { color: var(--red-suit); }
-@container score (min-width: 136px) { .game-score.score-hand .score-tag { display: block; } }
 /* Pause keeps one width with either word, so nothing beside it moves;
    while paused, Resume is the one thing to press. The pause and play
    symbols lead the word; a narrow bar shows the symbol alone. */
@@ -4193,6 +4190,33 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
   .game-live .trick img { animation: none; }
   .hand-fan .card-button { transition: none; }
 }
+/* The deal after the keep (deal.mjs): the one time cards lie face down on
+   the table. Each place holds its player's hand fanned from a point below
+   it, and the dealer's the pack, squared and a little thicker; the count
+   kept sits across the foot of the fan. Without scripts it all just shows. */
+.deal-spot { position: relative; width: var(--trick-card); aspect-ratio: 160 / 245; }
+.deal-card { position: absolute; inset: 0; border-radius: max(3px, calc(var(--trick-card) * .06)); background: #b51b32 url("/images/cards/back-red.png") center / 100% 100% no-repeat; box-shadow: 0 1px 2px #0006, 0 3px 8px -2px #0008; }
+.deal-hand { position: absolute; inset: 8% 14% 20%; }
+.deal-hand .deal-card { transform-origin: 50% 190%; }
+.deal-hand .deal-card:nth-child(1) { transform: rotate(-10deg); }
+.deal-hand .deal-card:nth-child(2) { transform: rotate(-5deg); }
+.deal-hand .deal-card:nth-child(4) { transform: rotate(5deg); }
+.deal-hand .deal-card:nth-child(5) { transform: rotate(10deg); }
+/* The pack: squared, its edge showing below and to the right. */
+.deal-pack { position: absolute; inset: 14% 20% 24%; z-index: 2; }
+.deal-pack .deal-card { box-shadow: 0 1px 0 #f3e6e6, 0 2px 4px #0007; }
+.deal-pack .deal-card:nth-child(1) { transform: translate(3px, 4px); }
+.deal-pack .deal-card:nth-child(2) { transform: translate(2px, 2.5px); }
+.deal-pack .deal-card:nth-child(3) { transform: translate(1px, 1px); }
+/* Beside a hand of its own the pack sits toward the middle of the table. */
+.slot-1 .deal-pack { translate: 30% 12%; }
+.slot-3 .deal-pack { translate: -30% 12%; }
+.slot-2 .deal-pack { translate: 0 34%; }
+.deal-kept { position: absolute; left: 50%; bottom: 0; z-index: 3; translate: -50% 45%; display: inline-flex; align-items: baseline; gap: .3em; padding: .125em .6em .1875em; border: 1px solid #4b6a7e; border-radius: 999px; background: #071f31f2; color: var(--muted); font-size: .75rem; line-height: 1.2; white-space: nowrap; box-shadow: 0 2px 6px -1px #000a; }
+.deal-kept strong { font-size: 1.5em; line-height: 1; color: #f0f7fc; font-variant-numeric: tabular-nums; }
+.slot-0 .deal-spot:not(.deal-dealer) .deal-kept { bottom: 50%; translate: -50% 50%; }
+@container (min-height: 260px) { .deal-kept { font-size: .875rem; } }
+
 .empty-card { border: 1px dashed #446074; background: #04162433; }
 .seat-on-turn .empty-card { border-color: var(--accent); }
 .trick-done .player-slot:not(.trick-winner) img, .trick-done .trick-slot:not(.trick-winner) img { opacity: .45; }
@@ -4222,11 +4246,36 @@ dialog.score-overlay::backdrop { background: transparent; }
 .score-totals small { font-size: .8125rem; overflow-wrap: anywhere; color: var(--muted, #a9c7db); }
 .score-history { overflow: auto; max-height: 40svh; }
 .game .score-history { max-height: max(70px, calc(100svh - 390px)); }
+.game .score-sheet { max-height: max(120px, calc(100svh - 290px)); }
+.dialog-body .score-sheet { max-height: calc(100dvh - 150px); }
 .score-history table { width: 100%; font-size: .9375rem; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .score-history th, .score-history td { padding: 9px 6px; border-bottom: 1px solid var(--line, #284457); text-align: center; overflow-wrap: anywhere; }
 .score-history:focus-visible { outline: 3px solid var(--accent, #81cbf8); outline-offset: 2px; }
 .score-change { margin-left: 6px; font-size: .8125rem; color: var(--muted, #a9c7db); }
 .score-change.negative { color: var(--red-suit, #ff8a9a); }
+/* The table's score sheet: a header row naming each side, one row a hand,
+   latest first. That row is the game score, so it is the one picked out.
+   Totals and changes sit in fixed columns so the figures line up. */
+.score-sheet { border: 1px solid #335067; border-radius: 12px; background: #0a2436; }
+.score-sheet table { border-collapse: separate; border-spacing: 0; font-size: 1rem; }
+.score-sheet thead th { position: sticky; top: 0; z-index: 1; padding: 10px 8px 9px; background: #12324a; border-bottom: 1px solid #335067; vertical-align: bottom; }
+.score-sheet .score-side-name { display: block; font-size: .9375rem; font-weight: 700; line-height: 1.25; color: #f0f7fc; }
+.score-sheet thead small { display: block; margin-top: 2px; font-size: .75rem; font-weight: 400; line-height: 1.3; color: var(--muted, #a9c7db); overflow-wrap: anywhere; }
+.score-sheet thead .score-you .score-side-name { color: var(--accent, #81cbf8); }
+.score-sheet .score-hand-col { width: 1%; white-space: nowrap; padding-inline: 12px 4px; color: var(--muted, #a9c7db); font-size: .8125rem; font-weight: 400; }
+.score-sheet thead .score-hand-col { color: var(--muted, #a9c7db); }
+.score-sheet tbody th, .score-sheet tbody td { padding: 8px 6px; border-bottom: 1px solid #1d3a4f; }
+.score-sheet tbody tr:last-child th, .score-sheet tbody tr:last-child td { border-bottom: 0; }
+.score-sheet tbody tr:nth-child(even) { background: #0d2a3e; }
+.score-sheet tbody td.score-you { background: #81cbf80a; }
+.score-cell { display: inline-grid; grid-template-columns: 5.5ch 4.5ch; column-gap: 10px; align-items: baseline; }
+.score-cell .score-total { text-align: right; color: #d2e8f9; }
+.score-cell .score-change { margin: 0; text-align: left; }
+.score-sheet tbody tr:first-child { background: #16374e; }
+.score-sheet tbody tr:first-child th { color: #d2e8f9; }
+.score-sheet tbody tr:first-child th, .score-sheet tbody tr:first-child td { padding-block: 12px; }
+.score-sheet tbody tr:first-child .score-total { font-size: 1.375rem; font-weight: 700; color: #f0f7fc; }
+.score-sheet tbody tr:first-child td.score-you .score-total { color: var(--accent, #81cbf8); }
 .table-tally { margin: 0; font-size: .9375rem; color: var(--muted, #a9c7db); }
 .table-tally strong { padding: 0 3px; font-size: 1.125rem; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .final-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
@@ -4292,7 +4341,6 @@ dialog.score-overlay::backdrop { background: transparent; }
   .game-score span { flex-direction: row; gap: 8px; font-size: 1rem; }
   .game-score strong { font-size: 1.5rem; }
   .game-score.score-hand { gap: 16px; }
-  .game-score .score-tag { font-size: .8125rem; padding-inline: 8px; }
   .game-score .score-high strong { font-size: 1.375rem; }
   .game .phase-title { font-size: 2.5rem; }
   .turn-text { font-size: 1.5rem; }
@@ -4772,5 +4820,5 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 /* Without confetti, the hand or game you won is picked out in gold. */
 @media (prefers-reduced-motion: reduce) {
   .game-live #scoring-panel[data-hand-result="won"]:not([data-game-result]) .score-history tbody tr:first-child td:first-of-type .score-change,
-  .game-live #scoring-panel[data-game-result="won"] .score-totals > div:first-child strong { color: var(--won); font-weight: 700; }
+  .game-live #scoring-panel[data-game-result="won"] .score-history tbody tr:first-child td:first-of-type .score-total { color: var(--won); font-weight: 700; }
 }

@@ -32,7 +32,8 @@ config :website_45s_v3, Website45sV3.Mailer, adapter: Bamboo.TestAdapter
 config :website_45s_v3, :game_timings,
   bot_move_delay: 10,
   trick_transition: 10,
-  scoring_display: 10
+  scoring_display: 10,
+  deal_display: 0
 
 # The analysis board's bots move at once.
 config :website_45s_v3, :analysis_delays, %{move: 0, trick: 0, keep: 0}

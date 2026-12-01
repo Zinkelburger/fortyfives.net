@@ -376,6 +376,51 @@ defmodule Website45sV3.Game.GameControllerTest do
       refute MapSet.member?(GameController.get_game_state(pid).auto_play_players, current)
     end
 
+    test "taking the seat back does not start a clock that ran out over" do
+      override_timings(bot_move_delay: 60_000)
+      pid = start_test_game(@humans)
+      %{current_player_id: current} = GameController.get_game_state(pid)
+
+      send(pid, {:idle_timeout, current, :bidding})
+      assert %{kind: :expired, ref: ref} = GameController.get_game_state(pid).turn_timer
+
+      send(pid, {:resume_control, current})
+      join_presence(pid, [current])
+
+      state = GameController.get_game_state(pid)
+      refute MapSet.member?(state.auto_play_players, current)
+      assert %{kind: :expired, ref: ^ref} = state.turn_timer
+      assert {:ok, %{deadline: deadline}} = GameController.get_player_view(pid, current)
+      assert deadline == state.turn_timer.deadline
+
+      # The bot makes the move whose clock ran out; the player has the next.
+      send(pid, {:bot_execute, current, :bidding})
+      state = GameController.get_game_state(pid)
+      assert state.bids_placed == 1
+      refute MapSet.member?(state.auto_play_players, current)
+      assert %{kind: :idle} = state.turn_timer
+    end
+
+    test "taking the seat back does not start a discard clock that ran out over" do
+      pid = start_test_game(@humans)
+      drive_bidding!(pid)
+      override_timings(bot_move_delay: 60_000)
+      [player | _] = GameController.get_game_state(pid).player_ids
+
+      send(pid, {:discard_idle_timeout, player})
+
+      assert %{kind: :expired, ref: ref} =
+               GameController.get_game_state(pid).discard_timers[player]
+
+      send(pid, {:resume_control, player})
+      state = GameController.get_game_state(pid)
+      refute MapSet.member?(state.auto_play_players, player)
+      assert %{kind: :expired, ref: ^ref} = state.discard_timers[player]
+
+      send(pid, {:bot_execute, player, :discard})
+      assert player in GameController.get_game_state(pid).received_discards_from
+    end
+
     test "a bagged dealer who runs out of time gets a bot that bids 15" do
       pid = start_test_game(@humans)
       state = GameController.get_game_state(pid)

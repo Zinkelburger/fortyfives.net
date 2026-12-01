@@ -3,9 +3,7 @@ defmodule Website45sV3.Game.QueueStarter do
   The public matchmaking queue. The first four have seats, 0 to 3, taken
   in join order and dealt in seat order: seats 0 and 2 are partners against
   1 and 3. `swap_partners/1` changes the pairing (`Partners.next/1`), as in
-  a private lobby. Once all four seats are taken the game starts after
-  `@start_countdown_ms`, or as soon as every seated player has tapped Ready
-  (`ready/2`); bots are always ready.
+  a private lobby. The game starts as soon as all four seats are taken.
 
   The process that adds a player (their lobby LiveView, or a bot) holds the
   place; once every such process has released it or exited, the player is
@@ -21,8 +19,7 @@ defmodule Website45sV3.Game.QueueStarter do
   `seats` the four seats in order, each a player or `nil`. `version` rises
   with each change, so a page can tell a broadcast it has already read past
   from a new one. It starts from the clock, so it also rises across a
-  restart of this process. Each is followed by `{:queue_start, version,
-  start}` (see `start/0`).
+  restart of this process.
   """
   use GenServer
   require Logger
@@ -37,10 +34,6 @@ defmodule Website45sV3.Game.QueueStarter do
   # game cap) tries again.
   @retry_start_ms 1_000
 
-  # How long a full table waits for the players to pick partners
-  # (`config :queue_start_countdown_ms`; 0 starts it at once).
-  @start_countdown_ms 5_000
-
   # API
   def start_link(_args) do
     GenServer.start_link(
@@ -48,10 +41,6 @@ defmodule Website45sV3.Game.QueueStarter do
       %{
         players: [],
         seats: %{},
-        # The seated players who have tapped Ready, and the full table's
-        # countdown: `{ref, ends_at}` in monotonic ms.
-        ready: MapSet.new(),
-        countdown: nil,
         version: System.system_time(:millisecond),
         holders: QueueHolders.new(),
         requesters: %{},
@@ -88,23 +77,9 @@ defmodule Website45sV3.Game.QueueStarter do
 
   @doc """
   Changes the pairing of the seated players (`Partners.next/1`). Only a
-  seated player can. Every Ready is taken back.
+  seated player can.
   """
   def swap_partners(player_id), do: GenServer.call(__MODULE__, {:swap_partners, player_id})
-
-  @doc """
-  A seated player at a full table taps Ready (`true`) or takes it back.
-  The game starts once every seated player is ready.
-  """
-  def ready(player_id, ready?) when is_boolean(ready?),
-    do: GenServer.call(__MODULE__, {:ready, player_id, ready?})
-
-  @doc """
-  The full table's start as `{version, %{ready: [player_id], ends_at: ms}}`:
-  who has tapped Ready, and when the countdown ends (monotonic ms, or nil
-  while the table is not full).
-  """
-  def start, do: GenServer.call(__MODULE__, :start)
 
   @doc """
   If the player is waiting, the calling process holds their place too and
@@ -209,27 +184,12 @@ defmodule Website45sV3.Game.QueueStarter do
   def handle_call(:lineup, _from, state),
     do: {:reply, {state.version, state.players, seat_list(state)}, state}
 
-  def handle_call(:start, _from, state), do: {:reply, {state.version, start_info(state)}, state}
-
   def handle_call({:swap_partners, player_id}, _from, state) do
     seats = Partners.next(state.seats)
 
     if Map.has_key?(state.seats, player_id) and seats != state.seats,
-      do: {:reply, :ok, announce(%{state | seats: seats, ready: MapSet.new()})},
+      do: {:reply, :ok, announce(%{state | seats: seats})},
       else: {:reply, {:error, :not_swapped}, state}
-  end
-
-  def handle_call({:ready, player_id, ready?}, _from, state) do
-    if full?(state) and Map.has_key?(state.seats, player_id) do
-      ready =
-        if ready?,
-          do: MapSet.put(state.ready, player_id),
-          else: MapSet.delete(state.ready, player_id)
-
-      {:reply, :ok, %{state | ready: ready} |> announce() |> maybe_start_game()}
-    else
-      {:reply, {:error, :not_seated}, state}
-    end
   end
 
   def handle_call({:hold_if_queued, player_id, opts}, {caller, _tag}, state) do
@@ -283,9 +243,6 @@ defmodule Website45sV3.Game.QueueStarter do
   def handle_info({:retry_start, ref}, %{retry: ref} = state),
     do: {:noreply, maybe_start_game(%{state | retry: nil}, retry: true)}
 
-  def handle_info({:countdown_over, ref}, %{countdown: {ref, _ends_at}} = state),
-    do: {:noreply, maybe_start_game(%{state | countdown: nil}, now: true)}
-
   def handle_info(_msg, state), do: {:noreply, state}
 
   defp remove(state, player_id, how) do
@@ -321,40 +278,22 @@ defmodule Website45sV3.Game.QueueStarter do
 
   # Stores the queue, forgets the holders and bot requesters of anyone no
   # longer in it, and tells the lobby pages. Everyone seated keeps their
-  # seat; the earliest joined without one take the open seats. A change of
-  # who is seated takes back every Ready, and a table no longer full stops
-  # its countdown.
+  # seat; the earliest joined without one take the open seats.
   defp settle(%{players: players} = state, players), do: state
 
   defp settle(state, players) do
     ids = MapSet.new(players, fn {_name, id} -> id end)
 
     kept = Map.filter(state.seats, fn {id, _seat} -> id in ids end)
-    seats = Enum.reduce(players, kept, &take_open_seat/2)
-    ready = if Map.keys(seats) == Map.keys(state.seats), do: state.ready, else: MapSet.new()
 
-    announce(
-      stop_countdown(%{
-        state
-        | players: players,
-          seats: seats,
-          ready: ready,
-          holders: QueueHolders.prune(state.holders, &(&1 in ids)),
-          requesters: Map.filter(state.requesters, fn {bot_id, _} -> bot_id in ids end)
-      })
-    )
-  end
-
-  defp stop_countdown(%{countdown: {ref, _ends_at}} = state) do
-    if full?(state) do
+    announce(%{
       state
-    else
-      Process.cancel_timer(ref)
-      %{state | countdown: nil}
-    end
+      | players: players,
+        seats: Enum.reduce(players, kept, &take_open_seat/2),
+        holders: QueueHolders.prune(state.holders, &(&1 in ids)),
+        requesters: Map.filter(state.requesters, fn {bot_id, _} -> bot_id in ids end)
+    })
   end
-
-  defp stop_countdown(state), do: state
 
   defp full?(state), do: map_size(state.seats) == 4
 
@@ -369,19 +308,7 @@ defmodule Website45sV3.Game.QueueStarter do
     version = state.version + 1
     message = {:queue_players, version, state.players, seat_list(state)}
     Phoenix.PubSub.broadcast(Website45sV3.PubSub, topic(), message)
-
-    Phoenix.PubSub.broadcast(
-      Website45sV3.PubSub,
-      topic(),
-      {:queue_start, version, start_info(state)}
-    )
-
     %{state | version: version}
-  end
-
-  defp start_info(state) do
-    ends_at = with {_ref, ends_at} <- state.countdown, do: ends_at
-    %{ready: MapSet.to_list(state.ready), ends_at: ends_at}
   end
 
   defp seat_list(%{players: players, seats: seats}) do
@@ -391,53 +318,26 @@ defmodule Website45sV3.Game.QueueStarter do
 
   defp queued?(players, player_id), do: Enum.any?(players, fn {_name, id} -> id == player_id end)
 
-  # Starts the full table's game once its countdown is over or everyone at
-  # it is ready, and starts the countdown otherwise. If the game could not
-  # start everyone stays queued and the start is retried shortly; a timer
-  # whose ref is no longer the state's is ignored.
+  # Starts the game as soon as all four seats are taken. If the game could
+  # not start everyone stays queued and the start is retried shortly; a
+  # timer whose ref is no longer the state's is ignored.
   defp maybe_start_game(state, opts \\ [])
 
   defp maybe_start_game(state, opts) do
-    cond do
-      not full?(state) -> state
-      opts[:now] || opts[:retry] || everyone_ready?(state) -> start_game(state, opts)
-      countdown_ms() == 0 -> start_game(state, opts)
-      state.countdown == nil -> announce(start_countdown(state))
-      true -> state
-    end
+    if full?(state), do: start_game(state, opts), else: state
   end
-
-  defp start_countdown(state) do
-    ref = make_ref()
-    Process.send_after(self(), {:countdown_over, ref}, countdown_ms())
-    %{state | countdown: {ref, System.monotonic_time(:millisecond) + countdown_ms()}}
-  end
-
-  defp countdown_ms,
-    do: Application.get_env(:website_45s_v3, :queue_start_countdown_ms, @start_countdown_ms)
-
-  # Bots are always ready.
-  defp everyone_ready?(state) do
-    Enum.all?(Map.keys(state.seats), &(bot?(&1) or MapSet.member?(state.ready, &1)))
-  end
-
-  defp bot?("bot_" <> _), do: true
-  defp bot?(_id), do: false
 
   defp start_game(state, opts) do
     {game_players, remaining} =
       Enum.split_with(state.players, fn {_name, id} -> Map.has_key?(state.seats, id) end)
 
     game_players = Enum.sort_by(game_players, fn {_name, id} -> state.seats[id] end)
-    opts = Keyword.drop(opts, [:now])
-
-    with {ref, _ends_at} <- state.countdown, do: Process.cancel_timer(ref)
 
     case Matchmaking.start_game(game_players, [queue: "public"] ++ opts) do
       :ok ->
         # More than one table's worth can be waiting once the server has
         # been full.
-        %{state | countdown: nil, ready: MapSet.new()}
+        state
         |> settle(remaining)
         |> maybe_start_game(Keyword.drop(opts, [:retry]))
 

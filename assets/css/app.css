@@ -3402,16 +3402,6 @@ input[type='checkbox'], input[type='radio'] {
         transform: none;
 }
 
-/* A seated player who has tapped Ready, in the lobby and at the final
-   scores. */
-.table-seats .player-card-ready { background: #0d3328; }
-
-.queue-actions .green-button.ready-button {
-        background: transparent;
-        box-shadow: inset 0 0 0 2px #86e0ad;
-        color: #86e0ad;
-}
-
 @media (prefers-reduced-motion: reduce) {
         .seat-swap { transition: none; }
         .seat-swap:active { transform: none; }
@@ -4221,6 +4211,7 @@ dialog.score-overlay::backdrop { background: transparent; }
 .next-pairs .player-card-away { background: transparent; }
 .next-pairs .player-card p:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .next-pairs .player-card-note { margin: 0; font-size: .8125rem; }
+.next-pairs .player-card-ready { background: #0d3328; }
 .player-card-ready .player-card-note { color: #86e0ad; font-weight: 700; }
 .next-pairs-changed .seat-pair { animation: pairs-changed 1.4s cubic-bezier(.16, 1, .3, 1); }
 @keyframes pairs-changed { from { border-color: var(--accent, #81cbf8); box-shadow: 0 0 0 3px rgba(129, 203, 248, .4); } to { border-color: #1d4562; box-shadow: 0 0 0 0 rgba(129, 203, 248, 0); } }

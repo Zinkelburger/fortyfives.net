@@ -368,53 +368,6 @@ defmodule Website45sV3.Game.QueueTest do
       assert seats.() == ["A", nil, "B", nil]
     end
 
-    test "a full table counts down, and starts at once when everyone is ready" do
-      wait_until(fn -> QueueStarter.player_count() == 0 end)
-      Application.put_env(:website_45s_v3, :queue_start_countdown_ms, 60_000)
-      on_exit(fn -> Application.put_env(:website_45s_v3, :queue_start_countdown_ms, 0) end)
-      [a, b, c, d] = players = for name <- ~w(A B C D), do: {name, unique("queue_user_")}
-      on_exit(fn -> for player <- players, do: QueueStarter.remove_player(player) end)
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(a, 1)}")
-
-      for player <- [a, b, c], do: :ok = QueueStarter.add_player(player)
-      assert {_version, %{ends_at: nil, ready: []}} = QueueStarter.start()
-      assert {:error, :not_seated} = QueueStarter.ready(elem(a, 1), true)
-
-      :ok = QueueStarter.add_player(d)
-      assert {_version, %{ends_at: ends_at}} = QueueStarter.start()
-      assert is_integer(ends_at)
-
-      for {_name, id} <- [a, b, c], do: :ok = QueueStarter.ready(id, true)
-      :ok = QueueStarter.ready(elem(c, 1), false)
-      # A swap takes back every Ready.
-      :ok = QueueStarter.swap_partners(elem(d, 1))
-      assert {_version, %{ready: []}} = QueueStarter.start()
-      refute_received {:redirect, _}
-
-      # Someone leaving stops the countdown.
-      :ok = QueueStarter.remove_player(d)
-      assert {_version, %{ends_at: nil}} = QueueStarter.start()
-      :ok = QueueStarter.add_player(d)
-
-      for {_name, id} <- players, do: :ok = QueueStarter.ready(id, true)
-      assert_receive {:redirect, "/game/" <> game_name}, 2_000
-      kill_game_on_exit(game_name)
-      assert {_version, %{ends_at: nil, ready: []}} = QueueStarter.start()
-    end
-
-    test "the countdown starts the game when it runs out" do
-      wait_until(fn -> QueueStarter.player_count() == 0 end)
-      Application.put_env(:website_45s_v3, :queue_start_countdown_ms, 100)
-      on_exit(fn -> Application.put_env(:website_45s_v3, :queue_start_countdown_ms, 0) end)
-      [a | _] = players = for name <- ~w(A B C D), do: {name, unique("queue_user_")}
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(a, 1)}")
-
-      for player <- players, do: :ok = QueueStarter.add_player(player)
-      refute_received {:redirect, _}
-      assert_receive {:redirect, "/game/" <> game_name}, 2_000
-      kill_game_on_exit(game_name)
-    end
-
     test "a player's bots leave the queue with them" do
       on_exit(fn ->
         for {_, pid, _, _} <- DynamicSupervisor.which_children(BotSupervisor),
@@ -872,36 +825,6 @@ defmodule Website45sV3.Game.QueueTest do
       assert names.() == ["A", nil, nil, "B"]
       assert :ok = PrivateQueueManager.swap_partners(private_id, elem(b, 1))
       assert names.() == ["A", nil, "B", nil]
-    end
-
-    test "a full lobby starts once everyone there is ready; Ready can be taken back" do
-      Application.put_env(:website_45s_v3, :private_lobby_ready, true)
-      on_exit(fn -> Application.put_env(:website_45s_v3, :private_lobby_ready, false) end)
-      private_id = create_lobby()
-      [a, b, c, d] = for name <- ~w(A B C D), do: {name, unique("user_")}
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(a, 1)}")
-      ready = fn -> Enum.map(PrivateQueueManager.seating(private_id), & &1.ready) end
-
-      for player <- [a, b, c], do: :ok = PrivateQueueManager.add_player(private_id, player)
-      assert {:error, :not_seated} = PrivateQueueManager.ready(private_id, elem(a, 1), true)
-
-      {d_tab, :ok} = tab(fn -> PrivateQueueManager.add_player(private_id, d) end)
-      for {_name, id} <- [a, b, c], do: :ok = PrivateQueueManager.ready(private_id, id, true)
-      :ok = PrivateQueueManager.ready(private_id, elem(c, 1), false)
-      assert ready.() == [true, true, false, false]
-
-      # A swap takes back every Ready.
-      :ok = PrivateQueueManager.swap_partners(private_id, elem(d, 1))
-      assert ready.() == [false, false, false, false]
-      refute_received {:redirect, _}
-
-      for {_name, id} <- [a, b, c], do: :ok = PrivateQueueManager.ready(private_id, id, true)
-      refute_received {:redirect, _}
-
-      # D's page loses its connection: away, D does not hold the others up.
-      Process.exit(d_tab, {:shutdown, :closed})
-      assert_receive {:redirect, "/game/" <> game_name}, 2_000
-      kill_game_on_exit(game_name)
     end
 
     test "a seated player asking for another open seat moves to it" do

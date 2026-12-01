@@ -1671,7 +1671,7 @@ defmodule Website45sV3Web.GameLiveTest do
       html = view |> element("#open-scores") |> render_click()
 
       assert html =~
-               ~r/<td class="score-you">\s*<span class="score-cell">\s*<span class="score-total">35</
+               ~r/<td class="score-you score-total">\s*35\s*</
 
       # The hand's results: the totals again.
       end_hand(pid, :scoring, 1, 20, ["40 0"], ["60 +20"], %{team1: 40, team2: 60})
@@ -1682,7 +1682,7 @@ defmodule Website45sV3Web.GameLiveTest do
 
       # A hand that scored nothing is a dash on the sheet, as on paper.
       assert html =~
-               ~r/<span class="score-total">40<\/span>\s*<span class="score-change">\s*—\s*</
+               ~r/<td class="score-you score-total">\s*40\s*<\/td>\s*<td class="score-change score-you">\s*—\s*</
     end
 
     test "each seat shows how many cards it kept while keeping, and not in the tricks",

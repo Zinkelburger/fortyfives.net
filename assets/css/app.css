@@ -4308,16 +4308,19 @@ dialog.score-overlay::backdrop { background: transparent; }
    score, is bold on a lighter band. */
 .score-sheet { border: 1px solid #335067; border-radius: 12px; background: #0a2436; }
 .score-sheet table { border-collapse: separate; border-spacing: 0; font-size: 1rem; }
-.score-sheet thead th { position: sticky; top: 0; z-index: 1; padding: 10px 8px 9px; background: #0a2436; border-bottom: 1px solid #335067; vertical-align: bottom; font-weight: 400; color: var(--muted, #a9c7db); }
+.score-sheet thead { position: sticky; top: 0; z-index: 1; }
+.score-sheet thead th { padding: 10px 8px 4px; background: #0a2436; border-bottom: 0; vertical-align: bottom; font-weight: 400; color: var(--muted, #a9c7db); }
+.score-sheet thead .score-cols th { padding: 2px 6px 7px; border-bottom: 1px solid #335067; font-size: .8125rem; }
+/* A rule down the middle between the two sides. */
+.score-sheet .score-split { border-left: 1px solid #335067; }
 .score-sheet .score-side-name { display: block; font-size: .9375rem; line-height: 1.25; }
 .score-sheet thead .score-you .score-side-name { font-weight: 700; color: #f0f7fc; }
 .score-sheet thead small { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.3; overflow-wrap: anywhere; }
 .score-sheet table { table-layout: fixed; }
 .score-sheet tbody th, .score-sheet tbody td { padding: 10px 6px; border-bottom: 1px solid #1d3a4f; }
 .score-sheet tbody tr:last-child th, .score-sheet tbody tr:last-child td { border-bottom: 0; }
-.score-cell { display: inline-grid; justify-items: center; row-gap: 3px; }
-.score-cell .score-total { font-size: 1.25rem; line-height: 1.1; color: #d2e8f9; }
-.score-cell .score-change { margin: 0; font-size: .875rem; line-height: 1.2; }
+.score-sheet .score-total { font-size: 1.25rem; line-height: 1.1; color: #d2e8f9; }
+.score-sheet .score-change { margin: 0; font-size: .875rem; line-height: 1.1; }
 .score-sheet tbody tr:first-child td { background: #ffffff0d; }
 .score-sheet tbody tr:first-child .score-total { font-weight: 700; color: #f0f7fc; }
 .table-tally { margin: 0; font-size: .9375rem; color: var(--muted, #a9c7db); }
@@ -4846,6 +4849,6 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 }
 /* Without confetti, the hand or game you won is picked out in gold. */
 @media (prefers-reduced-motion: reduce) {
-  .game-live #scoring-panel[data-hand-result="won"]:not([data-game-result]) .score-history tbody tr:first-child td:first-of-type .score-change,
-  .game-live #scoring-panel[data-game-result="won"] .score-history tbody tr:first-child td:first-of-type .score-total { color: var(--won); font-weight: 700; }
+  .game-live #scoring-panel[data-hand-result="won"]:not([data-game-result]) .score-history tbody tr:first-child .score-you.score-change,
+  .game-live #scoring-panel[data-game-result="won"] .score-history tbody tr:first-child .score-you.score-total { color: var(--won); font-weight: 700; }
 }

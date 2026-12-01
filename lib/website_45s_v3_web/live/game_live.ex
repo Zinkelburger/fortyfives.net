@@ -1761,23 +1761,29 @@ defmodule Website45sV3Web.GameLive do
         <table>
           <thead>
             <tr>
-              <th scope="col" class="score-you">
+              <th scope="colgroup" colspan="2" class="score-you">
                 <span class="score-side-name">You</span>
                 <small>{@teams.you.names}</small>
               </th>
-              <th scope="col">
+              <th scope="colgroup" colspan="2" class="score-split">
                 <span class="score-side-name">Opponents</span>
                 <small>{@teams.them.names}</small>
               </th>
             </tr>
+            <tr class="score-cols">
+              <th scope="col">Score</th>
+              <th scope="col">+/−</th>
+              <th scope="col" class="score-split">Score</th>
+              <th scope="col">+/−</th>
+            </tr>
           </thead>
           <tbody>
             <tr :for={{you, them} <- @rows}>
-              <td class="score-you"><.score_cell entry={you} /></td>
-              <td><.score_cell entry={them} /></td>
+              <.score_cells entry={you} you />
+              <.score_cells entry={them} />
             </tr>
             <tr :if={@rows == []}>
-              <td colspan="2">No hands scored yet.</td>
+              <td colspan="4">No hands scored yet.</td>
             </tr>
           </tbody>
         </table>
@@ -1857,10 +1863,12 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
+  # A history entry is "<total> <change>", e.g. "35 +15" or "-20 -20":
+  # one side's total and that hand's points, side by side.
   attr :entry, :string, default: nil
+  attr :you, :boolean, default: false
 
-  # A history entry is "<total> <change>", e.g. "35 +15" or "-20 -20".
-  defp score_cell(assigns) do
+  defp score_cells(assigns) do
     {total, change} =
       case String.split(assigns.entry || "", " ", parts: 2) do
         [total, change] -> {total, change}
@@ -1870,16 +1878,12 @@ defmodule Website45sV3Web.GameLive do
     assigns = assign(assigns, total: total, change: change)
 
     ~H"""
-    <%= if @total do %>
-      <span class="score-cell">
-        <span class="score-total">{minus(@total)}</span>
-        <span class="score-change">
-          {if @change == "0", do: "—", else: minus(@change)}
-        </span>
-      </span>
-    <% else %>
-      —
-    <% end %>
+    <td class={if @you, do: "score-you score-total", else: "score-split score-total"}>
+      {if @total, do: minus(@total), else: "—"}
+    </td>
+    <td class={["score-change", @you && "score-you"]}>
+      {if @change in [nil, "0"], do: "—", else: minus(@change)}
+    </td>
     """
   end
 

@@ -1615,7 +1615,7 @@ defmodule Website45sV3Web.GameLiveTest do
       refute bar =~ "score-tag"
 
       assert bar =~
-               ~r/You\s*<strong>0<\/strong>.*Them\s*<span class="score-figure"><strong>0<\/strong><span class="score-bid">\/20</s
+               ~r/You\s*<strong>0<\/strong>.*Them\s*<strong>0\/20<\/strong>/s
 
       refute bar =~ "High"
 
@@ -1636,7 +1636,7 @@ defmodule Website45sV3Web.GameLiveTest do
                "This hand: your team 5, opponents 5. Opponents bid 20. High card 2 of Hearts, theirs"
 
       assert bar =~
-               ~r/You\s*<strong>5<\/strong>.*Them\s*<span class="score-figure"><strong>5<\/strong>/s
+               ~r/You\s*<strong>5<\/strong>.*Them\s*<strong>5\/20<\/strong>/s
 
       assert bar =~ ~r/id="high-card"[^>]*>\s*High\s*<strong class="suit-red">\s*2♥\s*</
 

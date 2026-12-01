@@ -862,7 +862,7 @@ defmodule Website45sV3Web.GameLive do
   defp score_figure(assigns) do
     ~H"""
     <strong :if={!@bid}>{@points}</strong>
-    <span :if={@bid} class="score-figure"><strong>{@points}</strong><span class="score-bid">/{@bid}</span></span>
+    <strong :if={@bid}>{@points}/{@bid}</strong>
     """
   end
 
@@ -1597,6 +1597,7 @@ defmodule Website45sV3Web.GameLive do
       <p class="hand-seat">
         <span class="hand-seat-me">
           <span class="seat-name-text">You</span>
+          <span :if={@my_status != []} class="seat-sep" aria-hidden="true">·</span>
           <.seat_status_line status={@my_status} />
         </span>
       </p>

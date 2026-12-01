@@ -3920,10 +3920,10 @@ input[type='checkbox'], input[type='radio'] {
 .game-score.score-hand strong { color: var(--accent); }
 .game-score.score-hand .score-divider { display: none; }
 .game-score .score-high strong { font-size: 1.125rem; line-height: 1.3; color: #f0f7fc; }
-/* The bidders' points and, smaller beside them, the bid they need. */
-.game-score .score-figure { display: flex; flex-direction: row; align-items: baseline; gap: 0; }
-.game-score .score-bid { display: inline; font-size: .9375rem; font-weight: 700; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .game-score .score-high strong.suit-red { color: var(--red-suit); }
+/* A narrow bar shrinks the figures so the bid ("25/30") always fits. */
+@container score (max-width: 120px) { .game-score.score-hand strong, .game-score .score-high strong { font-size: .9375rem; letter-spacing: -.02em; } }
+@container score (max-width: 100px) { .game-score.score-hand strong, .game-score .score-high strong { font-size: .8125rem; letter-spacing: -.02em; } }
 /* Pause keeps one width with either word, so nothing beside it moves;
    while paused, Resume is the one thing to press. The pause and play
    symbols lead the word; a narrow bar shows the symbol alone. */
@@ -4113,7 +4113,9 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 @media (forced-colors: active) { .turn-edge { background: CanvasText; } }
 /* Your own seat: what the others see under your name. */
 .hand-seat { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 22px; padding: 0 3px; font-size: .8125rem; line-height: 1.4; color: var(--muted); }
-.hand-seat-me { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+/* Your name and what sits under it share one baseline. */
+.hand-seat-me { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.hand-seat-me .seat-status { min-height: 0; }
 .hand-placeholder { flex: none; width: var(--fan-card); aspect-ratio: 160 / 245; visibility: hidden; }
 .selection-summary { min-height: 20px; text-align: center; font-size: .875rem; color: var(--muted); overflow-wrap: anywhere; }
 .hand-action { width: 100%; }

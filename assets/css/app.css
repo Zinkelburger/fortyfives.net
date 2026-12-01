@@ -3925,15 +3925,15 @@ input[type='checkbox'], input[type='radio'] {
 .game-score .score-high strong.suit-red { color: var(--red-suit); }
 @container score (min-width: 136px) { .game-score.score-hand .score-tag { display: block; } }
 /* Pause keeps one width with either word, so nothing beside it moves;
-   while paused, Resume is the one thing to press. A narrow bar shows the
-   pause and play symbols instead of the words. */
-.pause-button { min-width: 4.9em; padding-inline: 6px; }
+   while paused, Resume is the one thing to press. The pause and play
+   symbols lead the word; a narrow bar shows the symbol alone. */
+.pause-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 7em; padding-inline: 10px; }
 .pause-button.pause-on { border-color: #0069d9; background: #0069d9; color: #fff; font-weight: 700; }
 .pause-button.pause-on:hover { background: #0854a4; }
-.pause-icon { display: none; width: 22px; height: 22px; margin: auto; fill: currentColor; }
+.pause-icon { display: block; flex: none; width: 18px; height: 18px; fill: currentColor; }
 @media (max-width: 424px) {
   .pause-button { min-width: 44px; padding: 0; }
-  .pause-icon { display: block; }
+  .pause-icon { width: 22px; height: 22px; }
   .pause-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 /* A 320px phone fits a three-figure total, or this hand and its high trump,
@@ -3982,13 +3982,12 @@ input[type='checkbox'], input[type='radio'] {
 .trump-chip-label { font-size: .75em; font-weight: 700; line-height: 1.3; }
 .game-hint { font-size: .875rem; color: var(--muted); line-height: 1.45; }
 
-/* One table for the whole hand. The other three players sit in a row that
-   never moves, each with their bid beneath their name; under it come the
-   bid keys, then the trick. */
-.hand-area { --seat-cols: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr); gap: 8px; }
-.game.game-live[data-phase] .hand-area { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; container-type: normal; min-height: 0; }
-.seat-row { display: grid; grid-template-columns: var(--seat-cols); gap: 4px; justify-items: center; }
-.seat-row .seat-chip { max-width: 210px; }
+/* One table for the whole hand (render_table): the other three players sit
+   around it, each with their bid beneath their name; under it come the bid
+   keys while bidding. */
+.hand-area { gap: 8px; }
+.game.game-live[data-phase] .hand-area { grid-template-rows: minmax(0, 1fr); align-content: stretch; container-type: normal; min-height: 0; }
+.game.game-live[data-phase="Bidding"] .hand-area { grid-template-rows: minmax(0, 1fr) auto; }
 .seat-line { display: flex; justify-content: center; min-width: 0; }
 span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; color: #f0f7fc; }
 .seat-note { font-size: .8125rem; font-weight: 400; color: var(--muted); }
@@ -4088,7 +4087,9 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .game-live .hand-panel[data-auto-playing="true"] .card { filter: brightness(.45) saturate(.6); }
 /* The hand's top edge drains over the turn. */
 .game-live .hand-panel { position: relative; }
-.turn-edge { position: absolute; top: -2px; left: 14px; right: 14px; height: 3px; border-radius: 2px; background: var(--accent); transform-origin: left; transition: transform .25s linear; pointer-events: none; }
+.turn-edge { position: absolute; top: -4px; left: 6px; right: 6px; height: 7px; border-radius: 4px; background: var(--accent); transform-origin: left; transition: transform .25s linear; pointer-events: none; }
+/* The track the edge drains along, so how much is gone reads at a glance. */
+.game-live .hand-panel:has(> .turn-edge[data-ms-left])::before { content: ""; position: absolute; top: -4px; left: 6px; right: 6px; height: 7px; border-radius: 4px; background: #16405a; pointer-events: none; }
 .turn-edge:not([data-ms-left]) { display: none; }
 @media (forced-colors: active) { .turn-edge { background: CanvasText; } }
 /* Your own seat: what the others see under your name. */
@@ -4097,10 +4098,15 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .hand-placeholder { flex: none; width: var(--fan-card); aspect-ratio: 160 / 245; visibility: hidden; }
 .selection-summary { min-height: 20px; text-align: center; font-size: .875rem; color: var(--muted); overflow-wrap: anywhere; }
 .hand-action { width: 100%; }
-/* Redeal sits beside Confirm while the lone player at a table of bots has
-   yet to bid. */
+/* Redeal, while the lone player at a table of bots has yet to bid: outside
+   the hand, to the right of Confirm where the screen has room for it, in
+   the table's bottom-right corner where it has not. */
 .hand-actions { display: grid; }
-.hand-actions.with-redeal { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.hand-actions .redeal-side { display: none; }
+@media (min-width: 900px) {
+  .hand-actions .redeal-side { display: inline-flex; position: absolute; left: calc(100% + 16px); bottom: 16px; }
+  .trick .redeal-table { display: none; }
+}
 .redeal-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 14px; border: 2px solid transparent; border-radius: 9px; background: #3f8a4a; color: #fff; font: inherit; font-size: 1rem; font-weight: 700; line-height: 1.25; cursor: pointer; touch-action: manipulation; }
 .redeal-button svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .redeal-button:hover { background: #47984f; }
@@ -4128,14 +4134,36 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
    there is room for them. --trick-card is a card's width (its height is
    1.53125 times that); its container units resolve against the trick
    wherever it is used. */
-.trick { --trick-card: clamp(28px, min(27cqw, calc((100cqh - 6px) / 3.0625)), 90px); display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-rows: 1fr 1fr; align-items: center; justify-items: center; gap: 6px 4px; min-height: 0; container-type: size; }
-/* In play the floor stays above the 105px query below, so the played cards
-   never drop out; short screens scroll instead. */
-.game-live[data-phase="Playing"] .trick { min-height: max(112px, min(140px, 25svh)); }
-.slot-2 { grid-area: 1 / 2; }
-.slot-0 { grid-area: 2 / 2; }
-.slot-1 { grid-area: 1 / 1 / 3 / 2; justify-self: end; margin-right: 12px; }
-.slot-3 { grid-area: 1 / 3 / 3 / 4; justify-self: start; margin-left: 12px; }
+.trick {
+  --seat-h: 48px; --side-h: var(--seat-h);
+  --trick-card: clamp(28px, min(27cqw, calc((100cqh - var(--seat-h) - 12px) / 3.0625), calc((100cqh - var(--seat-h) - 2 * var(--side-h) - 20px) / 1.53125)), 90px);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-rows: var(--seat-h) 1fr 1fr;
+  align-items: center; justify-items: center; gap: 6px 4px; width: 100%; max-width: 620px; max-height: calc(var(--seat-h) + 300px); margin: 0 auto; align-self: center; height: 100%;
+  min-height: 0; container-type: size;
+  border-radius: 46%; background: radial-gradient(ellipse closest-side, #133e55 0%, #0d2d42 70%, transparent 100%);
+}
+/* In play the floor leaves room for the smallest cards with the names
+   around them; short screens scroll instead. */
+.game-live[data-phase="Playing"] .trick { min-height: max(176px, min(196px, 31svh)); }
+.slot-2 { grid-area: 2 / 2; }
+.slot-0 { grid-area: 3 / 2; }
+.slot-1 { grid-area: 2 / 1 / 4 / 2; justify-self: end; margin-right: 12px; }
+.slot-3 { grid-area: 2 / 3 / 4 / 4; justify-self: start; margin-left: 12px; }
+/* Each name by its place: the partner's over the partner's card, an
+   opponent's under theirs, reaching out from the middle as far as it needs. */
+.trick > .seat-chip { display: grid; align-content: center; height: var(--seat-h); max-width: 130px; }
+.trick > .seat-2 { grid-area: 1 / 1 / 2 / 4; width: auto; min-width: 9rem; max-width: min(210px, calc(100% - 9rem)); }
+.trick > .seat-1, .trick > .seat-3 { height: var(--side-h); }
+.trick > .seat-1 { grid-area: 2 / 1 / 4 / 2; align-self: end; justify-self: end; }
+.trick > .seat-3 { grid-area: 2 / 3 / 4 / 4; align-self: end; justify-self: start; }
+/* While bidding there are no places yet: the opponents sit halfway down,
+   level with each other, and the table is only as tall as it has room for. */
+.trick-bidding { grid-template-rows: var(--seat-h) minmax(0, 1fr); max-height: 320px; min-height: calc(var(--seat-h) + 14px); }
+.trick-bidding > .seat-1, .trick-bidding > .seat-3 { grid-row: 1 / 3; align-self: center; justify-self: center; }
+.trick-bidding > .seat-2 { grid-column: 2; min-width: 8rem; max-width: 210px; }
+.trick-bidding:has(> .redeal-table) { grid-template-rows: var(--seat-h) minmax(0, 1fr) 48px; min-height: calc(var(--seat-h) + 60px); }
+.trick-bidding > .redeal-table { grid-area: 3 / 3; align-self: end; justify-self: end; }
+.trick > .trump-chip { grid-area: 1 / 1 / 3 / 2; }
 .trick img, .trick .empty-card { display: block; width: var(--trick-card); }
 /* Trump keeps its full size wherever the corner has room for it above the
    left card or beside it, and shrinks to the larger of the two where it has
@@ -4144,12 +4172,15 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
    cards and the 16px between them, each less a 4px gap. */
 .trick .trump-chip {
   font-size: clamp(10px, max(
-    calc(((100cqh - 1.53125 * var(--trick-card)) / 2 - 4px) / var(--chip-h)),
+    calc(((100cqh + var(--seat-h) + 6px - 1.53125 * var(--trick-card)) / 2 - 4px) / var(--chip-h)),
     calc((50cqw - 1.5 * var(--trick-card) - 20px) / var(--chip-w))), 16px);
 }
-/* Too short for cards before play: drop the empty places, keep trump. */
-@container (max-height: 105px) {
+/* Too short for cards and names before play: drop the empty places, keep
+   trump. */
+@container (max-height: 180px) {
   .game:not([data-phase="Playing"]) .trick-slot { display: none; }
+}
+@container (max-height: 105px) {
   .trick .trump-chip { font-size: 1rem; min-width: 2.5em; padding: .1875em .375em .125em; }
   .trick .trump-chip-suit { font-size: 1.25em; }
   .trick .trump-chip-label { font-size: .625em; }
@@ -4277,11 +4308,34 @@ dialog.score-overlay::backdrop { background: transparent; }
   .seat-table { grid-template-columns: 1fr 1.4fr 1fr; grid-template-rows: auto; height: auto; background: none; }
   .trump-chip { --chip-h: 3.2; --chip-w: 3.25; min-width: 3em; padding: .25em .5em .1875em; }
   .trump-chip-suit { font-size: 1.875em; }
-  .seat-row .seat-chip { padding: 3px 4px; }
+  /* Name and bid on one line, so the cards keep their size. */
+  .trick { --seat-h: 30px; }
+  .trick > .seat-chip { display: flex; flex-wrap: wrap; justify-content: center; align-content: center; align-items: baseline; gap: 0 6px; padding: 0 6px; }
+  .trick > .seat-chip .seat-line, .trick > .seat-chip .seat-status { min-height: 0; }
+  .trick > .seat-chip .seat-status { font-size: .875rem; line-height: 1.2; }
   .game-header { padding-bottom: 4px; }
   .hand-panel { padding: 8px; gap: 5px; }
   .table { padding: 2px 0; gap: 4px; }
   .game-play-area, .phase-area { gap: 6px; }
+}
+/* A small phone: across from you is your partner without saying so, and the
+   opponents sit a row lower than them; Redeal is the symbol alone, in the
+   corner beside your partner. */
+@media (max-height: 700px) and (max-width: 420px) {
+  .trick > .seat-2 .seat-tag { display: none; }
+  .trick > .seat-2 { max-width: calc(100% - 6.5rem); }
+  /* The opponents' seats take a second line rather than cut off their bid. */
+  .trick:not(.trick-bidding) { --side-h: 40px; }
+  .trick > .seat-1, .trick > .seat-3 { width: 100%; }
+}
+@media (max-height: 600px) and (max-width: 499px) {
+  .trick-bidding, .trick-bidding:has(> .redeal-table) { grid-template-rows: var(--seat-h) var(--seat-h); min-height: calc(2 * var(--seat-h) + 6px); }
+  .trick-bidding > .seat-1, .trick-bidding > .seat-3 { grid-row: 2; align-self: center; }
+  .trick-bidding > .seat-2 { grid-column: 1 / 4; min-width: 7rem; max-width: calc(100% - 8rem); }
+  .trick:not(.trick-bidding) { --side-h: 34px; }
+  .trick > .seat-1, .trick > .seat-3 { line-height: 1.15; }
+  .trick-bidding > .redeal-table { grid-area: 1 / 3; align-self: center; width: 44px; min-height: 44px; padding: 0; }
+  .trick-bidding > .redeal-table span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 /* Room for a table's next pairs above the buttons on a phone: the header
    has the totals and the pairs have the names, so the two boxes go. */

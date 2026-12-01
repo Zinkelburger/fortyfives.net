@@ -743,11 +743,10 @@ defmodule Website45sV3Web.GameLive do
         >
           <%= cond do %>
             <% @game_state.phase == :bidding -> %>
-              {render_seats(assigns)}
+              {render_table(assigns)}
               {render_bidding_buttons(assigns)}
             <% @in_hand -> %>
-              {render_seats(assigns)}
-              {render_trick(assigns)}
+              {render_table(assigns)}
             <% true -> %>
               {render_scoring(assigns)}
           <% end %>
@@ -1244,13 +1243,34 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
-  # The other three players in one row that holds its place for the whole
-  # hand: bidding, keeping and every trick.
-  defp render_seats(assigns) do
-    assigns = assign(assigns, :seats, assigns |> seats() |> Enum.reject(&(&1.position == 0)))
+  # The table for the whole hand, the seats as they sit: your partner across
+  # from you, the opponents either side, you at the hand below. From the
+  # keep on it also has the places the trick is played to, each player's by
+  # their name (the partner's under it, the opponents' above it), so the
+  # first card lands on a table that is already there. Trump keeps the
+  # top-left corner. While the lone player at a table of bots has yet to
+  # bid, Redeal sits in the bottom-right corner, where a narrow screen has
+  # no room for it beside the hand.
+  defp render_table(assigns) do
+    seats = seats(assigns)
+    played = Map.new(assigns.game_state.played_cards, &{&1.player_id, &1.card})
+    bidding = assigns.game_state.phase == :bidding
+
+    assigns =
+      assigns
+      |> assign(:seats, Enum.reject(seats, &(&1.position == 0)))
+      |> assign(
+        :places,
+        if(bidding, do: [], else: Enum.map(seats, &Map.put(&1, :card, played[&1.id])))
+      )
+      |> assign(:redeal, bidding and assigns.can_redeal)
 
     ~H"""
-    <div class="seat-row" aria-label="Players">
+    <div
+      id="table"
+      class={["trick", @places == [] && "trick-bidding", @game_state.trick_winner_id && "trick-done"]}
+      aria-label={if @places == [], do: "Players", else: "Current trick"}
+    >
       <div
         :for={seat <- @seats}
         id={"seat-chip-#{seat.position}"}
@@ -1268,7 +1288,48 @@ defmodule Website45sV3Web.GameLive do
         </p>
         <p class="seat-line"><.seat_status_line status={seat.status} /></p>
       </div>
+      <div
+        :for={seat <- @places}
+        id={"seat-#{seat.position}"}
+        class={[
+          "trick-slot",
+          "slot-#{seat.position}",
+          @game_state.phase == :playing && seat.on_turn && "seat-on-turn",
+          seat.id == @game_state.trick_winner_id && "trick-winner"
+        ]}
+      >
+        <%= if seat.card do %>
+          <img
+            class="card"
+            src={get_image_location({seat.card.value, seat.card.suit})}
+            alt={"#{seat.name} played the #{Card.to_string(seat.card)}"}
+            phx-value-card={card_dom_value(seat.card)}
+            width="160"
+            height="245"
+            decoding="sync"
+          />
+        <% else %>
+          <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
+        <% end %>
+      </div>
+      <.trump_chip :if={@places != []} suit={@game_state.trump} />
+      <.redeal_button :if={@redeal} id="redeal-button" class="redeal-table" />
     </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :class, :string, required: true
+
+  defp redeal_button(assigns) do
+    ~H"""
+    <button id={@id} type="button" class={["redeal-button", @class]} phx-click="redeal">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+        <path d="M20 4v5h-5" />
+      </svg>
+      <span>Redeal</span>
+    </button>
     """
   end
 
@@ -1506,20 +1567,8 @@ defmodule Website45sV3Web.GameLive do
         >Resume playing</button>
       <% @game_state.phase == :bidding -> %>
         <p class="selection-summary" aria-live="polite">{bid_summary(assigns)}</p>
-        <div class={["hand-actions", @can_redeal && "with-redeal"]}>
-          <button
-            :if={@can_redeal}
-            type="button"
-            id="redeal-button"
-            class="redeal-button"
-            phx-click="redeal"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M20 12a8 8 0 1 1-2.34-5.66" />
-              <path d="M20 4v5h-5" />
-            </svg>
-            <span>Redeal</span>
-          </button>
+        <div class="hand-actions">
+          <.redeal_button :if={@can_redeal} id="redeal-side" class="redeal-side" />
           <button
             type="button"
             id="confirm-bid-button"
@@ -1548,51 +1597,6 @@ defmodule Website45sV3Web.GameLive do
           disabled
         >Play Card</button>
     <% end %>
-    """
-  end
-
-  # Where the trick is played, as the seats sit: your partner's card at the
-  # top, yours at the bottom, left and right between them. Trump keeps the
-  # top-left corner. The places are set out from the keep on, so the first
-  # card lands on a table that is already there.
-  defp render_trick(assigns) do
-    played = Map.new(assigns.game_state.played_cards, &{&1.player_id, &1.card})
-
-    assigns =
-      assign(assigns, :seats, Enum.map(seats(assigns), &Map.put(&1, :card, played[&1.id])))
-
-    ~H"""
-    <div
-      id="table"
-      class={["trick", @game_state.trick_winner_id && "trick-done"]}
-      aria-label="Current trick"
-    >
-      <div
-        :for={seat <- @seats}
-        id={"seat-#{seat.position}"}
-        class={[
-          "trick-slot",
-          "slot-#{seat.position}",
-          @game_state.phase == :playing && seat.on_turn && "seat-on-turn",
-          seat.id == @game_state.trick_winner_id && "trick-winner"
-        ]}
-      >
-        <%= if seat.card do %>
-          <img
-            class="card"
-            src={get_image_location({seat.card.value, seat.card.suit})}
-            alt={"#{seat.name} played the #{Card.to_string(seat.card)}"}
-            phx-value-card={card_dom_value(seat.card)}
-            width="160"
-            height="245"
-            decoding="sync"
-          />
-        <% else %>
-          <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
-        <% end %>
-      </div>
-      <.trump_chip suit={@game_state.trump} />
-    </div>
     """
   end
 

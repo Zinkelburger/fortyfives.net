@@ -4,8 +4,10 @@ defmodule Website45sV3.Accounts.User do
 
   Usernames are screened against `priv/banned_words.txt`. The screen is
   deliberately narrow: a banned term only matches a *whole* username or a
-  whole separator-delimited word inside it (so "Cassidy", "Hancock" and
-  "Saturday" pass), but the name is first normalised — NFKC/NFKD folding,
+  whole word inside it, words being split at separators and at a lower- to
+  upper-case step ("FuckYou"), so "Cassidy", "Hancock" and "Saturday" pass.
+  A few terms that never occur inside an ordinary word are matched anywhere
+  ("fuckface", "jizzlord"). Either way the name is first normalised — NFKC/NFKD folding,
   diacritics stripped, common Unicode confusables and leet digits mapped back
   to ASCII, separators removed — so "f.u.c.k", "ｆｕｃｋ", "fuсk" (Cyrillic с)
   and "sh1t" all still match.
@@ -19,13 +21,16 @@ defmodule Website45sV3.Accounts.User do
 
   @banned_words_path Application.app_dir(:website_45s_v3, "priv/banned_words.txt")
   @external_resource @banned_words_path
-  @banned_words @banned_words_path
+  @banned_terms @banned_words_path
                 |> File.read!()
                 |> String.split("\n")
                 |> Enum.map(&String.trim/1)
                 |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#")))
                 |> Enum.map(&String.downcase/1)
-                |> MapSet.new()
+  # A term written `*term` is banned anywhere in a name, run together with
+  # other words or not; the rest only as whole words.
+  @banned_fragments for "*" <> term <- @banned_terms, do: term
+  @banned_words @banned_terms |> Enum.reject(&String.starts_with?(&1, "*")) |> MapSet.new()
 
   # Look-alike characters folded to the ASCII letter they imitate. Cyrillic,
   # Greek and a few Latin variants that render identically or near-identically
@@ -193,7 +198,12 @@ defmodule Website45sV3.Accounts.User do
   def banned_username?(username) when is_binary(username) do
     folded = fold(username)
     whole = String.replace(folded, @separators, "")
-    words = String.split(folded, @separators, trim: true)
+
+    words =
+      username
+      |> String.split(@separators, trim: true)
+      |> Enum.flat_map(&String.split(&1, ~r/(?<=\p{Ll})(?=\p{Lu})/u, trim: true))
+      |> Enum.map(&fold/1)
 
     # A word such as "shit123" is caught by splitting on letter/digit
     # boundaries, while "sh1t" is caught by leet folding; both are tried.
@@ -202,8 +212,11 @@ defmodule Website45sV3.Accounts.User do
         String.split(word, ~r/(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u, trim: true)
       end)
 
-    ([whole, leet(whole)] ++ words ++ Enum.map(words, &leet/1) ++ pieces)
-    |> Enum.any?(&MapSet.member?(@banned_words, &1))
+    Enum.any?(
+      [whole, leet(whole)] ++ words ++ Enum.map(words, &leet/1) ++ pieces,
+      &MapSet.member?(@banned_words, &1)
+    ) or String.contains?(whole, @banned_fragments) or
+      String.contains?(leet(whole), @banned_fragments)
   end
 
   def banned_username?(_), do: false

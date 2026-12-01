@@ -819,19 +819,34 @@ defmodule Website45sV3Web.QueueLiveTest do
         render_click(view, "create_private")
 
       {:ok, lobby, _html} = live(conn, path)
+      # The name shows with a pencil; the field opens on a tap.
+      refute has_element?(lobby, "#name-form")
+      assert has_element?(lobby, "#edit-name-button", "Anonymous")
+      lobby |> element("#edit-name-button") |> render_click()
       assert has_element?(lobby, "#name-input[placeholder=Anonymous]")
 
       lobby |> form("#name-form", %{name: "Mom"}) |> render_submit()
       assert_push_event(lobby, "store-name", %{name: "Mom"})
+      # Saved, the field closes and the pencil shows the new name.
+      refute has_element?(lobby, "#name-form")
+      assert has_element?(lobby, "#edit-name-button", "Mom")
       assert [{"Mom", ^user}] = PrivateQueueManager.queue_players(private_id)
       assert player_cards(render(lobby)) == ["Mom"]
       assert [%{display_name: "Mom"}] = queue_metas("private_queue:#{private_id}", user)
 
+      lobby |> element("#edit-name-button") |> render_click()
       lobby |> form("#name-form", %{name: "Bot2"}) |> render_submit()
+      # Refused, the field stays open with the reason.
       assert has_element?(lobby, "#name-error", "Taken")
       assert [{"Mom", ^user}] = PrivateQueueManager.queue_players(private_id)
 
+      # Escape closes it unsaved.
+      lobby |> element("#name-input") |> render_keydown(%{"key" => "Escape"})
+      refute has_element?(lobby, "#name-form")
+      refute has_element?(lobby, "#name-error")
+
       # Emptied, it is Anonymous again.
+      lobby |> element("#edit-name-button") |> render_click()
       lobby |> form("#name-form", %{name: " "}) |> render_submit()
       assert_push_event(lobby, "store-name", %{name: ""})
       refute has_element?(lobby, "#name-error")
@@ -845,6 +860,8 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:ok, view, _html} =
         conn |> put_connect_params(%{"_name" => "Gran"}) |> live(~p"/play?tab=private")
 
+      assert has_element?(view, "#edit-name-button", "Gran")
+      view |> element("#edit-name-button") |> render_click()
       assert has_element?(view, "#name-input[value=Gran]")
 
       {:error, {:live_redirect, %{to: "/play/private/" <> private_id}}} =
@@ -856,7 +873,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:ok, view, _html} =
         conn |> put_connect_params(%{"_name" => "Bot3"}) |> live(~p"/play")
 
-      assert has_element?(view, "#name-input:not([value])")
+      assert has_element?(view, "#edit-name-button", "Anonymous")
     end
 
     test "a player waiting in the public queue is renamed there", %{conn: conn} do
@@ -865,6 +882,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       render_click(view, "join")
       on_exit(fn -> QueueStarter.remove_player({"", user}) end)
 
+      view |> element("#edit-name-button") |> render_click()
       view |> form("#name-form", %{name: "Uncle_Bob"}) |> render_submit()
       {_version, players} = QueueStarter.players()
       assert {"Uncle_Bob", user} in players
@@ -874,6 +892,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       user = Website45sV3.AccountsFixtures.user_fixture()
       {:ok, view, _html} = conn |> log_in_user(user) |> live(~p"/play")
       refute has_element?(view, "#name-form")
+      refute has_element?(view, "#edit-name-button")
     end
   end
 

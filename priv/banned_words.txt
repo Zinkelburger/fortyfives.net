@@ -1,7 +1,10 @@
 # One term per line. A term matches a username only as the whole name or as a
 # whole word inside it after normalisation (see Website45sV3.Accounts.User).
 # Leet spellings (sh1t, a55) and separator tricks (f.u.c.k) are folded before
-# matching, so plain spellings are enough here.
+# matching, so plain spellings are enough here. A term written *term matches
+# anywhere in a name ("fuckface"); keep those to terms that never occur inside
+# an ordinary word or name ("cunt" is in Scunthorpe, "shit" in Matsushita,
+# "rapist" in therapist, so they stay whole-word only).
 
 # Reserved names — impersonation of the site or its staff.
 admin
@@ -138,3 +141,65 @@ handjob
 rimjob
 cumshot
 dildo
+
+# Run-together spellings and compounds the whole-word match misses.
+fck
+fcking
+fking
+fkn
+fuq
+fukyou
+niga
+nigs
+biatch
+dumbass
+jackass
+fatass
+smartass
+asshat
+asswipe
+butthole
+bigdick
+dickface
+shitface
+dipshit
+shithole
+rape
+rapist
+raping
+piss
+pissoff
+wtf
+stfu
+gtfo
+milf
+boner
+nutsack
+scrotum
+anus
+anal
+sex
+boob
+boobs
+
+# Anywhere in a name.
+*fuck
+*phuck
+*fcuk
+*motherf
+*cocksuck
+*nigger
+*nigga
+*faggot
+*cumshot
+*blowjob
+*handjob
+*rimjob
+*jizz
+*dildo
+*whore
+*bitch
+*asshole
+*dickhead
+*shithead
+*bullshit

@@ -76,7 +76,7 @@ def cards(driver):
 
 
 def pairs(driver):
-    """The names in each pair of partners' seats; an open seat reads "Sit"."""
+    """The names in each pair of partners' seats; an open seat reads "Open"."""
     return driver.execute_script(
         "return [...document.querySelectorAll('.seat-pair')].map(pair =>"
         " [...pair.querySelectorAll(':scope > :not(.seat-pair-label)')]"
@@ -177,7 +177,7 @@ def run(url: str, out: Path):
         until(friend2, lambda d: seats(d) == "2/4", "the friend's seat")
         check(
             "the open seat across from the creator makes them partners",
-            pairs(friend2) == [["Anonymous1", "Anonymous2"], ["Sit", "Sit"]],
+            pairs(friend2) == [["Anonymous1", "Anonymous2"], ["Open", "Open"]],
             str(pairs(friend2)),
         )
         friend2.save_screenshot(str(out / "5-partners.png"))
@@ -195,14 +195,14 @@ def run(url: str, out: Path):
         connected(late)
         check(
             "a latecomer finds the table playing, its bots' seats open",
-            pairs(late) == [["Anonymous1", "Anonymous2"], ["Sit", "Sit"]],
+            pairs(late) == [["Anonymous1", "Anonymous2"], ["Open", "Open"]],
             str(pairs(late)),
         )
         tap(late, "#seat-1")
         until(late, lambda d: present(d, "#leave-queue-button"), "the latecomer's seat")
         check(
             "the latecomer has a bot's seat for the next game",
-            pairs(late) == [["Anonymous1", "Anonymous2"], ["Anonymous3", "Sit"]],
+            pairs(late) == [["Anonymous1", "Anonymous2"], ["Anonymous3", "Open"]],
             str(pairs(late)),
         )
         late.save_screenshot(str(out / "7-latecomer.png"))

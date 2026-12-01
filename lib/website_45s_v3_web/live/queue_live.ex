@@ -71,6 +71,7 @@ defmodule Website45sV3Web.QueueLive do
         display_name: display_name(socket.assigns.current_user, guest_name(socket)),
         guest_name: guest_name(socket),
         name_error: nil,
+        editing_name: false,
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
         players: [],
@@ -602,7 +603,7 @@ defmodule Website45sV3Web.QueueLive do
 
     case result do
       {:ok, name} when name == socket.assigns.guest_name ->
-        {:noreply, assign(socket, name_error: nil)}
+        {:noreply, assign(socket, name_error: nil, editing_name: false)}
 
       {:ok, name} ->
         if RateLimiter.check_seat_move(socket.assigns.user_id) == :ok,
@@ -615,6 +616,13 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   def handle_event("set_name", _params, socket), do: {:noreply, socket}
+
+  # The name sits behind a pencil; the field shows only while it is changed.
+  def handle_event("edit_name", _params, socket),
+    do: {:noreply, assign(socket, editing_name: true)}
+
+  def handle_event("cancel_name", _params, socket),
+    do: {:noreply, assign(socket, editing_name: false, name_error: nil)}
 
   def handle_event("create_private", _params, socket) do
     cond do
@@ -986,7 +994,7 @@ defmodule Website45sV3Web.QueueLive do
     end
 
     socket
-    |> assign(guest_name: name, display_name: display_name, name_error: nil)
+    |> assign(guest_name: name, display_name: display_name, name_error: nil, editing_name: false)
     |> push_event("store-name", %{name: name || ""})
   end
 
@@ -1308,6 +1316,8 @@ defmodule Website45sV3Web.QueueLive do
   attr :seats, :list, required: true
   attr :user_id, :string, required: true
   attr :in_queue, :boolean, required: true
+  attr :id, :string, default: "queue-seats"
+  attr :seat_id, :string, default: "queue-seat"
 
   defp queue_seats(assigns) do
     pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(assigns.seats, &1)})
@@ -1315,12 +1325,12 @@ defmodule Website45sV3Web.QueueLive do
     assigns = assign(assigns, pairs: pairs, show_swap: show_swap)
 
     ~H"""
-    <div id="queue-seats" class="queue-cards table-seats queue-seats">
+    <div id={@id} class="queue-cards table-seats queue-seats">
       <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
         <%= for {seat, player} <- pair do %>
           <div
             :if={player}
-            id={"queue-seat-#{seat}"}
+            id={"#{@seat_id}-#{seat}"}
             class={["player-card", mine?(player, @user_id, @in_queue) && "seat-mine"]}
           >
             <p :if={mine?(player, @user_id, @in_queue)}>You</p>
@@ -1328,7 +1338,7 @@ defmodule Website45sV3Web.QueueLive do
               {elem(player, 0)}
             </p>
           </div>
-          <div :if={!player} id={"queue-seat-#{seat}"} class="seat-empty">Open</div>
+          <div :if={!player} id={"#{@seat_id}-#{seat}"} class="seat-empty">Open</div>
         <% end %>
       </div>
       <.seat_vs swap={@show_swap} />
@@ -1338,33 +1348,95 @@ defmodule Website45sV3Web.QueueLive do
 
   defp mine?({_name, id}, user_id, in_queue), do: in_queue and id == user_id
 
-  # Players without an account name themselves here; the name stays on the
-  # device. Signed-in players go by their username.
+  # The top of a lobby page: a line about the table on the left and the name
+  # a player without an account goes by on the right, above the seats, then
+  # the page's title. Under the tabs the
+  # tab names the page, so its title is for screen readers only.
+  attr :title, :string, required: true
+  attr :hide_title, :boolean, default: false
+  attr :info, :string, default: nil
+  attr :guest, :boolean, default: false
   attr :guest_name, :string, default: nil
   attr :error, :string, default: nil
+  attr :editing, :boolean, default: false
+
+  defp lobby_head(assigns) do
+    ~H"""
+    <div :if={@guest or @info} class="lobby-name">
+      <p :if={@info} class="lobby-info">{@info}</p>
+      <.name_form :if={@guest} guest_name={@guest_name} error={@error} editing={@editing} />
+    </div>
+    <h1 class={["queue-title", @hide_title && "sr-only"]}>{@title}</h1>
+    """
+  end
+
+  defp name_assigns(assigns) do
+    %{
+      guest: assigns.current_user == nil,
+      guest_name: assigns.guest_name,
+      error: assigns.name_error,
+      editing: assigns.editing_name
+    }
+  end
+
+  # Players without an account name themselves here; the name stays on the
+  # device. Signed-in players go by their username. The name shows with a
+  # pencil; the field opens on a tap and closes on Save or Escape. The hook
+  # sits on the wrapper, which stays, so a save reaches the device after
+  # the field has closed.
+  attr :guest_name, :string, default: nil
+  attr :error, :string, default: nil
+  attr :editing, :boolean, default: false
 
   defp name_form(assigns) do
     assigns = assign(assigns, :max, User.max_name_length())
 
     ~H"""
-    <form id="name-form" class="name-form" phx-submit="set_name" phx-hook="StoreName">
-      <label for="name-input">Name</label>
-      <input
-        id="name-input"
-        name="name"
-        type="text"
-        value={@guest_name}
-        placeholder="Anonymous"
-        maxlength={@max}
-        autocomplete="nickname"
-        autocapitalize="words"
-        enterkeyhint="done"
-        aria-invalid={to_string(@error != nil)}
-        aria-describedby={@error && "name-error"}
-      />
-      <button type="submit" class="name-save">Save</button>
-      <p :if={@error} id="name-error" class="name-error">{@error}</p>
-    </form>
+    <div id="guest-name" class="guest-name" phx-hook="StoreName">
+      <button
+        :if={!@editing}
+        id="edit-name-button"
+        type="button"
+        class="name-edit"
+        phx-click="edit_name"
+        aria-label={"Change name (#{@guest_name || "Anonymous"})"}
+      >
+        <span class="name-edit-value">{@guest_name || "Anonymous"}</span>
+        <svg
+          aria-hidden="true"
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M17 3a2.85 2.85 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" />
+        </svg>
+      </button>
+      <form :if={@editing} id="name-form" class="name-form" phx-submit="set_name">
+        <label for="name-input" class="sr-only">Name</label>
+        <input
+          id="name-input"
+          name="name"
+          type="text"
+          value={@guest_name}
+          placeholder="Anonymous"
+          maxlength={@max}
+          autocomplete="nickname"
+          autocapitalize="words"
+          enterkeyhint="done"
+          phx-mounted={JS.focus()}
+          phx-keydown="cancel_name"
+          phx-key="Escape"
+          aria-invalid={to_string(@error != nil)}
+          aria-describedby={@error && "name-error"}
+        />
+        <button type="submit" class="name-save">Save</button>
+        <p :if={@error} id="name-error" class="name-error">{@error}</p>
+      </form>
+    </div>
     """
   end
 
@@ -1406,8 +1478,9 @@ defmodule Website45sV3Web.QueueLive do
             phx-click="sit"
             phx-value-seat={seat}
             disabled={@locked}
+            aria-label="Sit here"
           >
-            Sit
+            Open
           </button>
         <% end %>
       </div>
@@ -1596,11 +1669,10 @@ defmodule Website45sV3Web.QueueLive do
 
     ~H"""
     <div id="queue-root" class="queue-page">
-      <h1 class="queue-title">Private Game</h1>
+      <.lobby_head title="Private Game" {name_assigns(assigns)} />
       <p class="queue-subtitle">{if @table.playing, do: "Game in progress", else: "Game over"}</p>
 
       <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
-      <.name_form :if={!@current_user} guest_name={@guest_name} error={@name_error} />
 
       <ActiveGame.card :if={@active_game} game={@active_game} />
       <p :if={!@claimed && !@active_game && !Enum.member?(@seating, nil)} class="queue-status">
@@ -1623,7 +1695,7 @@ defmodule Website45sV3Web.QueueLive do
   def render(%{live_action: :private_game} = assigns) do
     ~H"""
     <div id="queue-root" class="queue-page">
-      <h1 class="queue-title">Private Game</h1>
+      <.lobby_head title="Private Game" {name_assigns(assigns)} />
       <p class="queue-subtitle">Share this link with friends:</p>
       <div class="share-link-row">
         <.share_link private_id={@private_id} />
@@ -1635,7 +1707,6 @@ defmodule Website45sV3Web.QueueLive do
         locked={@active_game != nil}
         swap={@in_queue}
       />
-      <.name_form :if={!@current_user} guest_name={@guest_name} error={@name_error} />
 
       <.queue_actions
         in_queue={@in_queue}
@@ -1670,11 +1741,9 @@ defmodule Website45sV3Web.QueueLive do
       </nav>
 
       <div :if={@tab == "public"} id="queue-root" class="queue-page">
-        <h1 class="queue-title">Queue</h1>
-        <p class="queue-subtitle">4 players, 2 teams</p>
+        <.lobby_head title="Queue" hide_title info="4 players, 2 teams" {name_assigns(assigns)} />
 
         <.queue_seats seats={@queue_seats} user_id={@user_id} in_queue={@in_queue} />
-        <.name_form :if={!@current_user} guest_name={@guest_name} error={@name_error} />
 
         <.queue_actions
           in_queue={@in_queue}
@@ -1689,8 +1758,14 @@ defmodule Website45sV3Web.QueueLive do
       </div>
 
       <div :if={@tab == "private"} class="queue-page queue-page-private">
-        <p class="queue-subtitle">Invite a friend with a private link:</p>
-        <.name_form :if={!@current_user} guest_name={@guest_name} error={@name_error} />
+        <.lobby_head title="Play a Friend" hide_title info="Invite a friend" {name_assigns(assigns)} />
+        <.queue_seats
+          seats={[nil, nil, nil, nil]}
+          user_id={@user_id}
+          in_queue={false}
+          id="friend-seats"
+          seat_id="friend-seat"
+        />
         <ActiveGame.card :if={@active_game} game={@active_game} />
         <button
           :if={!@active_game}

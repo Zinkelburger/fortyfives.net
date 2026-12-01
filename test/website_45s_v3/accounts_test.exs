@@ -680,6 +680,26 @@ defmodule Website45sV3.AccountsTest do
       end
     end
 
+    test "words run together or in camel case are caught" do
+      for username <- ~w(fuckface FuckYou fukyou xXfuckerXx jizzlord bitchy ShitHead
+                         BigDick DumbAss dumbass jackass biatch fck niga butthole f4ggotry) do
+        assert User.banned_username?(username), "#{username} should be banned"
+      end
+    end
+
+    test "names that only contain a run-together term's letters are allowed" do
+      for username <- ~w(Scunthorpe Matsushita therapist Dickens Sussex Middlesex Penistone
+                         Pissarro Fukuoka Nigel Niagara McDonald DeShawn Glasshouse) do
+        refute User.banned_username?(username), "#{username} should be allowed"
+      end
+    end
+
+    test "a guest's name goes through the same screen" do
+      assert Accounts.guest_name("FuckYou") == {:error, "Contains a banned word"}
+      assert Accounts.guest_name("s.h.1.t") == {:error, "Contains a banned word"}
+      assert {:ok, "Gran"} = Accounts.guest_name("Gran")
+    end
+
     test "registration reports a banned word" do
       {:error, changeset} = Accounts.register_user(valid_user_attributes(username: "f.u.c.k"))
       assert "Contains a banned word" in errors_on(changeset).username

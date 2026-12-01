@@ -3258,20 +3258,25 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .queue-page-private {
-        margin-top: 2rem;
+        margin-top: 10px;
 }
 
 .queue-title {
-        margin-bottom: 0;
+        margin-bottom: 10px;
+        line-height: 1.15;
 }
 
 .queue-subtitle {
-        margin-bottom: 20px;
+        margin-bottom: 24px;
+        font-size: 1.125rem;
+        line-height: 1.4;
 }
 
 /* One line whatever it says, so the buttons under it stay put. */
 .queue-status {
         margin-bottom: 10px;
+        font-size: 1.125rem;
+        line-height: 1.4;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -3320,6 +3325,12 @@ input[type='checkbox'], input[type='radio'] {
         gap: 10px;
         max-width: 26rem;
         margin: 0 auto 16px;
+}
+
+/* The lobby's seats at reading size, not the page's large body text. */
+.queue-page .table-seats {
+        font-size: 1rem;
+        line-height: 1.4;
 }
 
 .seat-pair {
@@ -3393,16 +3404,24 @@ input[type='checkbox'], input[type='radio'] {
 
 .table-seats .player-card, .seat-open {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         align-content: center;
-        min-height: 3.5rem;
+        min-height: 3rem;
         margin: 0;
-        padding: 10px;
+        padding: 4px 8px;
         border-radius: 10px;
         max-width: 100%;
-        overflow-wrap: anywhere;
 }
 
 .table-seats .player-card p { margin: 0; }
+
+/* A name is one line; at 14 characters it fits, and an older, longer
+   username ends in an ellipsis rather than breaking mid-word. */
+.table-seats .player-card p:first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+}
 
 .seat-mine {
         box-shadow: inset 0 0 0 2px #81cbf8;
@@ -3413,6 +3432,7 @@ input[type='checkbox'], input[type='radio'] {
         background: transparent;
         color: #9fc3dc;
         font: inherit;
+        margin-bottom: 0;
         cursor: pointer;
 }
 
@@ -3453,13 +3473,13 @@ input[type='checkbox'], input[type='radio'] {
         color: #7f9db1;
 }
 
-/* Join/Leave and "Add a bot" each keep one spot: two equal columns, one
-   above the other on a phone. */
+/* Join/Leave and "Add a bot" each keep one spot: two equal columns as wide
+   as the seats above them. */
 .queue-actions {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 0.5rem;
-        width: min(100%, 34rem);
+        width: min(100%, 26rem);
         margin: 0 auto;
 }
 
@@ -3470,6 +3490,27 @@ input[type='checkbox'], input[type='radio'] {
 
 .queue-actions button {
         margin-bottom: 0;
+}
+
+/* One size for every lobby button: tall, in a narrow row. */
+.queue-actions .green-button, .queue-actions .red-button, .queue-actions .request-bot-button,
+#create-private-button {
+        min-height: 72px;
+        padding: 0 12px;
+        font-size: 1.5rem;
+        font-weight: 600;
+        line-height: 1.25;
+}
+
+/* The size of Join Queue: half the seats' width, or its label's if more.
+   It sits where Join Queue does on the other tab, under the room the
+   queue's status line takes. */
+#create-private-button {
+        display: block;
+        width: auto;
+        min-width: calc((min(100%, 26rem) - 0.5rem) / 2);
+        margin: calc(1.125rem * 1.4 + 26px) auto 0;
+        padding-inline: 20px;
 }
 
 .queue-actions .queue-toggle, .queue-actions .bot-button-wrap, .queue-actions .request-bot-button {
@@ -3573,9 +3614,9 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .bot-seat-count {
-        font-size: 1rem;
-        line-height: 1.5rem;
-        padding: 0 0.5rem;
+        font-size: 0.8125rem;
+        line-height: 1.375rem;
+        padding: 0 0.4rem;
         border-radius: 9999px;
         background-color: rgba(255, 255, 255, 0.18);
         font-variant-numeric: tabular-nums;
@@ -3584,27 +3625,93 @@ input[type='checkbox'], input[type='radio'] {
 .share-link-row {
         display: flex;
         justify-content: center;
-        margin-bottom: 1rem;
+        margin-bottom: 24px;
 }
 
-/* The name a player without an account goes by: label, field, Save. */
-.name-form {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
+/* Above the seats and as wide: a line about the table on the left, a
+   guest's name on the right. */
+.lobby-name {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        width: min(100%, 26rem);
+        min-height: 44px;
+        margin: 0 auto 12px;
+}
+
+.lobby-name:has(.name-form) { align-items: flex-start; }
+.lobby-name .guest-name { margin-left: auto; }
+
+.lobby-info {
+        margin: 0;
+        font-size: 1.125rem;
+        line-height: 1.4;
+        text-align: left;
+        white-space: nowrap;
+}
+
+.lobby-name:has(.name-form) .lobby-info { line-height: 44px; }
+
+.lobby-name .guest-name:not(:has(.name-form)) { margin-right: -8px; }
+
+/* The name and a pencil; tapped, a field about as wide in its place, with
+   Save under it. */
+.guest-name {
+        display: flex;
+        justify-content: flex-end;
+        flex: 0 1 auto;
+        min-width: 0;
+        font-size: 1rem;
+        line-height: 1.4;
+}
+
+
+.name-edit {
+        display: inline-flex;
         align-items: center;
         gap: 8px;
-        width: min(100%, 26rem);
-        margin: 0 auto 16px;
+        min-width: 0;
+        max-width: 100%;
+        min-height: 44px;
+        margin: 0;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: #d2e8f9;
+        font: inherit;
+        cursor: pointer;
+        transition: background-color 0.15s ease;
 }
 
+.name-edit:hover { background: rgba(210, 232, 249, 0.08); }
+.name-edit { padding: 0 8px; color: #9fc3dc; }
+.name-edit-value { font-weight: 500; color: #9fc3dc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name-edit svg { width: 16px; height: 16px; flex-shrink: 0; color: #81cbf8; }
+
+.name-form {
+        display: grid;
+        grid-template-columns: 9rem;
+        justify-content: end;
+        justify-items: end;
+        gap: 6px;
+}
+
+.name-form input { width: 100%; }
+
 .name-form label {
-        font-size: 0.95rem;
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 500;
         color: #9fc3dc;
 }
 
 .name-form input {
         min-width: 0;
         min-height: 44px;
+        height: 44px;
+        margin: 0;
         padding: 0 12px;
         border: 1px solid #4d7491;
         border-radius: 8px;
@@ -3619,30 +3726,34 @@ input[type='checkbox'], input[type='radio'] {
 .name-form input[aria-invalid="true"] { border-color: #ff8a9a; }
 
 .name-save {
-        min-height: 44px;
-        padding: 0 14px;
+        height: 44px;
+        margin: 0;
+        padding: 0 16px;
         border: 1px solid #4d7491;
         border-radius: 8px;
         background: #16374e;
         color: #d2e8f9;
         font: inherit;
-        font-weight: 700;
+        font-weight: 600;
         cursor: pointer;
 }
 
 .name-save:hover { border-color: #d2e8f9; }
 
 .name-error {
-        grid-column: 2 / -1;
+        grid-column: 1 / -1;
         margin: 0;
+        text-align: right;
         font-size: 0.875rem;
         color: #ff8a9a;
 }
 
+/* As wide as the seats and the name under it. */
 .share-link-group {
-        display: inline-flex;
+        display: flex;
+        width: min(100%, 26rem);
         align-items: stretch;
-        border-radius: 6px;
+        border-radius: 8px;
         overflow: hidden;
         border: 1px solid rgba(210, 232, 249, 0.25);
         background: rgba(7, 31, 49, 0.6);
@@ -3661,6 +3772,8 @@ input[type='checkbox'], input[type='radio'] {
         text-overflow: ellipsis;
         line-height: 1;
         min-width: 0;
+        text-align: left;
+        align-self: center;
 }
 
 .share-link-copy {
@@ -4084,10 +4197,13 @@ dialog.score-overlay::backdrop { background: transparent; }
 /* A finished table's next game as it stands: its two pairs, who has tapped
    Next game, who is away. A change of partners flashes the pairs. */
 .next-pairs-wrap { position: relative; }
-.next-pairs { width: 100%; margin: 0 auto; gap: 8px; }
+/* As wide as the totals, history and buttons around it; each seat on the
+   same surface as the totals boxes, so it reads against the panel. */
+.next-pairs { width: 100%; max-width: none; margin: 0; gap: 8px; }
 .next-pairs .seat-pair { gap: 6px; padding: 6px; }
 .next-pairs .seat-pair-label { display: none; }
-.next-pairs .player-card { min-height: 2.75rem; padding: 4px 8px; }
+.next-pairs .player-card { min-height: 2.75rem; padding: 4px 8px; background: #16374e; }
+.next-pairs .player-card-away { background: transparent; }
 .next-pairs .player-card p:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .next-pairs .player-card-note { margin: 0; font-size: .8125rem; }
 .next-pairs .player-card-ready { background: #0d3328; }
@@ -4238,15 +4354,13 @@ dialog.score-overlay::backdrop { background: transparent; }
   .navbar-link { min-height: 44px; padding: 0 4px; font-size: 1rem; }
   .home-actions { flex-direction: column; }
   .queue-title { font-size: 2.4rem; }
-  .queue-subtitle { margin-bottom: 12px; }
-  .queue-status { font-size: 1.25rem; }
-  .queue-actions { grid-template-columns: minmax(0, 1fr); width: min(100%, 26rem); }
+  .queue-actions .green-button, .queue-actions .red-button, .queue-actions .request-bot-button, #create-private-button { min-height: 64px; font-size: 1.125rem; padding: 0 8px; }
+  #create-private-button { padding: 0 20px; }
   .active-game-card, .home-hero .active-game-card { display: block; padding: .75rem; font-size: 1.25rem; }
   .active-game-card .active-game-players { font-size: 1rem; }
   .active-game-card .active-game-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   .tab { padding: .4rem .6rem; font-size: .95rem; min-height: 44px; display: inline-flex; align-items: center; }
   .player-card { padding: 12px 16px; margin: 6px; max-width: 100%; overflow-wrap: anywhere; }
-  .share-link-url { max-width: 60vw; }
 }
 @media (max-width: 360px) {
   .site-header { padding-right: 8px; }

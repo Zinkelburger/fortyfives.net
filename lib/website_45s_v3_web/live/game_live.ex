@@ -1783,9 +1783,9 @@ defmodule Website45sV3Web.GameLive do
             </tr>
             <tr class="score-cols">
               <th scope="col">Score</th>
-              <th scope="col">+/−</th>
+              <th scope="col"><span class="sr-only">This hand</span></th>
               <th scope="col" class="score-split">Score</th>
-              <th scope="col">+/−</th>
+              <th scope="col"><span class="sr-only">This hand</span></th>
             </tr>
           </thead>
           <tbody>

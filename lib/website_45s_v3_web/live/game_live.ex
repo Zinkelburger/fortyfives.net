@@ -1451,14 +1451,15 @@ defmodule Website45sV3Web.GameLive do
   defp bid_selection_complete?(_bid, suit), do: suit != "pass"
 
   defp bid_summary(%{bid_error: error}) when is_binary(error), do: error
-  defp bid_summary(%{selected_suit: "pass"}), do: "Pass"
-  defp bid_summary(%{selected_bid: nil, selected_suit: nil}), do: ""
 
-  defp bid_summary(%{selected_bid: nil, selected_suit: suit}),
+  defp bid_summary(%{selected_bid: nil, selected_suit: suit}) when suit not in [nil, "pass"],
     do: "#{symbol(suit)} · choose a bid"
 
-  defp bid_summary(%{selected_bid: bid, selected_suit: nil}), do: "#{bid} · choose trump"
-  defp bid_summary(%{selected_bid: bid, selected_suit: suit}), do: "Bid #{bid} #{symbol(suit)}"
+  defp bid_summary(%{selected_bid: bid, selected_suit: nil}) when not is_nil(bid),
+    do: "#{bid} · choose trump"
+
+  # A whole bid, or none, needs no words: the buttons show it.
+  defp bid_summary(_assigns), do: ""
 
   defp symbol(suit), do: @symbols[parse_suit!(suit)]
 

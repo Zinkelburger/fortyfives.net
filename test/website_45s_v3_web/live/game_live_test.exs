@@ -634,6 +634,27 @@ defmodule Website45sV3Web.GameLiveTest do
       refute html =~ "Confirm Pass"
     end
 
+    test "under the bid buttons only a half-made bid gets words", %{conn: conn} do
+      user = unique("info_user_")
+      {game_name, pid} = start_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user, dealing_player_id: "nobody"})
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      summary = fn ->
+        html = view |> element(".selection-summary") |> render()
+        ~r/<[^>]*>/ |> Regex.replace(html, "") |> String.trim()
+      end
+
+      assert summary.() == ""
+      view |> element("#pass-bid-button") |> render_click()
+      assert summary.() == ""
+      view |> element(~s(button[phx-value-bid-number="20"])) |> render_click()
+      assert summary.() == "20 · choose trump"
+      view |> element(~s(button[phx-value-bid-suit="clubs"])) |> render_click()
+      assert summary.() == ""
+    end
+
     test "other players' bids show at their seats", %{conn: conn} do
       user = unique("info_user_")
       {game_name, pid} = start_game(user)

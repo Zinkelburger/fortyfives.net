@@ -64,7 +64,7 @@ export const CardSelection = {
     const refresh = () => this.pushEvent('refresh_hand', {}, () => {
       if (this.version === version && this.pending) {
         this.pending = false
-        this.notice = 'Move not applied. Check your selection and try again.'
+        this.notice = 'Move not applied. Try again.'
       }
       this.render()
     })
@@ -95,13 +95,8 @@ export const CardSelection = {
     const summary = this.el.querySelector('#selection-summary')
     if (!summary) return
     // The status line already says whose turn it is and when the table is
-    // reconnecting; the summary only describes the current selection.
-    if (this.notice && this.connected && !this.pending) summary.textContent = this.notice
-    // The keep needs no directions: the button says what it will do.
-    else if (this.locked() || confirmed || this.el.dataset.phase === 'Discard') summary.textContent = ''
-    else {
-      const selected = [...this.el.querySelectorAll('button[data-card]')].find(b => this.selectedCards.has(b.dataset.card))
-      summary.textContent = selected ? `Play ${selected.getAttribute('aria-label')}?` : ''
-    }
+    // reconnecting, and the button what it will do: the summary only says
+    // why a tap did nothing.
+    summary.textContent = this.notice && this.connected && !this.pending ? this.notice : ''
   },
 }

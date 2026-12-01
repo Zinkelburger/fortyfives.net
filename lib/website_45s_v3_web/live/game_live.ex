@@ -132,6 +132,7 @@ defmodule Website45sV3Web.GameLive do
       turn_ms_left: turn_ms_left(game_state),
       paused: game_state[:paused] == true,
       can_pause: game_state[:can_pause] == true,
+      can_redeal: game_state[:can_redeal] == true,
       pause_ms_left: pause_ms_left(game_state)
     )
     |> forget_stale_bid()
@@ -338,6 +339,12 @@ defmodule Website45sV3Web.GameLive do
   # A private table's players go back to one shared lobby for another game.
   def handle_event("play_again", _params, socket) do
     {:noreply, leave_table(socket, rematch_path(socket) || ~p"/play", "play_again")}
+  end
+
+  # The game allows one a second; a double tap is just ignored there.
+  def handle_event("redeal", _params, socket) do
+    GameController.redeal(socket.assigns.game_id, socket.assigns.user_id)
+    {:noreply, assign(socket, selected_bid: nil, selected_suit: nil, bid_error: nil)}
   end
 
   def handle_event("not_ready", _params, socket) do
@@ -1444,14 +1451,29 @@ defmodule Website45sV3Web.GameLive do
         >Resume playing</button>
       <% @game_state.phase == :bidding -> %>
         <p class="selection-summary" aria-live="polite">{bid_summary(assigns)}</p>
-        <button
-          type="button"
-          id="confirm-bid-button"
-          class="blue-button hand-action"
-          phx-click="confirm_bid"
-          phx-disable-with="Sending…"
-          disabled={not @can_bid or not bid_selection_complete?(@selected_bid, @selected_suit)}
-        >{if @selected_suit == "pass", do: "Confirm Pass", else: "Confirm Bid"}</button>
+        <div class={["hand-actions", @can_redeal && "with-redeal"]}>
+          <button
+            :if={@can_redeal}
+            type="button"
+            id="redeal-button"
+            class="redeal-button"
+            phx-click="redeal"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+              <path d="M20 4v5h-5" />
+            </svg>
+            <span>Redeal</span>
+          </button>
+          <button
+            type="button"
+            id="confirm-bid-button"
+            class="blue-button hand-action"
+            phx-click="confirm_bid"
+            phx-disable-with="Sending…"
+            disabled={not @can_bid or not bid_selection_complete?(@selected_bid, @selected_suit)}
+          >{if @selected_suit == "pass", do: "Confirm Pass", else: "Confirm Bid"}</button>
+        </div>
       <% true -> %>
         <p id="selection-summary" class="selection-summary" aria-live="polite"></p>
         <button

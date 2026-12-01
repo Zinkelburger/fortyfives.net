@@ -637,6 +637,68 @@ defmodule Website45sV3.Game.GameControllerTest do
     end
   end
 
+  describe "redealing" do
+    setup do
+      owner = Sandbox.start_owner!(Website45sV3.Repo, shared: true)
+      on_exit(fn -> Sandbox.stop_owner(owner) end)
+    end
+
+    test "the lone human at a table of bots gets a new deal until they bid, once a second" do
+      hold_bots()
+      {pid, game, human} = start_solo_game()
+      before = GameController.get_game_state(pid)
+      assert solo_view(pid, human).can_redeal
+
+      GameController.redeal(game, human)
+      state = GameController.get_game_state(pid)
+
+      # The same dealer deals again from a new shuffle; the bidding starts over.
+      assert state.dealing_player_id == before.dealing_player_id
+      assert state.current_player_id == before.current_player_id
+      assert {state.phase, state.bids, state.bids_placed} == {:bidding, %{}, 0}
+      assert Enum.all?(Map.values(state.hands), &(length(&1) == 5))
+      assert state.hands |> Map.values() |> List.flatten() |> Enum.uniq() |> length() == 20
+      assert state.hands != before.hands
+      assert state.turn_timer != nil
+      assert state.termination_timer_ref == before.termination_timer_ref
+      assert [%{"e" => "redeal", "p" => 0, "hand" => 1} | _] = state.events
+
+      # A second tap within the second does nothing; after it, it deals again.
+      GameController.redeal(game, human)
+      assert GameController.get_game_state(pid).hands == state.hands
+      :sys.replace_state(pid, &%{&1 | redealt_at: &1.redealt_at - 1_000})
+      GameController.redeal(game, human)
+      refute GameController.get_game_state(pid).hands == state.hands
+    end
+
+    test "no redeal once the player has bid, from a bot, while paused, or with other humans" do
+      hold_bots()
+      {pid, game, human} = start_solo_game()
+      [_, bot | _] = GameController.get_game_state(pid).player_ids
+
+      GameController.redeal(game, bot)
+      refute GameController.get_game_state(pid).redealt_at
+
+      :ok = GameController.pause(game, human)
+      refute solo_view(pid, human).can_redeal
+      GameController.redeal(game, human)
+      refute GameController.get_game_state(pid).redealt_at
+      :ok = GameController.unpause(game, human)
+
+      :sys.replace_state(pid, &%{&1 | bids: Map.put(&1.bids, human, {0, :pass})})
+      refute solo_view(pid, human).can_redeal
+      GameController.redeal(game, human)
+      refute GameController.get_game_state(pid).redealt_at
+
+      humans = start_test_game(@humans)
+      [{_, first} | _] = @humans
+      {:ok, view} = GameController.get_player_view(humans, first)
+      refute view.can_redeal
+      send(humans, {:redeal, first})
+      refute GameController.get_game_state(humans).redealt_at
+    end
+  end
+
   describe "pausing" do
     # Ending a game writes its log.
     setup do

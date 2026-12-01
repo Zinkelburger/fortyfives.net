@@ -236,6 +236,14 @@ defmodule Website45sV3.Game.GameController do
           :ok | {:error, :game_not_found | :timeout | :not_allowed | :not_paused}
   def unpause(game_name, player_id), do: call_game(game_name, {:unpause, player_id})
 
+  @doc """
+  The only human at a table of bots throws in their cards before they have
+  bid: the same dealer deals the hand again from a new shuffle and the
+  bidding starts over. At most once a second; allowed while the view's
+  `can_redeal` is true.
+  """
+  def redeal(game_name, player_id), do: dispatch(game_name, {:redeal, player_id})
+
   defp call_game(game_name, message) do
     case Registry.lookup(Website45sV3.Registry, game_name) do
       [{game_pid, _}] -> GenServer.call(game_pid, message)
@@ -293,6 +301,7 @@ defmodule Website45sV3.Game.GameController do
       ready: MapSet.member?(state.ready, player_id),
       partners_changed: state.partners_changed,
       can_pause: can_pause?(state, player_id),
+      can_redeal: can_redeal?(state, player_id),
       paused: paused?(state),
       pause_deadline: if(paused?(state), do: state.pause.deadline)
     }
@@ -426,6 +435,8 @@ defmodule Website45sV3.Game.GameController do
             # which every player sees: who made it, when, and a count.
             ready: MapSet.new(),
             partners_changed: nil,
+            # When the lone player last asked for a new deal (`redeal/2`).
+            redealt_at: nil,
             # "public" until a private lobby's start message says otherwise;
             # `lobby` is that lobby's tag (PrivateQueueManager.lobby_tag/1).
             queue: "public",
@@ -643,6 +654,15 @@ defmodule Website45sV3.Game.GameController do
     ready != [] and not Enum.any?(not_ready, &(&1 in state.active_players))
   end
 
+  # The last player the others were waiting for has gone from the table.
+  defp after_departures(state, []), do: {:noreply, state}
+
+  defp after_departures(state, _left_players) do
+    if awaiting_next_game?(state) and everyone_ready?(state),
+      do: start_next_game(state),
+      else: {:noreply, state}
+  end
+
   defp cancel_all_bot_controlled_timer(state) do
     with {ref, _token} <- state.all_bot_controlled_timer_ref, do: Process.cancel_timer(ref)
     %{state | all_bot_controlled_timer_ref: nil}
@@ -833,6 +853,41 @@ defmodule Website45sV3.Game.GameController do
   defp can_pause?(state, player_id) do
     Enum.reject(human_seats(state), &abandoned?(state, &1)) == [player_id] and
       state.phase in [:bidding, :discard, :playing, :scoring]
+  end
+
+  # A new deal for the only human at a table of bots, until they have bid.
+  defp can_redeal?(state, player_id) do
+    state.phase == :bidding and not paused?(state) and not Map.has_key?(state.bids, player_id) and
+      can_pause?(state, player_id)
+  end
+
+  @redeal_cooldown_ms 1_000
+
+  defp redeal_cooling?(%{redealt_at: nil}), do: false
+  defp redeal_cooling?(state), do: now_ms() - state.redealt_at < @redeal_cooldown_ms
+
+  # The same dealer deals again: `setup_game/3` deals for the player after
+  # the one it is given. Clocks and seats carry on as they were.
+  defp redeal_hand(state) do
+    {before, _} = Enum.split_while(state.player_ids, &(&1 != state.dealing_player_id))
+    previous = List.last(before) || List.last(state.player_ids)
+
+    state = state |> cancel_turn_timer() |> cancel_discard_timers()
+
+    state
+    |> Map.merge(setup_game(state.player_ids, state.player_map, previous))
+    |> Map.merge(
+      Map.take(state, [
+        :active_players,
+        :seat_bots,
+        :auto_play_players,
+        :abandoned_players,
+        :all_bot_controlled_timer_ref,
+        :unattended_timer,
+        :termination_timer_ref
+      ])
+    )
+    |> Map.put(:redealt_at, now_ms())
   end
 
   defp pause_refusal(state, {action, player_id}) do
@@ -1503,15 +1558,6 @@ defmodule Website45sV3.Game.GameController do
     after_departures(new_state, left_players)
   end
 
-  # The last player the others were waiting for has gone from the table.
-  defp after_departures(state, []), do: {:noreply, state}
-
-  defp after_departures(state, _left_players) do
-    if awaiting_next_game?(state) and everyone_ready?(state),
-      do: start_next_game(state),
-      else: {:noreply, state}
-  end
-
   # A player permanently gives up their seat: their session is freed for new
   # games and a bot plays out the rest of this one. Unlike idle auto-play,
   # this is not reversible — an abandoned player can no longer rejoin.
@@ -1696,6 +1742,25 @@ defmodule Website45sV3.Game.GameController do
 
       broadcast_state(new_state)
       {:noreply, new_state}
+    end
+  end
+
+  defp handle_message({:redeal, player_id}, state) do
+    if can_redeal?(state, player_id) and not redeal_cooling?(state) do
+      new_state = redeal_hand(state)
+
+      new_state =
+        log(new_state, "redeal", %{
+          p: GameEvents.seat(state, player_id),
+          hand: length(state.team_1_history) + 1,
+          dealer: GameEvents.seat(state, state.dealing_player_id),
+          hands: GameEvents.hands(new_state)
+        })
+
+      broadcast_state(new_state)
+      {:noreply, new_state}
+    else
+      {:noreply, state}
     end
   end
 

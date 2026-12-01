@@ -3314,6 +3314,18 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .hand-placeholder { flex: none; width: var(--fan-card); aspect-ratio: 160 / 245; visibility: hidden; }
 .selection-summary { min-height: 20px; text-align: center; font-size: .875rem; color: var(--muted); overflow-wrap: anywhere; }
 .hand-action { width: 100%; }
+/* Redeal sits beside Confirm while the lone player at a table of bots has
+   yet to bid. */
+.hand-actions { display: grid; }
+.hand-actions.with-redeal { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.redeal-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 14px; border: 2px solid transparent; border-radius: 9px; background: #3f8a4a; color: #fff; font: inherit; font-size: 1rem; font-weight: 700; line-height: 1.25; cursor: pointer; touch-action: manipulation; }
+.redeal-button svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.redeal-button:hover { background: #47984f; }
+.redeal-button:active { background: #357a3f; }
+.redeal-button:focus-visible { outline: 3px solid var(--accent, #81cbf8); outline-offset: 2px; }
+.redeal-button.phx-click-loading svg { animation: redeal-spin .5s cubic-bezier(.16, 1, .3, 1); }
+@keyframes redeal-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .redeal-button.phx-click-loading svg { animation: none; } }
 
 /* The trick. Played cards grow into whatever height the phase area has. */
 /* The floor keeps the trick readable with enlarged text; the page scrolls instead. */

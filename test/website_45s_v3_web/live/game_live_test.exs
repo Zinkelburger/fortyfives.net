@@ -1629,6 +1629,30 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ ~r/class="hand-seat".*You.*Kept 3/s
     end
 
+    test "the player alone with bots can redeal until they bid", %{conn: conn} do
+      user = unique("redeal_user_")
+      {game_name, pid} = start_solo_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      hand = GameController.get_game_state(pid).hands[user]
+
+      assert has_element?(view, "#redeal-button", "Redeal")
+      view |> element("#redeal-button") |> render_click()
+      GameController.get_game_state(pid)
+      refute GameController.get_game_state(pid).hands[user] == hand
+      assert has_element?(view, "#redeal-button")
+
+      # Gone once they have bid.
+      :sys.replace_state(pid, &%{&1 | bids: Map.put(&1.bids, user, {0, :pass})})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      refute has_element?(view, "#redeal-button")
+
+      # Never with another person at the table.
+      user = unique("redeal_user_")
+      {game_name, _pid} = start_solo_game(user, 1)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      refute has_element?(view, "#redeal-button")
+    end
+
     test "only the player alone with bots gets the pause control", %{conn: conn} do
       user = unique("pause_user_")
       {game_name, _pid} = start_solo_game(user)

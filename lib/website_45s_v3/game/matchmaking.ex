@@ -10,14 +10,30 @@ defmodule Website45sV3.Game.Matchmaking do
 
   @doc """
   Assigns a display name to a joining player. Anonymous players get a unique
-  `AnonymousN` name based on the players already in the queue.
+  `AnonymousN` name based on the players already in the queue; a name
+  someone there already goes by, whatever its case, gets a number ("Mom 2").
   """
   def assign_display_name(incoming_name, players) do
     if String.trim(incoming_name) in ["", "Anonymous"] do
       assign_anonymous_name(players)
     else
-      incoming_name
+      taken = MapSet.new(players, fn {name, _id} -> String.downcase(name) end)
+
+      Stream.iterate(2, &(&1 + 1))
+      |> Stream.map(&"#{incoming_name} #{&1}")
+      |> then(&Stream.concat([incoming_name], &1))
+      |> Enum.find(&(not MapSet.member?(taken, String.downcase(&1))))
     end
+  end
+
+  @doc """
+  `players` with `player_id` going by `name` (`assign_display_name/2`
+  against everyone else), in the same place.
+  """
+  def rename(players, player_id, name) do
+    others = Enum.reject(players, fn {_name, id} -> id == player_id end)
+    assigned = assign_display_name(name, others)
+    Enum.map(players, fn {old, id} -> if id == player_id, do: {assigned, id}, else: {old, id} end)
   end
 
   defp assign_anonymous_name(players) do

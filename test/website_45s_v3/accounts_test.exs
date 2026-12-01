@@ -30,7 +30,7 @@ defmodule Website45sV3.AccountsTest do
       User.registration_changeset(
         %User{},
         %{
-          username: "DifferentPlayer",
+          username: "OtherPlayer",
           email: "CASEPLAYER@EXAMPLE.COM",
           password: valid_user_password()
         },
@@ -39,6 +39,40 @@ defmodule Website45sV3.AccountsTest do
 
     assert {:error, changeset} = Repo.insert(changeset)
     assert "has already been taken" in errors_on(changeset).email
+  end
+
+  describe "guest_name/1" do
+    test "a name passes the checks a username does, trimmed" do
+      assert Accounts.guest_name("  Mom ") == {:ok, "Mom"}
+      assert Accounts.guest_name("Aunt_Sue.2") == {:ok, "Aunt_Sue.2"}
+      assert Accounts.guest_name("Fourteen_chars") == {:ok, "Fourteen_chars"}
+
+      assert Accounts.guest_name("Fifteen_chars_x") ==
+               {:error, "should be at most 14 character(s)"}
+
+      assert Accounts.guest_name("Al") == {:error, "should be at least 3 character(s)"}
+      assert {:error, "May only contain" <> _} = Accounts.guest_name("Aunt Sue")
+      assert Accounts.guest_name("") == {:error, "can't be blank"}
+      assert Accounts.guest_name(nil) == {:error, "can't be blank"}
+    end
+
+    test "a registered username, and the site's own names, are taken" do
+      user_fixture(%{username: "Grandpa"})
+      assert Accounts.guest_name("grandpa") == {:error, "Taken"}
+
+      assert Accounts.guest_name("Bot1") == {:error, "Taken"}
+      assert Accounts.guest_name("bot") == {:error, "Taken"}
+      assert {:error, _} = Accounts.guest_name("Anonymous")
+      assert {:error, _} = Accounts.guest_name("anonymous12")
+
+      assert Accounts.guest_name("Botany") == {:ok, "Botany"}
+    end
+  end
+
+  test "names are at most 14 characters, an account's as a guest's" do
+    assert User.max_name_length() == 14
+    refute User.valid_username?("Fifteen_chars_x")
+    assert User.valid_username?("Fourteen_chars")
   end
 
   describe "get_user_by_email/1" do
@@ -702,7 +736,7 @@ defmodule Website45sV3.AccountsTest do
       username = Accounts.random_username()
       assert "player_" <> _ = username
       assert User.valid_username?(username)
-      assert String.length(username) <= 30
+      assert String.length(username) <= 14
     end
   end
 

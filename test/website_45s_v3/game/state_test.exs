@@ -21,7 +21,7 @@ defmodule Website45sV3.Game.StateTest do
     state = running_game_state()
 
     assert %State{phase: :bidding, queue: "public"} = state
-    assert state |> Map.from_struct() |> map_size() == 51
+    assert state |> Map.from_struct() |> map_size() == 54
   end
 
   test "a state with a missing or misspelled field is refused" do

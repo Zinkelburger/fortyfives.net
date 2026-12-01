@@ -799,6 +799,84 @@ defmodule Website45sV3Web.QueueLiveTest do
     end
   end
 
+  describe "names" do
+    test "a name someone at the table goes by gets a number" do
+      players = [{"Mom", "a"}, {"Anonymous1", "b"}]
+      assert Matchmaking.assign_display_name("mom", players) == "mom 2"
+      assert Matchmaking.assign_display_name("Dad", players) == "Dad"
+      assert Matchmaking.assign_display_name("Anonymous", players) == "Anonymous2"
+
+      assert Matchmaking.rename([{"Mom", "a"}, {"Anonymous1", "b"}], "b", "Mom") ==
+               [{"Mom", "a"}, {"Mom 2", "b"}]
+    end
+
+    test "a player without an account names themselves; their seat follows", %{conn: conn} do
+      user = unique("qlt_user_")
+      conn = anon_conn(conn, user)
+      {:ok, view, _html} = live(conn, ~p"/play?tab=private")
+
+      {:error, {:live_redirect, %{to: "/play/private/" <> private_id = path}}} =
+        render_click(view, "create_private")
+
+      {:ok, lobby, _html} = live(conn, path)
+      assert has_element?(lobby, "#name-input[placeholder=Anonymous]")
+
+      lobby |> form("#name-form", %{name: "Mom"}) |> render_submit()
+      assert_push_event(lobby, "store-name", %{name: "Mom"})
+      assert [{"Mom", ^user}] = PrivateQueueManager.queue_players(private_id)
+      assert player_cards(render(lobby)) == ["Mom"]
+      assert [%{display_name: "Mom"}] = queue_metas("private_queue:#{private_id}", user)
+
+      lobby |> form("#name-form", %{name: "Bot2"}) |> render_submit()
+      assert has_element?(lobby, "#name-error", "Taken")
+      assert [{"Mom", ^user}] = PrivateQueueManager.queue_players(private_id)
+
+      # Emptied, it is Anonymous again.
+      lobby |> form("#name-form", %{name: " "}) |> render_submit()
+      assert_push_event(lobby, "store-name", %{name: ""})
+      refute has_element?(lobby, "#name-error")
+      assert [{"Anonymous1", ^user}] = PrivateQueueManager.queue_players(private_id)
+    end
+
+    test "the name saved on the device is the player's on the next visit", %{conn: conn} do
+      user = unique("qlt_user_")
+      conn = anon_conn(conn, user)
+
+      {:ok, view, _html} =
+        conn |> put_connect_params(%{"_name" => "Gran"}) |> live(~p"/play?tab=private")
+
+      assert has_element?(view, "#name-input[value=Gran]")
+
+      {:error, {:live_redirect, %{to: "/play/private/" <> private_id}}} =
+        render_click(view, "create_private")
+
+      assert [{"Gran", ^user}] = PrivateQueueManager.queue_players(private_id)
+
+      # One that no longer passes is dropped.
+      {:ok, view, _html} =
+        conn |> put_connect_params(%{"_name" => "Bot3"}) |> live(~p"/play")
+
+      assert has_element?(view, "#name-input:not([value])")
+    end
+
+    test "a player waiting in the public queue is renamed there", %{conn: conn} do
+      user = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      render_click(view, "join")
+      on_exit(fn -> QueueStarter.remove_player({"", user}) end)
+
+      view |> form("#name-form", %{name: "Uncle_Bob"}) |> render_submit()
+      {_version, players} = QueueStarter.players()
+      assert {"Uncle_Bob", user} in players
+    end
+
+    test "a signed-in player goes by their username, with no name to fill in", %{conn: conn} do
+      user = Website45sV3.AccountsFixtures.user_fixture()
+      {:ok, view, _html} = conn |> log_in_user(user) |> live(~p"/play")
+      refute has_element?(view, "#name-form")
+    end
+  end
+
   describe "a private table's seats" do
     test "creating the table seats its creator", %{conn: conn} do
       user = unique("qlt_user_")

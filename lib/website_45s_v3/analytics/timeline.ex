@@ -103,6 +103,10 @@ defmodule Website45sV3.Analytics.Timeline do
     "Hand #{e["hand"]} dealt by #{name(names, e["dealer"])}. " <> hands(e["hands"], names)
   end
 
+  defp describe(%{"e" => "redeal"} = e, names) do
+    "#{name(names, e["p"])} redeals hand #{e["hand"]}. " <> hands(e["hands"], names)
+  end
+
   defp describe(%{"e" => "bid", "v" => 0} = e, names), do: "#{name(names, e["p"])} passes"
 
   defp describe(%{"e" => "bid"} = e, names),

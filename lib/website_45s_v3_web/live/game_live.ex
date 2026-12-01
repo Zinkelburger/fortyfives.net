@@ -1253,9 +1253,15 @@ defmodule Website45sV3Web.GameLive do
     case {state.phase, Map.get(state[:kept] || %{}, id)} do
       {:discard, kept} when is_integer(kept) -> bid ++ [{:kept, kept}]
       {:discard, nil} when bid == [] -> [:waiting]
+      {:playing, _} -> bid ++ high(state, id)
       _ -> bid
     end
   end
+
+  # In the tricks, a star on whoever played the high trump so far, the card
+  # itself being in the top bar.
+  defp high(%{high_trump: %{card: %Card{}, player_id: id}}, id), do: [:high]
+  defp high(_state, _id), do: []
 
   attr :status, :list, required: true
 
@@ -1272,6 +1278,11 @@ defmodule Website45sV3Web.GameLive do
             <span class="seat-note">Dealer</span>
           <% :bidder -> %>
             <span class="seat-note">Bidder</span>
+          <% :high -> %>
+            <span class="seat-high">
+              <span aria-hidden="true">★<span class="seat-high-word"> High</span></span>
+              <span class="sr-only">High card</span>
+            </span>
           <% {:kept, kept} -> %>
             <span class="seat-note">Kept {kept}</span>
           <% :waiting -> %>

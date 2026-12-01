@@ -1576,6 +1576,16 @@ defmodule Website45sV3Web.GameLiveTest do
 
     defp score_bar(html), do: hd(Regex.run(~r/<div[^>]*id="game-score".*?<\/div>/s, html))
 
+    # A seat in the row above the table, by the player's name.
+    defp seat_of(html, name) do
+      html
+      |> String.split(~s(id="seat-chip-))
+      |> Enum.find(&(&1 =~ ~s(title="#{name}")))
+    end
+
+    # The line over your own hand.
+    defp my_seat(html), do: hd(Regex.run(~r/<p class="hand-seat">.*?<\/p>/s, html))
+
     defp seat_chip(html, position) do
       hd(Regex.run(~r/id="seat-chip-#{position}".*?<\/div>/s, html))
     end
@@ -1638,10 +1648,15 @@ defmodule Website45sV3Web.GameLiveTest do
         }
       end)
 
-      bar = view |> push_state(pid, user) |> score_bar()
+      html = push_state(view, pid, user)
+      bar = score_bar(html)
 
       assert bar =~
                "This hand: your team 5, opponents 5. Opponents bid 20. High card 2 of Hearts, theirs"
+
+      # The star is under the name of whoever played it.
+      assert seat_of(html, "Ann") =~ "seat-high"
+      refute my_seat(html) =~ "seat-high"
 
       assert bar =~
                ~r/You\s*<strong>5<\/strong>.*Them\s*<strong>5\/20<\/strong>/s
@@ -1654,8 +1669,11 @@ defmodule Website45sV3Web.GameLiveTest do
         %{state | played_cards: played}
       end)
 
-      bar = view |> push_state(pid, user) |> score_bar()
+      html = push_state(view, pid, user)
+      bar = score_bar(html)
       assert bar =~ "your team 10, opponents 0. Opponents bid 20. High card Jack of Hearts, yours"
+      assert my_seat(html) =~ ~r/class="seat-high">.*★.*High card/s
+      refute seat_of(html, "Ann") =~ "seat-high"
       assert bar =~ ~r/<strong class="suit-red">\s*J♥\s*</
 
       # A black trump is not red.

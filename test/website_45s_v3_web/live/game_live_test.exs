@@ -804,7 +804,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert String.to_integer(ms) in 1..GameController.timing(:idle_timeout)
     end
 
-    test "the hand's edge drains over the whole turn, and only on your turn", %{conn: conn} do
+    test "the turn line's edge knows the whole turn, and shows only on your turn", %{conn: conn} do
       user = unique("info_user_")
       {game_name, pid} = start_game(user)
       edge = ~r/<span[^>]*id="turn-edge"[^>]*>/

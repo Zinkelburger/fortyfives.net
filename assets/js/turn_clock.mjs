@@ -1,18 +1,23 @@
-// The clock before a bot takes over the seat, shown twice: the hand panel's
-// top edge drains over the whole turn, and a pill counts the last seconds.
+// The clock before a bot takes over the seat, shown twice in the turn line:
+// an edge along its foot drains over the last DRAIN_SECONDS, and a pill
+// counts the last LAST_SECONDS.
 
 export const LAST_SECONDS = 10
+export const DRAIN_SECONDS = 15
 const HELD = 'turn-clock-held'
+const DRAINING = 'turn-edge-on'
 
-// What both show with `left` of `total` milliseconds to go. `part` is how
-// much of the edge remains; with reduced motion it moves once a second
+// What both show with `left` of `total` milliseconds to go. The edge shows
+// only for the last DRAIN_SECONDS (or the whole turn, if shorter); `part`
+// is how much of it remains. With reduced motion it moves once a second
 // instead of gliding.
 export function clockView(left, total, still = false) {
-  if (!(left > 0)) return {seconds: 0, part: 0, last: false}
+  if (!(left > 0)) return {seconds: 0, part: 0, last: false, draining: false}
   const seconds = Math.ceil(left / 1000)
   const shown = still ? seconds * 1000 : left
-  const part = total > 0 ? Math.min(shown / total, 1) : 0
-  return {seconds, part, last: seconds <= LAST_SECONDS}
+  const span = total > 0 ? Math.min(total, DRAIN_SECONDS * 1000) : 0
+  const part = span > 0 ? Math.min(shown / span, 1) : 0
+  return {seconds, part, last: seconds <= LAST_SECONDS, draining: span > 0 && left <= span}
 }
 
 // The server renders how long is left (data-ms-left) whenever the game state
@@ -69,7 +74,8 @@ export const TurnClock = {
     const label = seconds ? `A bot plays for you in ${seconds} seconds` : ''
     if (this.el.getAttribute('aria-label') !== label) this.el.setAttribute('aria-label', label)
   },
-  drain({part}) {
+  drain({part, draining}) {
     this.el.style.transform = `scaleX(${part})`
+    this.el.classList.toggle(DRAINING, draining)
   },
 }

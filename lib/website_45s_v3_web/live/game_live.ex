@@ -185,7 +185,7 @@ defmodule Website45sV3Web.GameLive do
 
   defp pause_ms_left(_state), do: nil
 
-  # The whole of that clock, so the hand's edge can show how much is gone.
+  # The whole of that clock, so the turn line's edge never overdraws.
   defp turn_ms_total(:discard), do: GameController.timing(:discard_timeout)
   defp turn_ms_total(_phase), do: GameController.timing(:idle_timeout)
 
@@ -715,6 +715,15 @@ defmodule Website45sV3Web.GameLive do
             phx-hook="TurnClock"
             data-ms-left={@turn_ms_left}
             role="timer"
+          ></span>
+          <%!-- Drains along the foot of the line over the last seconds. --%>
+          <span
+            id="turn-edge"
+            class="turn-edge"
+            phx-hook="TurnClock"
+            data-ms-left={@turn_ms_left}
+            data-ms-total={turn_ms_total(@game_state.phase)}
+            aria-hidden="true"
           ></span>
         </div>
         <p
@@ -1578,14 +1587,6 @@ defmodule Website45sV3Web.GameLive do
       data-confirmed={to_string(@confirm_discard_clicked)}
       data-selection-version={@selection_version}
     >
-      <span
-        id="turn-edge"
-        class="turn-edge"
-        phx-hook="TurnClock"
-        data-ms-left={@turn_ms_left}
-        data-ms-total={turn_ms_total(@game_state.phase)}
-        aria-hidden="true"
-      ></span>
       <p class="hand-seat">
         <span class="hand-seat-me">
           <span class="seat-name-text">You</span>

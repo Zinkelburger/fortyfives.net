@@ -81,11 +81,11 @@ defmodule Website45sV3.Analysis.PolicyTest do
           bids: if(bids == "-", do: %{}, else: bids |> String.split(",") |> Map.new(&seat_bid/1))
         }
 
-        {expect, best, best_q, heur} = site_bids(v, all, bid(best), best_q, bid(heur))
+        expect = all |> String.split(",") |> Enum.map(&bid_q/1)
 
         {:B,
-         compare(mod.bid_values(policy, v), expect, best, best_q) ++
-           same(:heuristic, Heuristic.bid(v), heur)}
+         compare(mod.bid_values(policy, v), expect, bid(best), best_q) ++
+           same(:heuristic, Heuristic.bid(v), bid(heur))}
 
       "K" ->
         [n, seat, dealer, bidder, bid, trump, min_keep, bids, cards, score] = f
@@ -161,19 +161,6 @@ defmodule Website45sV3.Analysis.PolicyTest do
          compare(mod.card_values(policy, v), expect, int(best), best_q) ++
            same(:heuristic, Heuristic.play(v), int(heur))}
     end
-  end
-
-  # The C++ lets the dealer match the high bid; the site has no such bid.
-  # Those are left out, and where one was the pick, the best of the rest
-  # (for the heuristic, a pass) is expected.
-  defp site_bids(v, all, best, best_q, heur) do
-    match? = fn {b, _} -> not v.bagged and b > 0 and b == v.high end
-
-    expect =
-      all |> String.split(",") |> Enum.map(&bid_q/1) |> Enum.reject(&match?.(elem(&1, 0)))
-
-    {best, best_q} = if match?.(best), do: best(expect), else: {best, best_q}
-    {expect, best, best_q, if(match?.(heur), do: {0, nil}, else: heur)}
   end
 
   # Same actions in the same order, every value within @tol, and the same best action.

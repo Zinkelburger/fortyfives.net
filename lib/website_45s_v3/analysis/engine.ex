@@ -192,10 +192,14 @@ defmodule Website45sV3.Analysis.Engine do
 
   @doc "Legal bids for the seat to bid. A bagged dealer bids 15 in a suit of their choice."
   def legal_bids(%__MODULE__{} = s) do
+    seat = bidding_seat(s)
+    dealer? = seat == s.dealer
+
     if bagged?(s) do
       for suit <- 0..3, do: {15, suit}
     else
-      [{0, nil}] ++ for v <- @bid_values, v > s.high, suit <- 0..3, do: {v, suit}
+      [{0, nil}] ++
+        for v <- @bid_values, v > s.high or (dealer? and v == s.high), suit <- 0..3, do: {v, suit}
     end
   end
 

@@ -4,7 +4,7 @@ defmodule Website45sV3.Analysis.Heuristic do
   on the analysis views of `Website45sV3.Analysis.CtPolicy`, for any seat count
   including the 4-seat partnership game. Port of Frank-45s-Opus `ct::HeuristicBot`.
 
-  Fields read: bid `hand, high, bagged`; keep `cards, trump, min_keep`
+  Fields read: bid `hand, high, seat, dealer, bagged`; keep `cards, trump, min_keep`
   (default 1); play `trump, legal, hist, trick_n, order`.
   """
   alias Website45sV3.Analysis.Slots
@@ -46,7 +46,10 @@ defmodule Website45sV3.Analysis.Heuristic do
 
   defp choose_bid(%{bagged: true}, _b, best), do: {15, best}
   defp choose_bid(%{high: high}, b, best) when b > high, do: {b, best}
-  defp choose_bid(_v, _b, _best), do: {0, nil}
+
+  defp choose_bid(v, b, best) do
+    if v.seat == v.dealer and b > 0 and b == v.high, do: {b, best}, else: {0, nil}
+  end
 
   @doc "The cards kept, in `cards` order: trumps and kings (at most 5), topped up to `min_keep` from the front."
   def keep(v) do

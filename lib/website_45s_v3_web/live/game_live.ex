@@ -691,6 +691,7 @@ defmodule Website45sV3Web.GameLive do
         <div class={["phase-heading", @in_hand && "sr-only"]}>
           <h1 class="phase-title" aria-live="polite">{phase_title(@game_state.phase)}</h1>
         </div>
+        {render_facts(assigns)}
         <div
           id="turn-line"
           class="turn-line"
@@ -716,7 +717,6 @@ defmodule Website45sV3Web.GameLive do
             role="timer"
           ></span>
         </div>
-        {render_facts(assigns)}
         <p
           id="connection-notice"
           class="connection-notice"
@@ -797,10 +797,16 @@ defmodule Website45sV3Web.GameLive do
 
   # The top bar: the game's totals, except while a hand is played, when it
   # is that hand's points so far (the high trump's 5 included), in the
-  # accent, and the high trump itself once one has been played. Scores
-  # keeps the totals.
+  # accent, the bidders' out of their bid ("5/15"), and the high trump
+  # itself once one has been played. Scores keeps the totals.
   defp header_score(%{game_state: %{phase: :playing} = state, teams: teams}) do
     points = state[:hand_points] || %{}
+
+    bid =
+      case state.winning_bid do
+        {bid, bidder, _suit} when bid > 0 -> %{amount: bid, ours: bidder in teams.you.players}
+        _ -> nil
+      end
 
     high =
       case state[:high_trump] do
@@ -812,12 +818,13 @@ defmodule Website45sV3Web.GameLive do
       hand: true,
       you: Map.get(points, teams.you.team, 0),
       them: Map.get(points, teams.them.team, 0),
+      bid: bid,
       high: high
     }
   end
 
   defp header_score(%{teams: teams}),
-    do: %{hand: false, you: teams.you.score, them: teams.them.score, high: nil}
+    do: %{hand: false, you: teams.you.score, them: teams.them.score, bid: nil, high: nil}
 
   attr :score, :map, required: true
 
@@ -829,9 +836,15 @@ defmodule Website45sV3Web.GameLive do
       role="img"
       aria-label={score_label(@score)}
     >
-      <span class="score-side" aria-hidden="true">You <strong>{@score.you}</strong></span>
+      <span class="score-side" aria-hidden="true">
+        You
+        <.score_figure points={@score.you} bid={@score.bid && @score.bid.ours && @score.bid.amount} />
+      </span>
       <span class="score-divider" aria-hidden="true">/</span>
-      <span class="score-side" aria-hidden="true">Them <strong>{@score.them}</strong></span>
+      <span class="score-side" aria-hidden="true">
+        Them
+        <.score_figure points={@score.them} bid={@score.bid && !@score.bid.ours && @score.bid.amount} />
+      </span>
       <span :if={@score.high} id="high-card" class="score-high" aria-hidden="true">
         High
         <strong class={if @score.high.card.suit in [:hearts, :diamonds], do: "suit-red"}>
@@ -842,17 +855,34 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
+  attr :points, :integer, required: true
+  attr :bid, :any, default: nil
+
+  # A side's points, and the bid they are playing for if it is theirs.
+  defp score_figure(assigns) do
+    ~H"""
+    <strong :if={!@bid}>{@points}</strong>
+    <span :if={@bid} class="score-figure"><strong>{@points}</strong><span class="score-bid">/{@bid}</span></span>
+    """
+  end
+
   defp score_label(%{hand: false} = score),
     do: "Game: your team #{score.you}, opponents #{score.them}"
 
-  defp score_label(%{high: nil} = score),
-    do: "This hand: your team #{score.you}, opponents #{score.them}"
+  defp score_label(score) do
+    "This hand: your team #{score.you}, opponents #{score.them}" <>
+      bid_label(score.bid) <> high_label(score.high)
+  end
 
-  defp score_label(%{high: high} = score) do
+  defp bid_label(nil), do: ""
+  defp bid_label(%{ours: true, amount: bid}), do: ". Your team bid #{bid}"
+  defp bid_label(%{amount: bid}), do: ". Opponents bid #{bid}"
+
+  defp high_label(nil), do: ""
+
+  defp high_label(high) do
     holder = if high.ours, do: "yours", else: "theirs"
-
-    "This hand: your team #{score.you}, opponents #{score.them}. " <>
-      "High card #{Card.to_string(high.card)}, #{holder}"
+    ". High card #{Card.to_string(high.card)}, #{holder}"
   end
 
   # "5♠", "A♥", "10♦".
@@ -1005,25 +1035,15 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
-  # Between hands the line under the headline names the hand and its bid.
-  # During one, each player's bid sits under their own name instead.
-  defp render_facts(%{game_state: %{phase: :scoring}} = assigns) do
-    {bid, bidder, suit} = assigns.game_state.winning_bid
-
-    assigns =
-      assign(assigns,
-        bid: bid,
-        bidder: bid > 0 && who(assigns, bidder),
-        suit: suit,
-        hand_number: length(assigns.game_state.team_1_history)
-      )
+  # Between hands the hand's bid sits under the headline, above the points.
+  # During one it is in the table's corner.
+  defp render_facts(%{game_state: %{phase: :scoring, winning_bid: {bid, bidder, suit}}} = assigns)
+       when bid > 0 do
+    assigns = assign(assigns, bid: bid, bidder: who(assigns, bidder), suit: suit)
 
     ~H"""
-    <p class="game-facts" aria-live="polite">
-      <span>Hand {@hand_number}</span>
-      <span :if={@bidder} class="facts-main">
-        <span class="facts-name">{@bidder}</span>bid {@bid} <.suit suit={@suit} />
-      </span>
+    <p id="hand-bid" class="hand-bid" aria-live="polite">
+      <span class="facts-name">{@bidder}</span><span>bid {@bid}</span><.suit suit={@suit} />
     </p>
     """
   end
@@ -1046,9 +1066,12 @@ defmodule Website45sV3Web.GameLive do
   end
 
   attr :suit, :atom, required: true
+  attr :bid, :integer, required: true
+  attr :bidder, :string, required: true
 
-  # Trump keeps one corner of the table from the keep to the last trick, in
-  # the same light chip the suit was bid with.
+  # The bid keeps one corner of the table from the keep to the last trick,
+  # in the same light chip the suit was bid with: the bid and trump, and
+  # who bid it.
   defp trump_chip(assigns) do
     assigns = assign(assigns, :symbol, @symbols[assigns.suit])
 
@@ -1058,8 +1081,10 @@ defmodule Website45sV3Web.GameLive do
       id="trump-chip"
       class={["trump-chip", @suit in [:hearts, :diamonds] && "red-suit"]}
     >
-      <span class="trump-chip-suit" aria-hidden="true">{@symbol}</span>
-      <span class="trump-chip-label">Trump<span class="sr-only">{@suit}</span></span>
+      <span class="trump-chip-bid" aria-hidden="true">{@bid}<span class="trump-chip-suit">{@symbol}</span></span>
+      <span class="trump-chip-label">
+        {@bidder}<span class="sr-only"> bid {@bid}, trump {@suit}</span>
+      </span>
     </div>
     """
   end
@@ -1350,7 +1375,11 @@ defmodule Website45sV3Web.GameLive do
             <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
         <% end %>
       </div>
-      <.trump_chip suit={@game_state.trump} />
+      <.trump_chip
+        suit={@game_state.trump}
+        bid={elem(@game_state.winning_bid, 0)}
+        bidder={who(assigns, elem(@game_state.winning_bid, 1))}
+      />
       <%!-- Cards in flight (deal.mjs), under the counts kept. --%>
       <div :if={@deal} id="deal-layer" class="deal-layer" phx-update="ignore" aria-hidden="true">
       </div>
@@ -1695,7 +1724,6 @@ defmodule Website45sV3Web.GameLive do
 
     rows =
       zip_longest(teams.you.history, teams.them.history)
-      |> Enum.with_index(1)
       |> Enum.reverse()
 
     assigns =
@@ -1739,7 +1767,6 @@ defmodule Website45sV3Web.GameLive do
         <table>
           <thead>
             <tr>
-              <th scope="col" class="score-hand-col">Hand</th>
               <th scope="col" class="score-you">
                 <span class="score-side-name">You</span>
                 <small>{@teams.you.names}</small>
@@ -1751,13 +1778,12 @@ defmodule Website45sV3Web.GameLive do
             </tr>
           </thead>
           <tbody>
-            <tr :for={{{you, them}, hand} <- @rows}>
-              <th scope="row" class="score-hand-col">{hand}</th>
+            <tr :for={{you, them} <- @rows}>
               <td class="score-you"><.score_cell entry={you} /></td>
               <td><.score_cell entry={them} /></td>
             </tr>
             <tr :if={@rows == []}>
-              <td colspan="3">No hands scored yet.</td>
+              <td colspan="2">No hands scored yet.</td>
             </tr>
           </tbody>
         </table>
@@ -1853,7 +1879,7 @@ defmodule Website45sV3Web.GameLive do
     <%= if @total do %>
       <span class="score-cell">
         <span class="score-total">{minus(@total)}</span>
-        <span class={["score-change", String.starts_with?(@change, "-") && "negative"]}>
+        <span class="score-change">
           {if @change == "0", do: "±0", else: minus(@change)}
         </span>
       </span>

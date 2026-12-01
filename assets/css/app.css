@@ -3920,6 +3920,9 @@ input[type='checkbox'], input[type='radio'] {
 .game-score.score-hand strong { color: var(--accent); }
 .game-score.score-hand .score-divider { display: none; }
 .game-score .score-high strong { font-size: 1.125rem; line-height: 1.3; color: #f0f7fc; }
+/* The bidders' points and, smaller beside them, the bid they need. */
+.game-score .score-figure { display: flex; flex-direction: row; align-items: baseline; gap: 0; }
+.game-score .score-bid { display: inline; font-size: .9375rem; font-weight: 700; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .game-score .score-high strong.suit-red { color: var(--red-suit); }
 /* Pause keeps one width with either word, so nothing beside it moves;
    while paused, Resume is the one thing to press. The pause and play
@@ -3962,6 +3965,10 @@ input[type='checkbox'], input[type='radio'] {
 .facts-main { display: flex; align-items: baseline; gap: .3em; min-width: 0; max-width: 100%; }
 .facts-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .game-live .game-facts { font-size: .875rem; }
+/* The hand's bid on its results: the line under the headline, as bold
+   as the points under it. */
+.hand-bid { display: flex; align-items: baseline; gap: .3em; min-width: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.25; color: #f0f7fc; white-space: nowrap; }
+.hand-bid .facts-name { flex: 0 1 auto; }
 .suit { color: #fff; }
 .suit-red { color: var(--red-suit); }
 .connection-notice { font-size: .8125rem; font-weight: 700; color: var(--won); }
@@ -3977,6 +3984,12 @@ input[type='checkbox'], input[type='radio'] {
 .trump-chip-suit { font-size: 2.75em; line-height: .95; }
 .trump-chip.red-suit .trump-chip-suit { color: #b51b32; }
 .trump-chip-label { font-size: .75em; font-weight: 700; line-height: 1.3; }
+/* At the live table the chip is the bid: amount and trump, the bidder
+   under it. A long name is cut short rather than widening the chip. */
+.game-live .trump-chip { --chip-h: 4; --chip-w: 4.5; min-width: 4.5em; padding-inline: .5em; }
+.trump-chip-bid { display: flex; align-items: baseline; gap: .05em; font-size: 2.125em; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.trump-chip-bid .trump-chip-suit { font-size: 1em; line-height: inherit; }
+.game-live .trump-chip-label { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: .8125em; }
 .game-hint { font-size: .875rem; color: var(--muted); line-height: 1.45; }
 
 /* One table for the whole hand. The other three players sit in a row that
@@ -4083,11 +4096,19 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .game-live[data-auto-playing="true"] .turn-text { color: var(--won); }
 .game-live .hand-panel[data-auto-playing="true"] { outline: 2px solid var(--won); outline-offset: -2px; }
 .game-live .hand-panel[data-auto-playing="true"] .card { filter: brightness(.45) saturate(.6); }
-/* The hand's top edge drains over the turn. */
-.game-live .hand-panel { position: relative; }
-.turn-edge { position: absolute; top: -4px; left: 6px; right: 6px; height: 7px; border-radius: 4px; background: var(--accent); transform-origin: left; transition: transform .25s linear; pointer-events: none; }
-/* The track the edge drains along, so how much is gone reads at a glance. */
-.game-live .hand-panel:has(> .turn-edge[data-ms-left])::before { content: ""; position: absolute; top: -4px; left: 6px; right: 6px; height: 7px; border-radius: 4px; background: #16405a; pointer-events: none; }
+/* A bar just above the hand drains over the turn, clear of the lit
+   border. */
+.game-live .hand-panel { position: relative; --edge-h: 7px; --edge-gap: 4px; }
+.turn-edge { position: absolute; top: calc(-1px - var(--edge-gap) - var(--edge-h)); left: 6px; right: 6px; height: var(--edge-h); border-radius: 4px; background: var(--accent); transform-origin: left; transition: transform .25s linear; pointer-events: none; }
+/* The track the bar drains along, so how much is gone reads at a glance. */
+.game-live .hand-panel:has(> .turn-edge[data-ms-left])::before { content: ""; position: absolute; top: calc(-1px - var(--edge-gap) - var(--edge-h)); left: 6px; right: 6px; height: var(--edge-h); border-radius: 4px; background: #16405a; pointer-events: none; }
+/* Short screens leave 6px above the hand. */
+@media (max-height: 700px) { .game-live .hand-panel { --edge-h: 3px; --edge-gap: 2px; } }
+/* A little room between the bar and what is above it, taken back from
+   inside the hand. */
+.game-live .hand-panel { margin-top: 4px; row-gap: 4px; }
+.game-live .hand-seat { height: 18px; margin-top: -3px; }
+.game-live .selection-summary { min-height: 16px; line-height: 16px; }
 .turn-edge:not([data-ms-left]) { display: none; }
 @media (forced-colors: active) { .turn-edge { background: CanvasText; } }
 /* Your own seat: what the others see under your name. */
@@ -4156,6 +4177,9 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
   .trick .trump-chip { font-size: 1rem; min-width: 2.5em; padding: .1875em .375em .125em; }
   .trick .trump-chip-suit { font-size: 1.25em; }
   .trick .trump-chip-label { font-size: .625em; }
+  .game-live .trick .trump-chip { min-width: 3em; }
+  .trick .trump-chip-bid { font-size: 1.125em; }
+  .trick .trump-chip-bid .trump-chip-suit { font-size: 1em; }
 }
 @keyframes card-played { from { opacity: 0; transform: translateY(8px) scale(.95); } }
 .game-live .trick img { animation: card-played .18s cubic-bezier(.16, 1, .3, 1); }
@@ -4173,8 +4197,6 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
    and a little thicker; the count kept sits under the hand. Cards are sized
    so a hand of five fits a side column. Without scripts it all just shows. */
 .trick.trick-deal { --trick-card: clamp(20px, .5 * min(calc((100cqw - 8px) / 7), calc((100cqh - 6px) / 3.0625)), 45px); grid-template-columns: var(--seat-cols); column-gap: 4px; position: relative; z-index: 1; }
-/* While everyone keeps, the table's places are half size too. */
-.game-live[data-phase="Discard"] .trick { --trick-card: clamp(20px, .5 * min(27cqw, calc((100cqh - 6px) / 3.0625)), 45px); }
 .trick-deal .trick-slot { justify-self: center; margin: 0; }
 .trick-deal .slot-1 { grid-area: 1 / 1; }
 .trick-deal .slot-2 { grid-area: 1 / 2; }
@@ -4240,30 +4262,21 @@ dialog.score-overlay::backdrop { background: transparent; }
 .score-history th, .score-history td { padding: 9px 6px; border-bottom: 1px solid var(--line, #284457); text-align: center; overflow-wrap: anywhere; }
 .score-history:focus-visible { outline: 3px solid var(--accent, #81cbf8); outline-offset: 2px; }
 .score-change { margin-left: 6px; font-size: .8125rem; color: var(--muted, #a9c7db); }
-.score-change.negative { color: var(--red-suit, #ff8a9a); }
-/* The table's score sheet: a header row naming each side, one row a hand,
-   latest first. That row is the game score, so it is the one picked out.
-   Totals and changes sit in fixed columns so the figures line up. */
+/* The table's score sheet: one row a hand, latest first. That row is
+   the game score, so its numbers are bigger. */
 .score-sheet { border: 1px solid #335067; border-radius: 12px; background: #0a2436; }
 .score-sheet table { border-collapse: separate; border-spacing: 0; font-size: 1rem; }
-.score-sheet thead th { position: sticky; top: 0; z-index: 1; padding: 10px 8px 9px; background: #12324a; border-bottom: 1px solid #335067; vertical-align: bottom; }
-.score-sheet .score-side-name { display: block; font-size: .9375rem; font-weight: 700; line-height: 1.25; color: #f0f7fc; }
-.score-sheet thead small { display: block; margin-top: 2px; font-size: .75rem; font-weight: 400; line-height: 1.3; color: var(--muted, #a9c7db); overflow-wrap: anywhere; }
-.score-sheet thead .score-you .score-side-name { color: var(--accent, #81cbf8); }
-.score-sheet .score-hand-col { width: 1%; white-space: nowrap; padding-inline: 12px 4px; color: var(--muted, #a9c7db); font-size: .8125rem; font-weight: 400; }
-.score-sheet thead .score-hand-col { color: var(--muted, #a9c7db); }
+.score-sheet thead th { position: sticky; top: 0; z-index: 1; padding: 10px 8px 9px; background: #0a2436; border-bottom: 1px solid #335067; vertical-align: bottom; font-weight: 400; color: var(--muted, #a9c7db); }
+.score-sheet .score-side-name { display: block; font-size: .9375rem; line-height: 1.25; }
+.score-sheet thead .score-you .score-side-name { font-weight: 700; color: #f0f7fc; }
+.score-sheet thead small { display: block; margin-top: 2px; font-size: .75rem; line-height: 1.3; overflow-wrap: anywhere; }
+.score-sheet table { table-layout: fixed; }
 .score-sheet tbody th, .score-sheet tbody td { padding: 8px 6px; border-bottom: 1px solid #1d3a4f; }
 .score-sheet tbody tr:last-child th, .score-sheet tbody tr:last-child td { border-bottom: 0; }
-.score-sheet tbody tr:nth-child(even) { background: #0d2a3e; }
-.score-sheet tbody td.score-you { background: #81cbf80a; }
 .score-cell { display: inline-grid; grid-template-columns: 5.5ch 4.5ch; column-gap: 10px; align-items: baseline; }
 .score-cell .score-total { text-align: right; color: #d2e8f9; }
 .score-cell .score-change { margin: 0; text-align: left; }
-.score-sheet tbody tr:first-child { background: #16374e; }
-.score-sheet tbody tr:first-child th { color: #d2e8f9; }
-.score-sheet tbody tr:first-child th, .score-sheet tbody tr:first-child td { padding-block: 12px; }
 .score-sheet tbody tr:first-child .score-total { font-size: 1.375rem; font-weight: 700; color: #f0f7fc; }
-.score-sheet tbody tr:first-child td.score-you .score-total { color: var(--accent, #81cbf8); }
 .table-tally { margin: 0; font-size: .9375rem; color: var(--muted, #a9c7db); }
 .table-tally strong { padding: 0 3px; font-size: 1.125rem; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .final-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
@@ -4347,6 +4360,9 @@ dialog.score-overlay::backdrop { background: transparent; }
   .seat-table { grid-template-columns: 1fr 1.4fr 1fr; grid-template-rows: auto; height: auto; background: none; }
   .trump-chip { --chip-h: 3.2; --chip-w: 3.25; min-width: 3em; padding: .25em .5em .1875em; }
   .trump-chip-suit { font-size: 1.875em; }
+  .game-live .trump-chip { --chip-h: 3.2; --chip-w: 3.75; min-width: 3.75em; padding-inline: .375em; }
+  .trump-chip-bid { font-size: 1.625em; }
+  .trump-chip-bid .trump-chip-suit { font-size: 1em; }
   .seat-row .seat-chip { padding: 3px 4px; }
   .game-header { padding-bottom: 4px; }
   .hand-panel { padding: 8px; gap: 5px; }
@@ -4374,6 +4390,8 @@ dialog.score-overlay::backdrop { background: transparent; }
   .phase-heading { grid-column: 1; grid-row: 1; }
   .turn-line { grid-column: 1; grid-row: 2; }
   .game-facts { grid-column: 2; grid-row: 1 / 3; }
+  .game-status > .hand-bid { grid-column: 1; grid-row: 2; }
+  .game-status:has(> .hand-bid) > .turn-line { grid-column: 2; grid-row: 1 / 3; }
   .game[data-phase="Final Scoring"] .turn-line { grid-column: 2; grid-row: 1; }
   .connection-notice { grid-column: 1 / -1; }
   .game-play-area { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; align-items: center; gap: 16px; }
@@ -4779,7 +4797,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .game-live .turn-line[data-your-turn="true"] .turn-text { color: #071f31; }
 .game-live .hand-panel { transition: border-color .15s ease-out, box-shadow .15s ease-out; }
 .game-live:has(#turn-line[data-your-turn="true"]) .hand-panel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-/* The draining edge stays readable on the lit border. */
+/* The draining bar stays light beside the lit border. */
 .game-live:has(#turn-line[data-your-turn="true"]) .turn-edge { background: #f0f7fc; }
 @media (forced-colors: active) {
   .game-live .turn-line[data-your-turn="true"]::before { background: Highlight; forced-color-adjust: none; }

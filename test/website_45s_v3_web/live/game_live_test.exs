@@ -758,9 +758,11 @@ defmodule Website45sV3Web.GameLiveTest do
       # other suits alternating colour.
       assert order == ["5_spades", "11_spades", "1_hearts", "2_clubs", "13_diamonds"]
 
-      # Trump is a chip on the table; the hand's order is the only thing
-      # that sets its trump cards apart.
-      assert html =~ ~r/id="trump-chip"[^>]*>\s*<span class="trump-chip-suit"[^>]*>♠/
+      # The bid is a chip on the table, with trump; the hand's order is the
+      # only thing that sets its trump cards apart.
+      assert html =~
+               ~r/id="trump-chip"[^>]*>\s*<span class="trump-chip-bid"[^>]*>\d+<span class="trump-chip-suit">♠/
+
       refute html =~ ~s(class="trump-chip red-suit")
       refute html =~ "trump-card"
     end
@@ -840,7 +842,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ "trick-done"
       assert html =~ ~r/id="seat-1"[^>]*trick-winner/
       # Ann's 5 of hearts is the high trump: her trick and the high card.
-      assert html =~ "This hand: your team 0, opponents 10. High card 5 of Hearts, theirs"
+      assert html =~ ~r/This hand: your team 0, opponents 10\. [^"]*High card 5 of Hearts, theirs/
     end
 
     test "a private table left waiting sends its players to one shared lobby", %{conn: conn} do
@@ -1474,6 +1476,13 @@ defmodule Website45sV3Web.GameLiveTest do
       assert panel =~ ~s(data-celebrate="hand")
       assert panel =~ ~s(data-hand="1")
 
+      # The bid is the line under the headline; the sheet has no hand column.
+      assert html =~
+               ~r/id="hand-bid"[^>]*>\s*<span class="facts-name">You<\/span><span>bid 20<\/span>/
+
+      refute html =~ "score-hand-col"
+      refute html =~ ~r/<th[^>]*>Hand</
+
       # Later broadcasts in the same scores keep it; the browser plays it once.
       assert push_state(view, pid, user) |> scoring_panel() =~ ~s(data-celebrate="hand")
 
@@ -1588,7 +1597,7 @@ defmodule Website45sV3Web.GameLiveTest do
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       bar = score_bar(html)
       assert bar =~ ~s(aria-label="Game: your team 35, opponents 40")
-      assert bar =~ ~r/You <strong>35<\/strong>.*Them <strong>40<\/strong>/s
+      assert bar =~ ~r/You\s*<strong>35<\/strong>.*Them\s*<strong>40<\/strong>/s
       refute bar =~ "score-hand"
       refute bar =~ "High"
 
@@ -1596,13 +1605,18 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_discard(pid)
       assert push_state(view, pid, user) |> score_bar() =~ "Game: your team 35"
 
-      # In play, before any trump: this hand's points, no high card.
+      # In play, before any trump: this hand's points, the bidders' out of
+      # their bid, no high card.
       drive_to_playing(pid)
+      :sys.replace_state(pid, fn state -> %{state | winning_bid: {20, ann, :hearts}} end)
       bar = view |> push_state(pid, user) |> score_bar()
-      assert bar =~ ~s(aria-label="This hand: your team 0, opponents 0")
+      assert bar =~ ~s(aria-label="This hand: your team 0, opponents 0. Opponents bid 20")
       assert bar =~ ~s(class="game-score score-hand")
       refute bar =~ "score-tag"
-      assert bar =~ ~r/You <strong>0<\/strong>.*Them <strong>0<\/strong>/s
+
+      assert bar =~
+               ~r/You\s*<strong>0<\/strong>.*Them\s*<span class="score-figure"><strong>0<\/strong><span class="score-bid">\/20</s
+
       refute bar =~ "High"
 
       # Trump is hearts. Ben (partner) took a trick with a club; Ann has
@@ -1617,8 +1631,13 @@ defmodule Website45sV3Web.GameLiveTest do
       end)
 
       bar = view |> push_state(pid, user) |> score_bar()
-      assert bar =~ "This hand: your team 5, opponents 5. High card 2 of Hearts, theirs"
-      assert bar =~ ~r/You <strong>5<\/strong>.*Them <strong>5<\/strong>/s
+
+      assert bar =~
+               "This hand: your team 5, opponents 5. Opponents bid 20. High card 2 of Hearts, theirs"
+
+      assert bar =~
+               ~r/You\s*<strong>5<\/strong>.*Them\s*<span class="score-figure"><strong>5<\/strong>/s
+
       assert bar =~ ~r/id="high-card"[^>]*>\s*High\s*<strong class="suit-red">\s*2♥\s*</
 
       # The jack beats it, and the 5 goes to this side as it lands.
@@ -1628,7 +1647,7 @@ defmodule Website45sV3Web.GameLiveTest do
       end)
 
       bar = view |> push_state(pid, user) |> score_bar()
-      assert bar =~ "your team 10, opponents 0. High card Jack of Hearts, yours"
+      assert bar =~ "your team 10, opponents 0. Opponents bid 20. High card Jack of Hearts, yours"
       assert bar =~ ~r/<strong class="suit-red">\s*J♥\s*</
 
       # A black trump is not red.

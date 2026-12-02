@@ -18,6 +18,7 @@ defmodule Website45sV3.Analytics.Insights do
   import Ecto.Query
 
   alias Website45sV3.Analytics.Replay
+  alias Website45sV3.Analytics.ReplayClick
   alias Website45sV3.Analytics.SiteEvent
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
@@ -31,6 +32,8 @@ defmodule Website45sV3.Analytics.Insights do
   # "unpause" (GameController.pause/2) also stop the clock of the move they
   # interrupt (see `think_times/2`).
   @presence_events ~w(join leave idle resume abandon pause unpause)
+  # No recordings: `clicks` as `report/1` loads it.
+  @no_clicks %{taps: 0, players: 0, dead: []}
 
   @doc """
   The report for the last `days` days (default 14).
@@ -72,8 +75,30 @@ defmodule Website45sV3.Analytics.Insights do
       )
       |> Repo.all()
 
+    # The taps at the table in the period. Only the ones that did nothing
+    # are read, with the device each was made on; the rest are counted.
+    taps = from(c in ReplayClick, join: r in assoc(c, :replay), where: r.inserted_at >= ^since)
+
+    clicks =
+      taps
+      |> select([c, r], %{taps: count(c.id), players: count(r.id, :distinct)})
+      |> Repo.one()
+      |> Map.put(
+        :dead,
+        taps
+        |> where([c], fragment("json_extract(?, '$.dead') = 1", c.data))
+        |> select([c, r], %{replay_id: r.id, device: r.device, data: c.data})
+        |> Repo.all()
+      )
+
     build(
-      %{site_events: site_events, first_seen: first_seen, games: games, replays: replays},
+      %{
+        site_events: site_events,
+        first_seen: first_seen,
+        games: games,
+        replays: replays,
+        clicks: clicks
+      },
       days: days,
       now: now
     )
@@ -84,12 +109,22 @@ defmodule Website45sV3.Analytics.Insights do
   """
   def build(data, opts) do
     seats = Enum.flat_map(data.games, &human_seats(&1, data))
+    # A page closing, or going to the background, is not something the
+    # visitor did: a tab left open overnight must not read as a visit the
+    # next day.
+    leaves = Enum.filter(data.site_events, &(&1.name == "page_leave"))
+    site_events = Enum.reject(data.site_events, &(&1.name in SiteEvent.unattended()))
+    data = %{data | site_events: site_events}
 
     %{
       days: Keyword.fetch!(opts, :days),
       tracking_since: tracking_since(data.site_events),
       funnel: funnel(data.site_events, seats),
       visitors_by_day: visitors_by_day(data.site_events, data.first_seen),
+      came_back: came_back(data.site_events, data.first_seen),
+      pages: pages(leaves),
+      last_pages: last_pages(leaves),
+      dead_taps: dead_taps(Map.get(data, :clicks, @no_clicks)),
       referrers: referrers(data.site_events),
       devices: devices(seats),
       viewports: viewports(data.site_events),
@@ -98,6 +133,7 @@ defmodule Website45sV3.Analytics.Insights do
       decision_times: decision_times(seats),
       bots: bots(seats),
       learn: learn(data.site_events, seats),
+      rules: rules(data.site_events),
       queue: queue(data.site_events, data.games),
       pauses: pauses_by_table(data.games)
     }
@@ -369,6 +405,142 @@ defmodule Website45sV3.Analytics.Insights do
   defp new_on?(nil, _date), do: true
   defp new_on?(first, date), do: Date.compare(NaiveDateTime.to_date(first), date) != :lt
 
+  ## Did they come back
+  ##
+  ## Per day, the visitors first seen that day, and how many were seen again
+  ## 12 hours or more after their first page. A day boundary would not do:
+  ## an evening's play in the US runs across midnight UTC.
+
+  @return_after_s 12 * 60 * 60
+
+  defp came_back(site_events, first_seen) do
+    by_visitor = Enum.group_by(site_events, & &1.visitor_id)
+
+    by_visitor
+    |> Enum.map(fn {visitor, events} -> newcomer(first_seen[visitor], events) end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.group_by(& &1.date)
+    |> Enum.sort_by(fn {date, _} -> date end, {:desc, Date})
+    |> Enum.map(fn {date, newcomers} ->
+      new = length(newcomers)
+      back = Enum.count(newcomers, & &1.back)
+
+      %{
+        date: date,
+        new: new,
+        played: Enum.count(newcomers, & &1.played),
+        came_back: back,
+        came_back_pct: pct(back, new),
+        played_again: Enum.count(newcomers, & &1.played_again)
+      }
+    end)
+  end
+
+  # A visitor whose first page ever is among `events` (oldest first); nil
+  # for one first seen before the period.
+  defp newcomer(first_seen, [first | _] = events) do
+    if first_seen == nil or NaiveDateTime.compare(first_seen, first.inserted_at) != :lt do
+      later =
+        Enum.filter(
+          events,
+          &(NaiveDateTime.diff(&1.inserted_at, first.inserted_at) >= @return_after_s)
+        )
+
+      %{
+        date: NaiveDateTime.to_date(first.inserted_at),
+        played: Enum.any?(events, &(&1.name == "game_view")),
+        back: later != [],
+        played_again: Enum.any?(later, &(&1.name == "game_view"))
+      }
+    end
+  end
+
+  ## Time on each page, and where visits end
+  ##
+  ## From "page_leave" events (`Website45sV3Web.PageLeaves`): one for every
+  ## page view, when its page closed, with the seconds it was open.
+
+  defp pages(leaves) do
+    leaves
+    |> Enum.filter(&is_integer(&1.data["seconds"]))
+    |> Enum.group_by(& &1.path)
+    |> Enum.map(fn {path, events} ->
+      seconds = Enum.map(events, & &1.data["seconds"])
+
+      %{
+        path: path,
+        views: length(events),
+        median_seconds: median(seconds),
+        p90_seconds: percentile(seconds, 0.9),
+        under_10s: pct(Enum.count(seconds, &(&1 < 10)), length(seconds))
+      }
+    end)
+    |> Enum.sort_by(&(-&1.views))
+  end
+
+  # The page each visitor closed last.
+  defp last_pages(leaves) do
+    last =
+      leaves
+      |> Enum.group_by(& &1.visitor_id)
+      |> Enum.map(fn {_visitor, events} -> List.last(events).path end)
+
+    total = length(last)
+
+    last
+    |> Enum.frequencies()
+    |> Enum.map(fn {path, visitors} ->
+      %{path: path, visitors: visitors, pct: pct(visitors, total)}
+    end)
+    |> Enum.sort_by(&(-&1.visitors))
+  end
+
+  ## Taps at the table that did nothing
+  ##
+  ## The recorder marks a tap dead when it landed on nothing that responds,
+  ## or on a card while cards were locked (`assets/js/session_recorder.mjs`).
+
+  @card_in_id ~r/-?\d+_(hearts|diamonds|clubs|spades)/
+
+  # `clicks`: how many taps (`taps`) from how many recordings (`players`),
+  # and the dead ones themselves (`dead`).
+  defp dead_taps(%{taps: taps, players: players, dead: dead}) do
+    rows =
+      dead
+      |> Enum.group_by(&{tapped(&1.data), &1.data["phase"], tapped_when(&1.data)})
+      |> Enum.map(fn {{what, phase, at}, taps} ->
+        %{
+          what: what,
+          phase: phase,
+          when: at,
+          taps: length(taps),
+          players: taps |> Enum.uniq_by(& &1.replay_id) |> length(),
+          mobile: Enum.count(taps, &(&1.device == "mobile")),
+          desktop: Enum.count(taps, &(&1.device == "desktop"))
+        }
+      end)
+      |> Enum.sort_by(&{-&1.players, -&1.taps})
+
+    %{
+      taps: taps,
+      dead: length(dead),
+      pct: pct(length(dead), taps),
+      players: players,
+      rows: Enum.take(rows, 20)
+    }
+  end
+
+  # What was tapped, with the card taken out of an element's id so that
+  # every card is one row.
+  defp tapped(%{"card" => card}) when is_binary(card), do: "a card"
+  defp tapped(%{"el" => el}) when is_binary(el), do: Regex.replace(@card_in_id, el, "")
+  defp tapped(_click), do: "?"
+
+  defp tapped_when(%{"auto" => true}), do: "a bot had their seat"
+  defp tapped_when(%{"paused" => true}), do: "paused"
+  defp tapped_when(%{"turn" => true}), do: "their turn"
+  defp tapped_when(_click), do: "not their turn"
+
   defp referrers(site_events) do
     site_events
     |> Enum.group_by(& &1.visitor_id)
@@ -510,6 +682,129 @@ defmodule Website45sV3.Analytics.Insights do
         left_first_hand: pct(Enum.count(group, &left_first_hand?/1), length(group)),
         stayed: pct(Enum.count(group, & &1.stayed), length(group))
       }
+    end
+  end
+
+  ## How far readers get through `/rules`
+  ##
+  ## From what the page reports (`Website45sV3Web.ClientEvents`). Readers are
+  ## counted from the first such event in the period, so visits from before
+  ## the page reported anything do not read as people who left at the top.
+
+  @rules_events ~w(rules_read rules_jump rules_print play_along)
+  # More sections than /rules could have (`Website45sV3Web.ClientEvents`).
+  @max_rules_sections 200
+
+  defp rules(site_events) do
+    site_events |> Enum.filter(&(&1.name in @rules_events)) |> rules(site_events)
+  end
+
+  defp rules([], _site_events) do
+    %{
+      since: nil,
+      readers: 0,
+      sections: [],
+      median_seconds: nil,
+      jumped: 0,
+      printed: 0,
+      play_along: []
+    }
+  end
+
+  defp rules([first | _] = reported, site_events) do
+    since = first.inserted_at
+    reads = Enum.filter(reported, &(&1.name == "rules_read" and is_integer(&1.data["index"])))
+
+    readers =
+      site_events
+      |> Enum.filter(&(&1.name == "page_view" and &1.path == "/rules" and not before?(&1, since)))
+      |> MapSet.new(& &1.visitor_id)
+      |> MapSet.union(MapSet.new(reported, & &1.visitor_id))
+
+    %{
+      since: since,
+      readers: MapSet.size(readers),
+      sections: rules_sections(reads, readers, site_events, since),
+      median_seconds: reads |> furthest("seconds") |> median(),
+      jumped: visitors(reported, "rules_jump"),
+      printed: visitors(reported, "rules_print"),
+      play_along: play_along(reported)
+    }
+  end
+
+  defp before?(event, time), do: NaiveDateTime.compare(event.inserted_at, time) == :lt
+
+  # One row per section of the page: the readers who stopped on it or on a
+  # later one (`reached`; everyone who opened the page is at the first), those
+  # who got no further (`stopped`), and how many of those joined a game.
+  defp rules_sections(reads, readers, site_events, since) do
+    furthest =
+      reads
+      |> Enum.group_by(& &1.visitor_id, & &1.data["index"])
+      |> Map.new(fn {v, at} -> {v, Enum.max(at)} end)
+
+    names = Map.new(reads, &{&1.data["index"], &1.data["section"]})
+
+    # The browser says how many sections there are; a figure no page has
+    # must not make a row for every number up to it.
+    last =
+      reads
+      |> Enum.map(& &1.data["of"])
+      |> Enum.filter(&(is_integer(&1) and &1 <= @max_rules_sections))
+      |> Enum.max(fn -> 1 end)
+
+    joined =
+      site_events
+      |> Enum.filter(&(&1.name == "queue_join" and not before?(&1, since)))
+      |> MapSet.new(& &1.visitor_id)
+
+    # A reader who reported no section stopped at the top.
+    stopped = Enum.group_by(readers, &Map.get(furthest, &1, 1))
+    total = MapSet.size(readers)
+
+    for index <- 1..max(last, 1) do
+      here = Map.get(stopped, index, [])
+      reached = Enum.count(readers, &(Map.get(furthest, &1, 1) >= index))
+
+      %{
+        index: index,
+        section: names[index],
+        reached: reached,
+        pct: pct(reached, total),
+        stopped: length(here),
+        joined: Enum.count(here, &MapSet.member?(joined, &1))
+      }
+    end
+  end
+
+  # Each visitor's highest value of `key` over their "rules_read" events.
+  defp furthest(reads, key) do
+    reads
+    |> Enum.filter(&is_integer(&1.data[key]))
+    |> Enum.group_by(& &1.visitor_id, & &1.data[key])
+    |> Enum.map(fn {_visitor, values} -> Enum.max(values) end)
+  end
+
+  defp visitors(events, name) do
+    events |> Enum.filter(&(&1.name == name)) |> MapSet.new(& &1.visitor_id) |> MapSet.size()
+  end
+
+  # Per play-along scene, in the order first used: visitors who tapped in
+  # it and visitors who finished it.
+  defp play_along(events) do
+    taps = Enum.filter(events, &(&1.name == "play_along" and is_binary(&1.data["scene"])))
+
+    for scene <- taps |> Enum.map(& &1.data["scene"]) |> Enum.uniq() do
+      of_scene = Enum.filter(taps, &(&1.data["scene"] == scene))
+
+      stage = fn stage ->
+        of_scene
+        |> Enum.filter(&(&1.data["stage"] == stage))
+        |> MapSet.new(& &1.visitor_id)
+        |> MapSet.size()
+      end
+
+      %{scene: scene, started: stage.("started"), done: stage.("done")}
     end
   end
 

@@ -137,3 +137,72 @@ test('the Print button prints the page', t => {
   assert.equal(printed, 1)
   assert.equal(list.hidden, true)
 })
+
+// What the hook tells the site analytics, with the dwell timer run by hand.
+function tracked(t, options) {
+  const timers = []
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout
+  globalThis.setTimeout = fn => { timers.push(fn); return timers.length }
+  globalThis.clearTimeout = id => { if (id) timers[id - 1] = null }
+  t.after(() => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear })
+
+  const sent = []
+  const built = fixture(t, options)
+  // The fixture's hook is a copy of RulesNav: give it LiveView's pushEvent.
+  built.hook.pushEvent = (event, payload) => sent.push({event, ...payload})
+  const dwell = () => timers.splice(0).forEach(fn => fn && fn())
+  return {...built, sent, dwell, timers}
+}
+
+test('a section the reader stops on, further than before, is reported once', t => {
+  const {hook, sent, dwell} = tracked(t, {tops: [400, 1200, 3000], barTop: 100})
+  dwell()
+  // The first section is where the page opens: nothing to report.
+  assert.deepEqual(sent, [])
+
+  hook.sections[1].getBoundingClientRect = () => ({top: 10})
+  hook.update()
+  assert.deepEqual(sent, [], 'not before the reader has stayed on it')
+  dwell()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].event, 'site_track')
+  assert.equal(sent[0].name, 'rules_read')
+  assert.deepEqual({...sent[0].data, seconds: 0}, {section: 'cards', index: 2, of: 3, seconds: 0})
+
+  // Back up to the top and down again: already reported.
+  hook.sections[1].getBoundingClientRect = () => ({top: 900})
+  hook.update()
+  hook.sections[1].getBoundingClientRect = () => ({top: 10})
+  hook.update()
+  dwell()
+  assert.equal(sent.length, 1)
+})
+
+test('a section scrolled past is not reported; the one stopped on is', t => {
+  const {hook, sent, dwell} = tracked(t, {tops: [400, 1200, 3000], barTop: 100})
+  hook.sections[1].getBoundingClientRect = () => ({top: 10})
+  hook.update()
+  hook.sections[2].getBoundingClientRect = () => ({top: 10})
+  hook.update()
+  dwell()
+  assert.deepEqual(sent.map(s => s.data.section), ['online'])
+})
+
+test('a tap on a contents link and on Print are reported', t => {
+  const {sent, listeners} = tracked(t, {tops: [400, 1200, 3000], barTop: 100})
+  globalThis.window.print = () => {}
+  const link = (section, inBar) => ({
+    closest: selector => {
+      if (selector === 'a[data-section]') return {dataset: {section}, closest: () => inBar ? {} : null}
+      return null
+    },
+  })
+  listeners.click({target: link('score', true)})
+  listeners.click({target: link('bid', false)})
+  listeners.click({target: {closest: selector => selector === '[data-print]' ? {} : null}})
+  assert.deepEqual(sent.map(s => [s.name, s.data]), [
+    ['rules_jump', {section: 'score', from: 'bar'}],
+    ['rules_jump', {section: 'bid', from: 'rail'}],
+    ['rules_print', {}],
+  ])
+})

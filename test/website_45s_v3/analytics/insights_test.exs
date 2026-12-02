@@ -208,6 +208,304 @@ defmodule Website45sV3.Analytics.InsightsTest do
     assert devices == %{"mobile" => 1, "unknown" => 1}
   end
 
+  describe "the rules page" do
+    defp read(visitor, index, seconds, section \\ nil) do
+      event(visitor, "rules_read", %{
+        path: "/rules",
+        data: %{
+          "section" => section || "s#{index}",
+          "index" => index,
+          "of" => 4,
+          "seconds" => seconds
+        }
+      })
+    end
+
+    test "counts how many readers got as far as each section" do
+      site_events = [
+        event("top", "page_view", %{path: "/rules"}),
+        event("half", "page_view", %{path: "/rules"}),
+        read("half", 2, 20, "cards"),
+        event("end", "page_view", %{path: "/rules"}),
+        read("end", 2, 10, "cards"),
+        read("end", 3, 50),
+        read("end", 4, 90),
+        event("end", "rules_jump", %{data: %{"section" => "s4", "from" => "bar"}}),
+        event("end", "rules_print"),
+        event("elsewhere", "page_view", %{path: "/play"})
+      ]
+
+      rules = build(site_events, []).rules
+
+      assert rules.readers == 3
+
+      assert [
+               %{index: 1, section: nil, reached: 3, pct: 100},
+               %{index: 2, section: "cards", reached: 2, pct: 67},
+               %{index: 3, reached: 1, pct: 33},
+               %{index: 4, reached: 1, pct: 33}
+             ] = rules.sections
+
+      # The furthest each reader got: 20 s and 90 s.
+      assert rules.median_seconds in [20, 90]
+      assert rules.jumped == 1
+      assert rules.printed == 1
+    end
+
+    test "readers from before the page reported anything are left out" do
+      site_events = [
+        event("early", "page_view", %{path: "/rules", inserted_at: ~N[2026-09-20 10:00:00]}),
+        event("late", "page_view", %{path: "/rules", inserted_at: ~N[2026-09-23 09:00:00]}),
+        Map.put(read("late", 2, 15), :inserted_at, ~N[2026-09-23 09:00:15])
+      ]
+
+      rules = build(site_events, []).rules
+
+      assert rules.since == ~N[2026-09-23 09:00:15]
+      # "late" opened the page 15 s before its first report; it reported, so
+      # it is a reader. "early" could not have reported.
+      assert rules.readers == 1
+    end
+
+    test "counts who tapped in each play-along scene and who finished it" do
+      play = fn visitor, scene, stage ->
+        event(visitor, "play_along", %{data: %{"scene" => scene, "stage" => stage}})
+      end
+
+      site_events = [
+        play.("a", "bidding", "started"),
+        play.("a", "bidding", "done"),
+        play.("b", "bidding", "started"),
+        play.("a", "playing", "started")
+      ]
+
+      assert build(site_events, []).rules.play_along == [
+               %{scene: "bidding", started: 2, done: 1},
+               %{scene: "playing", started: 1, done: 0}
+             ]
+    end
+
+    test "is empty before anything was reported" do
+      rules = build([event("v", "page_view", %{path: "/rules"})], []).rules
+      assert %{since: nil, readers: 0, sections: [], play_along: []} = rules
+    end
+  end
+
+  describe "the rules page and the game" do
+    test "of the readers who stopped at each section, how many joined a game" do
+      read = fn visitor, index ->
+        event(visitor, "rules_read", %{
+          path: "/rules",
+          data: %{"section" => "s#{index}", "index" => index, "of" => 3, "seconds" => 10}
+        })
+      end
+
+      site_events = [
+        event("top-joined", "page_view", %{path: "/rules"}),
+        read.("mid", 2),
+        event("mid", "page_view", %{path: "/rules"}),
+        read.("end-joined", 2),
+        read.("end-joined", 3),
+        event("end-joined", "queue_join"),
+        event("top-joined", "queue_join"),
+        event("top", "page_view", %{path: "/rules"})
+      ]
+
+      assert [
+               %{index: 1, reached: 4, stopped: 2, joined: 1},
+               %{index: 2, reached: 2, stopped: 1, joined: 0},
+               %{index: 3, reached: 1, stopped: 1, joined: 1}
+             ] = build(site_events, []).rules.sections
+    end
+  end
+
+  describe "did they come back" do
+    test "a newcomer seen again 12 hours later came back; the same evening is one visit" do
+      at = fn visitor, name, time -> event(visitor, name, %{inserted_at: time}) end
+
+      site_events = [
+        # An evening across midnight UTC: one visit.
+        at.("evening", "page_view", ~N[2026-09-22 23:30:00]),
+        at.("evening", "game_view", ~N[2026-09-23 00:40:00]),
+        # Back the next day, and played then.
+        at.("regular", "page_view", ~N[2026-09-22 10:00:00]),
+        at.("regular", "page_view", ~N[2026-09-23 10:30:00]),
+        at.("regular", "game_view", ~N[2026-09-23 10:31:00]),
+        # A tab left open and closed the next day is not a return.
+        at.("left-open", "page_view", ~N[2026-09-22 11:00:00]),
+        at.("left-open", "page_hidden", ~N[2026-09-22 23:00:00]),
+        at.("left-open", "client_error", ~N[2026-09-23 10:00:00]),
+        at.("left-open", "page_exit", ~N[2026-09-23 11:00:00]),
+        at.("left-open", "page_leave", ~N[2026-09-23 11:00:00]),
+        # Coming back to a tab that was left open is.
+        at.("tab-kept", "page_view", ~N[2026-09-22 11:00:00]),
+        at.("tab-kept", "page_hidden", ~N[2026-09-22 11:05:00]),
+        at.("tab-kept", "page_shown", ~N[2026-09-23 11:00:00]),
+        # First seen before the period: not a newcomer.
+        at.("old-timer", "page_view", ~N[2026-09-22 12:00:00])
+      ]
+
+      report =
+        Insights.build(
+          %{
+            site_events: Enum.sort_by(site_events, & &1.inserted_at, NaiveDateTime),
+            first_seen: %{
+              "old-timer" => ~N[2026-08-01 00:00:00],
+              "regular" => ~N[2026-09-22 10:00:00]
+            },
+            games: [],
+            replays: []
+          },
+          days: 14,
+          now: @now
+        )
+
+      assert report.came_back == [
+               %{
+                 date: ~D[2026-09-22],
+                 new: 4,
+                 played: 2,
+                 came_back: 2,
+                 came_back_pct: 50,
+                 played_again: 1
+               }
+             ]
+
+      # The day after has the three who were there, not the tab that closed.
+      assert [%{date: ~D[2026-09-23], visitors: 3}, %{date: ~D[2026-09-22], visitors: 5}] =
+               report.visitors_by_day
+    end
+  end
+
+  describe "time on each page" do
+    defp leave(visitor, path, seconds, time \\ ~N[2026-09-23 10:00:00]) do
+      event(visitor, "page_leave", %{path: path, data: %{"seconds" => seconds}, inserted_at: time})
+    end
+
+    test "how long each page was open, and the last page of each visit" do
+      site_events = [
+        leave("a", "/rules", 4),
+        leave("a", "/play", 30, ~N[2026-09-23 10:01:00]),
+        leave("b", "/rules", 200),
+        leave("c", "/rules", 90)
+      ]
+
+      report = build(site_events, [])
+
+      assert [
+               %{path: "/rules", views: 3, median_seconds: 90, p90_seconds: 200, under_10s: 33},
+               %{path: "/play", views: 1, median_seconds: 30}
+             ] = report.pages
+
+      assert report.last_pages == [
+               %{path: "/rules", visitors: 2, pct: 67},
+               %{path: "/play", visitors: 1, pct: 33}
+             ]
+    end
+
+    test "a page closing is not counted as a visitor's own action" do
+      report =
+        build(
+          [
+            leave("ghost", "/rules", 5),
+            event("ghost", "page_exit"),
+            event("ghost", "page_hidden"),
+            event("ghost", "client_error")
+          ],
+          []
+        )
+
+      assert report.visitors_by_day == []
+      assert Enum.all?(report.funnel, &(&1.count == 0))
+    end
+  end
+
+  describe "taps that did nothing" do
+    defp tap(replay, device, data), do: %{replay_id: replay, device: device, data: data}
+
+    # As `Insights.report/1` loads them: the counts, and the dead taps.
+    defp loaded(clicks) do
+      %{
+        taps: length(clicks),
+        players: clicks |> Enum.uniq_by(& &1.replay_id) |> length(),
+        dead: Enum.filter(clicks, &(&1.data["dead"] == true))
+      }
+    end
+
+    test "are grouped by what was tapped, the phase and whose turn it was" do
+      card = fn replay, device, id ->
+        tap(replay, device, %{
+          "el" => "button#card-button-#{id}.card-button",
+          "card" => id,
+          "dead" => true,
+          "phase" => "Bidding",
+          "turn" => true
+        })
+      end
+
+      clicks = [
+        card.(1, "mobile", "5_hearts"),
+        card.(1, "mobile", "11_spades"),
+        card.(2, "desktop", "1_hearts"),
+        tap(2, "desktop", %{
+          "el" => "div.table",
+          "dead" => true,
+          "phase" => "Playing",
+          "turn" => false
+        }),
+        tap(3, "mobile", %{
+          "el" => "button#play-card-button",
+          "dead" => false,
+          "phase" => "Playing"
+        })
+      ]
+
+      report =
+        Insights.build(
+          %{site_events: [], first_seen: %{}, games: [], replays: [], clicks: loaded(clicks)},
+          days: 14,
+          now: @now
+        )
+
+      assert %{taps: 5, dead: 4, pct: 80, players: 3} = report.dead_taps
+
+      assert [
+               %{
+                 what: "a card",
+                 phase: "Bidding",
+                 when: "their turn",
+                 players: 2,
+                 taps: 3,
+                 mobile: 2,
+                 desktop: 1
+               },
+               %{what: "div.table", phase: "Playing", when: "not their turn", players: 1, taps: 1}
+             ] = report.dead_taps.rows
+    end
+
+    test "a card is taken out of an element's id" do
+      click =
+        tap(1, "mobile", %{
+          "el" => "img#hand-card-10_diamonds.card",
+          "dead" => true,
+          "phase" => "Scoring"
+        })
+
+      report =
+        Insights.build(
+          %{site_events: [], first_seen: %{}, games: [], replays: [], clicks: loaded([click])},
+          days: 14,
+          now: @now
+        )
+
+      assert [%{what: "img#hand-card.card"}] = report.dead_taps.rows
+    end
+
+    test "is empty without recordings" do
+      assert %{taps: 0, dead: 0, pct: nil, rows: []} = build([], []).dead_taps
+    end
+  end
+
   test "attributes each visitor to the referrer of their first page" do
     site_events = [
       event("a", "page_view", %{path: "/", referrer: "google.com"}),

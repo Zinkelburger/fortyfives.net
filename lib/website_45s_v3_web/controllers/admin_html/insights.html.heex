@@ -192,6 +192,111 @@
     </table>
   </div>
 
+  <h2>Did they come back?</h2>
+  <p>
+    By the day a visitor was first seen. Came back: seen again 12 hours or more after their
+    first page. The latest days have not had the time yet.
+  </p>
+  <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
+    <table class="admin-table">
+      <thead>
+        <tr>
+          <th>First seen</th><th>New visitors</th><th>Opened a game</th><th>Came back</th>
+          <th>%</th><th>Opened a game after coming back</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr :for={c <- @report.came_back}>
+          <td>{c.date}</td>
+          <td>{c.new}</td>
+          <td>{c.played}</td>
+          <td>{c.came_back}</td>
+          <td>{pct(c.came_back_pct)}</td>
+          <td>{c.played_again}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Time on each page</h2>
+  <%= if @report.pages == [] do %>
+    <p>Nothing recorded yet.</p>
+  <% else %>
+    <p>
+      From when a page opened to when it closed or lost its connection. A phone that locks
+      closes the page; coming back opens it again as another view.
+    </p>
+    <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Page</th><th>Views</th><th>Median</th><th>Longest 10%</th><th>Under 10 s</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={p <- @report.pages}>
+            <td>{p.path}</td>
+            <td>{p.views}</td>
+            <td>{p.median_seconds} s</td>
+            <td>{p.p90_seconds} s</td>
+            <td>{pct(p.under_10s)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>The last page of a visit</h3>
+    <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Page</th><th>Visitors</th><th>%</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={p <- @report.last_pages}>
+            <td>{p.path}</td>
+            <td>{p.visitors}</td>
+            <td>{pct(p.pct)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+
+  <h2>Taps at the table that did nothing</h2>
+  <p>
+    {@report.dead_taps.dead} of {@report.dead_taps.taps} taps ({pct(@report.dead_taps.pct)}),
+    from {@report.dead_taps.players} recorded player(s). A tap on a card counts when cards were
+    locked: not their turn, not a phase that takes a card, paused, or a bot playing their seat.
+  </p>
+  <div
+    :if={@report.dead_taps.rows != []}
+    class="admin-table-scroll"
+    tabindex="0"
+    role="region"
+    aria-label="Analytics table"
+  >
+    <table class="admin-table">
+      <thead>
+        <tr>
+          <th>Tapped</th><th>Phase</th><th>When</th><th>Players</th><th>Taps</th><th>Phone</th>
+          <th>Computer</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr :for={t <- @report.dead_taps.rows}>
+          <td>{t.what}</td>
+          <td>{t.phase}</td>
+          <td>{t.when}</td>
+          <td>{t.players}</td>
+          <td>{t.taps}</td>
+          <td>{t.mobile}</td>
+          <td>{t.desktop}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
   <h2>Where visitors come from</h2>
   <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
     <table class="admin-table">
@@ -229,6 +334,60 @@
       </tbody>
     </table>
   </div>
+
+  <h2>How far readers get through /rules</h2>
+  <%= if @report.rules.since do %>
+    <p>
+      {@report.rules.readers} reader(s) since {@report.rules.since} UTC. A section counts once
+      the reader stops on it, not while scrolling past. Median time to the furthest section: {@report.rules.median_seconds ||
+        "–"} s. Used the contents: {@report.rules.jumped} (a jump
+      skips sections). Print: {@report.rules.printed}.
+    </p>
+    <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>#</th><th>Section</th><th>Readers who got this far</th><th>%</th>
+            <th>Stopped here</th><th>Of those, joined a game</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={s <- @report.rules.sections}>
+            <td>{s.index}</td>
+            <td>{s.section || if(s.index == 1, do: "(top of the page)", else: "–")}</td>
+            <td>{s.reached}</td>
+            <td>{pct(s.pct)}</td>
+            <td>{s.stopped}</td>
+            <td>{s.joined}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div
+      :if={@report.rules.play_along != []}
+      class="admin-table-scroll"
+      tabindex="0"
+      role="region"
+      aria-label="Analytics table"
+    >
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Play-along</th><th>Tapped in it</th><th>Finished it</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={p <- @report.rules.play_along}>
+            <td>{p.scene}</td>
+            <td>{p.started}</td>
+            <td>{p.done}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  <% else %>
+    <p>Nothing reported yet.</p>
+  <% end %>
 
   <h2>Queue and multiplayer</h2>
   <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">

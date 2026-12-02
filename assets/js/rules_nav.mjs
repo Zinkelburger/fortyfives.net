@@ -5,9 +5,16 @@
 // the section being read, and a tap opens the list. The Print button prints
 // the page. Without this script the wide screen's rail is a plain list of
 // links.
+//
+// It also tells the site analytics how far down the reader got (the
+// server's ClientEvents): each section further than any before that they
+// stop on, the contents links they tap, and the Print button.
 
 // How far below the top of the window a heading counts as reached.
 const READING_LINE = 24
+// How long the reader stays on a section before it counts as read to:
+// scrolling past does not.
+const DWELL_MS = 1500
 
 // The index of the section being read: the last whose top has reached the
 // reading line, or the first while none has.
@@ -28,13 +35,24 @@ export const RulesNav = {
     this.list = el.querySelector('.learn-bar-list')
     this.open = false
     this.current = null
+    // The first section is where the page opens; the page view covers it.
+    this.furthest = 0
+    this.openedAt = Date.now()
 
     this.onScroll = () => {
       if (this.frame) return
       this.frame = requestAnimationFrame(() => { this.frame = null; this.update() })
     }
     this.onClick = event => {
-      if (event.target.closest?.('[data-print]')) return window.print()
+      if (event.target.closest?.('[data-print]')) {
+        this.track('rules_print', {})
+        return window.print()
+      }
+      const link = event.target.closest?.('a[data-section]')
+      if (link) {
+        const from = link.closest('.learn-bar') ? 'bar' : 'rail'
+        this.track('rules_jump', {section: link.dataset.section, from})
+      }
       if (this.toggle.contains(event.target)) return this.setOpen(!this.open)
       // A section picked from the bar's list, or a tap anywhere else, closes it.
       if (this.open) this.setOpen(false)
@@ -58,6 +76,23 @@ export const RulesNav = {
     document.removeEventListener('click', this.onClick)
     document.removeEventListener('keydown', this.onKey)
     if (this.frame) cancelAnimationFrame(this.frame)
+    clearTimeout(this.dwell)
+  },
+
+  track(name, data) {
+    try { this.pushEvent?.('site_track', {name, data}) } catch (_error) {}
+  },
+
+  // The reader has stayed on the section at `index`.
+  reached(index) {
+    if (index <= this.furthest) return
+    this.furthest = index
+    this.track('rules_read', {
+      section: this.sections[index].id,
+      index: index + 1,
+      of: this.sections.length,
+      seconds: Math.round((Date.now() - this.openedAt) / 1000),
+    })
   },
 
   setOpen(open) {
@@ -83,6 +118,9 @@ export const RulesNav = {
 
     this.current = section.id
     this.label.textContent = section.dataset.rulesSection
+    const index = this.sections.indexOf(section)
+    clearTimeout(this.dwell)
+    if (index > this.furthest) this.dwell = setTimeout(() => this.reached(index), DWELL_MS)
     // A section inside a part comes after it in the page, so it is the one
     // found; its part is marked too.
     const part = section.parentElement?.closest?.('[data-rules-section]')

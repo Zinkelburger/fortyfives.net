@@ -68,5 +68,7 @@
     {@inner_content}
   </div>
 </main>
+<%!-- Reports script errors to the site analytics (assets/js/client_errors.mjs). --%>
+<div id="client-errors" phx-hook="ClientErrors" hidden></div>
 <%!-- The way to the server for what only the browser sees (assets/js/page_signals.mjs). --%>
 <div id="page-signals" phx-hook="PageSignals" hidden></div>

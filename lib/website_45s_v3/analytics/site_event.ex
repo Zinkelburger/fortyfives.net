@@ -10,12 +10,18 @@ defmodule Website45sV3.Analytics.SiteEvent do
   lobby turned down a create, join or bot (`data` has `action` and
   `reason`). Events from a private lobby carry its tag in `data.lobby`.
   A page view's `data.nav` says how the page was reached (`"back"` for the
-  browser's Back; see `Website45sV3Web.SiteTracking`).
+  browser's Back; see `Website45sV3Web.SiteTracking`). Each page view has a
+  `"page_leave"` when its page closed, with `data.seconds` open (see
+  `Website45sV3Web.PageLeaves`).
   At a finished private table (`data.game_name`): `"partners_opened"`,
   `"partners_changed"` (`overwrote`: another player had changed the
   pairing in the 3 seconds before), `"next_game"` (`partners_changed`:
   the pairing was changed at this table since the game ended), and
   `"link_copied"`.
+  On `/rules`: `"play_along"` (a play-along `scene`, `stage` `"started"`
+  or `"done"`), and from the browser `"rules_read"`, `"rules_jump"` and
+  `"rules_print"`; from any page `"client_error"` (see
+  `Website45sV3Web.ClientEvents`).
   From the browser itself (see `Website45sV3Web.PageSignals`):
   `"page_hidden"` and `"page_shown"` (the lobby or the table went to the
   background and came back), `"tap"` (a tap in the lobby), `"page_exit"`
@@ -27,6 +33,7 @@ defmodule Website45sV3.Analytics.SiteEvent do
 
   @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused
              partners_opened partners_changed next_game link_copied
+             play_along rules_read rules_jump rules_print client_error page_leave
              page_hidden page_shown tap page_exit no_connect)
 
   schema "site_events" do
@@ -50,6 +57,18 @@ defmodule Website45sV3.Analytics.SiteEvent do
   end
 
   def names, do: @names
+
+  # Sent with nobody at the page: it closed or was unloaded, it went to the
+  # background (a phone locking does that by itself), a script failed. A tab
+  # left open overnight sends these the next day.
+  @unattended ~w(page_leave page_exit page_hidden client_error)
+
+  @doc """
+  The names that are not a visitor doing something, so do not count as a
+  visit: `"page_shown"` is one coming back to the page, and `"no_connect"`
+  is a page they opened.
+  """
+  def unattended, do: @unattended
 
   def changeset(event, attrs) do
     event

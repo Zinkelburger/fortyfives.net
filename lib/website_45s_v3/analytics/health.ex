@@ -11,6 +11,16 @@ defmodule Website45sV3.Analytics.Health do
     human seated at a table whose page never connected to it. Bots play
     those seats, so the other players had a partner who never moved. Each
     one is worth a look at the logs around that game's start.
+  * who played — a game counts as finished when it reached the final
+    scores, also when a bot played a human's seat to get there (a turn
+    that ran out, a closed page). *Bot played*: finished games where a
+    bot made half or more of a human seat's moves. *First-turn timeouts*:
+    seats whose page was open when their first turn of the game ran out
+    before they had made a move, and how many of those never made one.
+  * capacity — the most games running at once in the period, and the most
+    people seated in them, from when each logged game started and ended,
+    beside the limits a new game is refused over (`GameSupervisor`). A
+    game still running is not in the log yet: `now` counts those.
   * queue — joins, and departures by reason ("disconnect" includes tabs
     the queue dropped because they closed without leaving).
   * private — lobbies created, the games they started and how those ended,
@@ -32,7 +42,11 @@ defmodule Website45sV3.Analytics.Health do
   alias Website45sV3.Analytics.SiteEvent
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
+  alias Website45sV3.Game.GameSupervisor
   alias Website45sV3.Repo
+
+  # A seat's own events that are moves; `"b"` says a bot made it.
+  @moves ~w(bid discard play)
 
   @doc """
   The summary as a map. Options: `days:` (default 1), `now:`.
@@ -47,6 +61,7 @@ defmodule Website45sV3.Analytics.Health do
       since: NaiveDateTime.truncate(since, :second),
       visitors: visitors(since),
       games: games(since),
+      capacity: capacity(since),
       queue: queue(since),
       private: private(since),
       accounts: accounts(since)
@@ -61,6 +76,7 @@ defmodule Website45sV3.Analytics.Health do
   @doc false
   def format(report) do
     %{games: games, queue: queue, private: private, accounts: accounts} = report
+    capacity = report.capacity
 
     no_shows =
       case games.no_show_games do
@@ -73,6 +89,8 @@ defmodule Website45sV3.Analytics.Health do
       visitors: #{report.visitors}
       games: #{games.total} (finished #{games.finished}, abandoned #{games.abandoned}, crashed #{games.crash})
       no-show seats: #{games.no_show_seats} of #{games.human_seats} human seats#{no_shows}
+      who played: a bot made half or more of a human's moves in #{games.bot_played} of #{games.finished} finished; first-turn timeouts #{games.first_turn_timeouts} (#{games.first_turn_never_played} never played)
+      capacity: at most #{capacity.peak_games} game(s) and #{capacity.peak_seated} seated at once (limits #{capacity.max_games} and #{capacity.max_seated}); now #{capacity.now} game(s)
       queue: #{queue.joins} joins, departures: #{departures(queue.departures)}
       private: #{private.lobbies} lobbies, #{private.games} games (finished #{private.finished}, abandoned #{private.abandoned}, #{private.multi_human} with 2+ humans), refused: #{departures(private.refused)}
       accounts: #{accounts.signups} sign-ups (#{accounts.google_signups} Google), #{accounts.confirmed} confirmed by email, #{accounts.sign_ins} sign-ins still active
@@ -87,9 +105,14 @@ defmodule Website45sV3.Analytics.Health do
     |> Enum.map_join(", ", fn {reason, n} -> "#{reason} #{n}" end)
   end
 
+  # People who did something: not a page that closed or went to the
+  # background by itself (`SiteEvent.unattended/0`).
   defp visitors(since) do
     Repo.one(
-      from(e in SiteEvent, where: e.inserted_at >= ^since, select: count(e.visitor_id, :distinct))
+      from(e in SiteEvent,
+        where: e.inserted_at >= ^since and e.name not in ^SiteEvent.unattended(),
+        select: count(e.visitor_id, :distinct)
+      )
     )
   end
 
@@ -103,6 +126,14 @@ defmodule Website45sV3.Analytics.Health do
 
     seats = Enum.flat_map(logs, &human_seats/1)
     no_shows = Enum.reject(seats, & &1.connected)
+    timed_out = Enum.filter(seats, & &1.first_turn_timeout)
+
+    bot_played =
+      seats
+      |> Enum.filter(
+        &(&1.ended == "finished" and &1.bot_moves > 0 and &1.bot_moves >= &1.own_moves)
+      )
+      |> Enum.uniq_by(& &1.game_name)
 
     %{
       total: length(logs),
@@ -111,28 +142,109 @@ defmodule Website45sV3.Analytics.Health do
       crash: Enum.count(logs, &(&1.ended == "crash")),
       human_seats: length(seats),
       no_show_seats: length(no_shows),
-      no_show_games: no_shows |> Enum.map(& &1.game_name) |> Enum.uniq() |> Enum.take(10)
+      no_show_games: no_shows |> Enum.map(& &1.game_name) |> Enum.uniq() |> Enum.take(10),
+      bot_played: length(bot_played),
+      first_turn_timeouts: length(timed_out),
+      first_turn_never_played: Enum.count(timed_out, &(&1.own_moves == 0))
     }
+  end
+
+  # Each logged game ran from `duration_ms` before its row was written (when
+  # its process ended) to then. A game that started before the period and
+  # ended in it counts for the time it overlaps.
+  defp capacity(since) do
+    games =
+      from(g in GameLog,
+        where: g.inserted_at >= ^since and not is_nil(g.duration_ms),
+        select: {g.inserted_at, g.duration_ms, g.human_count}
+      )
+      |> Repo.all()
+
+    {peak_games, peak_seated} = peaks(games)
+
+    %{
+      peak_games: peak_games,
+      peak_seated: peak_seated,
+      now: GameSupervisor.game_count(),
+      max_games: GameSupervisor.max_games(),
+      max_seated: GameSupervisor.max_players()
+    }
+  end
+
+  @doc false
+  # The most games open at once and the most people seated at once, from
+  # `{ended_at, duration_ms, human_count}` rows. A game that ends as another
+  # starts is not counted with it.
+  def peaks(games) do
+    games
+    |> Enum.flat_map(fn {ended_at, duration_ms, humans} ->
+      humans = humans || 0
+      started_at = NaiveDateTime.add(ended_at, -duration_ms, :millisecond)
+      [{started_at, 1, 1, humans}, {ended_at, 0, -1, -humans}]
+    end)
+    |> Enum.sort_by(fn {at, order, _games, _seated} ->
+      {NaiveDateTime.to_gregorian_seconds(at), order}
+    end)
+    |> Enum.reduce({0, 0, 0, 0}, fn {_at, _order, games, seated}, {g, s, peak_g, peak_s} ->
+      {g + games, s + seated, max(peak_g, g + games), max(peak_s, s + seated)}
+    end)
+    |> then(fn {_g, _s, peak_games, peak_seated} -> {peak_games, peak_seated} end)
   end
 
   # A seat connected if the game logged a join for it. Logs whose events were
   # pruned or cannot be read say nothing either way.
-  defp human_seats(%{game_name: game_name, events: events}) do
+  defp human_seats(%{events: events} = log) do
     case GameEvents.decode(events) do
       {:ok, document} ->
-        joined =
-          for %{"e" => "join", "p" => seat} <- document["events"] || [],
-              into: MapSet.new(),
-              do: seat
+        events = document["events"] || []
 
-        for %{"bot" => false, "seat" => seat} <- document["players"] || [] do
-          %{game_name: game_name, connected: MapSet.member?(joined, seat)}
-        end
+        for %{"bot" => false, "seat" => seat} <- document["players"] || [],
+            do: seat(log, events, seat)
 
       _ ->
         []
     end
   end
+
+  defp seat(log, events, seat) do
+    own = Enum.filter(events, &(&1["p"] == seat))
+    moves = Enum.filter(own, &(&1["e"] in @moves))
+
+    %{
+      game_name: log.game_name,
+      ended: log.ended,
+      connected: Enum.any?(own, &(&1["e"] == "join")),
+      own_moves: Enum.count(moves, &(&1["b"] == false)),
+      bot_moves: Enum.count(moves, &(&1["b"] == true)),
+      first_turn_timeout: first_turn_timeout?(events, seat)
+    }
+  end
+
+  # The seat's turn ran out before the player had made a move in this game,
+  # with their page open at that moment: "idle" (a bot takes over) or, for
+  # a player alone with bots, a "pause" with `idle` (the game waits). A page
+  # that had already closed is someone who left, not someone the clock beat.
+  defp first_turn_timeout?(events, seat) do
+    before_first_move =
+      events
+      |> Enum.filter(&(&1["p"] == seat))
+      |> Enum.take_while(&(not (&1["e"] in @moves and &1["b"] == false)))
+
+    case Enum.split_while(before_first_move, &(not ran_out?(&1))) do
+      {_before, []} ->
+        false
+
+      {before, _ran_out} ->
+        before |> Enum.filter(&(&1["e"] in ~w(join leave))) |> List.last() |> joined?()
+    end
+  end
+
+  defp ran_out?(%{"e" => "idle"}), do: true
+  defp ran_out?(%{"e" => "pause", "idle" => true}), do: true
+  defp ran_out?(_event), do: false
+
+  defp joined?(%{"e" => "join"}), do: true
+  defp joined?(_last), do: false
 
   defp queue(since) do
     events =

@@ -112,6 +112,7 @@ defmodule Website45sV3Web.Router do
       on_mount: [
         {Website45sV3Web.UserAuth, :redirect_if_user_is_authenticated},
         {Website45sV3Web.SiteTracking, :default},
+        {Website45sV3Web.ClientEvents, :default},
         {Website45sV3Web.SlotRouting, :default}
       ] do
       live "/users/register", UserRegistrationLive, :new
@@ -130,6 +131,7 @@ defmodule Website45sV3Web.Router do
       on_mount: [
         {Website45sV3Web.UserAuth, :ensure_authenticated},
         {Website45sV3Web.SiteTracking, :default},
+        {Website45sV3Web.ClientEvents, :default},
         {Website45sV3Web.SlotRouting, :default}
       ] do
       live "/users/settings", UserSettingsLive, :edit
@@ -149,6 +151,7 @@ defmodule Website45sV3Web.Router do
         {Website45sV3Web.UserAuth, :mount_current_user},
         {Website45sV3Web.UserAuth, :offer_username},
         {Website45sV3Web.SiteTracking, :default},
+        {Website45sV3Web.ClientEvents, :default},
         {Website45sV3Web.SlotRouting, :default}
       ],
       root_layout: {Website45sV3Web.Layouts, :root} do
@@ -163,6 +166,7 @@ defmodule Website45sV3Web.Router do
       on_mount: [
         {Website45sV3Web.UserAuth, :mount_current_user},
         {Website45sV3Web.SiteTracking, :default},
+        {Website45sV3Web.ClientEvents, :default},
         {Website45sV3Web.SlotRouting, :default}
       ],
       root_layout: {Website45sV3Web.Layouts, :game_root} do
@@ -194,6 +198,7 @@ defmodule Website45sV3Web.Router do
       on_mount: [
         {Website45sV3Web.UserAuth, :mount_current_user},
         {Website45sV3Web.SiteTracking, :default},
+        {Website45sV3Web.ClientEvents, :default},
         {Website45sV3Web.SlotRouting, :default}
       ] do
       live "/users/confirm/:token", UserConfirmationLive, :edit

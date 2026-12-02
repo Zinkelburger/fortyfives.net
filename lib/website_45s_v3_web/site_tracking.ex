@@ -170,6 +170,8 @@ defmodule Website45sV3Web.SiteTracking do
       # How the page was reached is true of the socket's first page only.
       arrival = if context.last_route, do: %{}, else: context.arrival
       track(socket, "page_view", %{path: route, data: arrival})
+      # Its "page_leave" follows when the page closes.
+      Website45sV3Web.PageLeaves.watch(context, route)
 
       {:cont, Phoenix.Component.assign(socket, :site_tracking, %{context | last_route: route})}
     else

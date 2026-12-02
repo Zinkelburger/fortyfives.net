@@ -46,6 +46,10 @@ config :website_45s_v3, :turnstile_site_key, nil
 config :website_45s_v3, Website45sV3.Accounts.TokenSweeper, initial_delay_ms: :timer.hours(1)
 config :website_45s_v3, Website45sV3.Analytics.Pruner, initial_delay_ms: :timer.hours(1)
 
+# A page's leave is written when its LiveView is gone, which for most tests
+# is after the test is over: page_leaves_test.exs turns it on for itself.
+config :website_45s_v3, Website45sV3Web.PageLeaves, enabled: false
+
 # Tests that need an admin set the list themselves.
 config :website_45s_v3, :admin_user_ids, []
 

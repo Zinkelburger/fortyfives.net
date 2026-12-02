@@ -10,6 +10,7 @@ import {LiveSocket} from "phoenix_live_view"
 import topbar from "../vendor/topbar"
 import {record} from "../vendor/rrweb-record"
 import {CardSelection} from "./card_selection.mjs"
+import {createClientErrors} from "./client_errors.mjs"
 import {CardMotion, cardMotionPatches} from "./card_motion.mjs"
 import {Deal, dealPatches} from "./deal.mjs"
 import {TurnClock} from "./turn_clock.mjs"
@@ -128,6 +129,8 @@ Hooks.AutoDismissFlash = {
 Hooks.ScoringCountdown = ScoringCountdown
 Hooks.PauseClock = PauseClock
 Hooks.RulesNav = RulesNav
+// Listens from the start; the hook is in the app layout, on every page.
+Hooks.ClientErrors = createClientErrors().hook
 Hooks.HandReplay = HandReplay
 Hooks.KeepDeal = KeepDeal
 

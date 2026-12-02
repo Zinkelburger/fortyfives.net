@@ -26,6 +26,8 @@ defmodule Website45sV3.Application do
       # Start Finch
       {Finch, name: Website45sV3.Finch},
       Website45sV3.Security.RateLimiter,
+      # Records when a visitor's page closes (site analytics)
+      Website45sV3Web.PageLeaves,
       Website45sV3.Turnstile.Outcomes,
       Website45sV3.AuthHealth,
       # Game processes must be up before the Endpoint accepts requests: the

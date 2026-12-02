@@ -90,6 +90,33 @@ defmodule Website45sV3.Game.NetworkSeatsTest do
       assert NetworkSeats.claim(second, ip) == :ok
     end
 
+    test "a refused join gives up only the place its claim made" do
+      configure(max: 1)
+      ip = address()
+      me = unique("ns_user_")
+      on_exit(fn -> NetworkSeats.release(me) end)
+
+      assert NetworkSeats.claim(me, ip) == :ok
+      NetworkSeats.refused(me)
+      assert NetworkSeats.held(ip) == 0
+    end
+
+    test "a refused second join keeps the place the player already held" do
+      configure(max: 1)
+      ip = address()
+      me = unique("ns_user_")
+      other = unique("ns_user_")
+      on_exit(fn -> Enum.each([me, other], &NetworkSeats.release/1) end)
+
+      # In the queue, then a create that is refused.
+      assert NetworkSeats.claim(me, ip) == :ok
+      assert NetworkSeats.claim(me, ip) == :ok
+      NetworkSeats.refused(me)
+
+      assert NetworkSeats.held(ip) == 1
+      assert {:error, {:network_limit, 1}} = NetworkSeats.claim(other, ip)
+    end
+
     test "other networks are not counted" do
       configure(max: 1)
       [:ok] = claim_many(address(), 1)

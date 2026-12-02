@@ -520,11 +520,11 @@ defmodule Website45sV3Web.QueueLive do
             {:noreply, join_refused(socket, reason)}
 
           {:error, :server_full} ->
-            NetworkSeats.release(user_id)
+            NetworkSeats.refused(user_id)
             {:noreply, join_refused(socket, :server_full)}
 
           _refused ->
-            NetworkSeats.release(user_id)
+            NetworkSeats.refused(user_id)
             {:noreply, refresh_table(socket)}
         end
     end
@@ -705,7 +705,7 @@ defmodule Website45sV3Web.QueueLive do
          socket |> track_refused("create", :network_limit) |> assign(network_limit: limit)}
 
       {:error, reason} ->
-        NetworkSeats.release(user_id)
+        NetworkSeats.refused(user_id)
 
         {:noreply,
          socket |> track_refused("create", reason) |> put_flash(:error, create_error(reason))}
@@ -1077,7 +1077,7 @@ defmodule Website45sV3Web.QueueLive do
         join_refused(socket, reason)
 
       {:error, reason} ->
-        NetworkSeats.release(user_id)
+        NetworkSeats.refused(user_id)
         join_refused(socket, reason)
     end
   end

@@ -74,9 +74,28 @@ defmodule Website45sV3.Game.NetworkSeats do
     :exit, _ -> :ok
   end
 
-  @doc "Gives up a place that was claimed and not sat in (the join was refused, the player left)."
+  @doc "Gives up the player's place: they left the queue or lobby, and are in no game."
   def release(user_id) do
     if ActiveGames.find_game(user_id) == nil, do: :ets.delete(@table, user_id)
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
+  Undoes the last `claim/2` after the join or create it was for was refused:
+  the place the player held before it (waiting in a queue or a lobby) is put
+  back as it was, and a place that claim made is given up.
+  """
+  def refused(user_id) do
+    case :ets.lookup(@table, user_id) do
+      [{^user_id, _network, _at, {network, at}}] ->
+        :ets.insert(@table, {user_id, network, at, nil})
+
+      _ ->
+        release(user_id)
+    end
+
     :ok
   rescue
     ArgumentError -> :ok
@@ -124,7 +143,14 @@ defmodule Website45sV3.Game.NetworkSeats do
     if length(others) >= limit do
       {:reply, {:error, {:network_limit, limit}}, state}
     else
-      :ets.insert(@table, {user_id, network, now})
+      # The place held before, for `refused/1` to put back.
+      before =
+        case :ets.lookup(@table, user_id) do
+          [{^user_id, network, at, _}] -> {network, at}
+          [] -> nil
+        end
+
+      :ets.insert(@table, {user_id, network, now, before})
       {:reply, :ok, state}
     end
   end
@@ -133,7 +159,7 @@ defmodule Website45sV3.Game.NetworkSeats do
   def handle_info(:sweep, state) do
     now = now()
 
-    for {user_id, _network, at} <- :ets.tab2list(@table),
+    for {user_id, _network, at, _before} <- :ets.tab2list(@table),
         now - at >= @keep_ms and ActiveGames.find_game(user_id) == nil,
         do: :ets.delete(@table, user_id)
 
@@ -144,7 +170,7 @@ defmodule Website45sV3.Game.NetworkSeats do
   def handle_info(_msg, state), do: {:noreply, state}
 
   defp holders(network, now) do
-    for {user_id, _network, at} <- :ets.match_object(@table, {:_, network, :_}),
+    for {user_id, _network, at, _before} <- :ets.match_object(@table, {:_, network, :_, :_}),
         holds?(user_id, at, now),
         do: user_id
   end

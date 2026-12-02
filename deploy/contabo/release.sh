@@ -124,9 +124,12 @@ ci_wait() { # <sha>: waits for the push/PR workflows on this commit, fails if an
   start=$(date +%s)
   say "Waiting for CI on ${sha:0:7}"
   while :; do
-    rows=$(gh run list --commit "$sha" --limit 50 \
-      --json databaseId,workflowName,status,conclusion,event,createdAt -q '
-        [.[] | select(.event == "push" or .event == "pull_request")
+    # The newest runs, matched by commit here: GitHub's own head_sha (and
+    # branch) filter has lagged by hours and found nothing (2026-12-02).
+    rows=$(gh run list --limit 100 \
+      --json databaseId,workflowName,status,conclusion,event,createdAt,headSha -q '
+        [.[] | select(.headSha == "'"$sha"'")
+             | select(.event == "push" or .event == "pull_request")
              | select(.workflowName | test("Build and Push") | not)]
         | group_by(.workflowName) | map(max_by(.createdAt)) | .[]
         | "\(.databaseId)\t\(.status)\t\(.conclusion)\t\(.workflowName)"')

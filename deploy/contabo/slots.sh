@@ -138,10 +138,9 @@ cmd_start() {
     sleep 2
   done
   echo "$idle answers /healthz after $(( $(date +%s) - start )) s"
-  # nginx looks a slot's address up every 10 s. A reload does it at once for
-  # a slot it had no address for, but keeps the old address of one that
-  # stopped less than 10 s ago, so wait until nginx reaches the new container.
-  reload_nginx
+  # nginx looks a slot's address up when a request asks for the slot and
+  # keeps it for 10 s, so it can still hold the address of a container that
+  # stopped a moment ago: wait until it reaches the new one.
   start=$(date +%s)
   until through_nginx "$idle"; do
     [ $(( $(date +%s) - start )) -lt 60 ] || fail_start "$idle" "nginx did not reach $idle within 60 s"

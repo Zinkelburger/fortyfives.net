@@ -21,6 +21,8 @@ import time
 from playwright.sync_api import sync_playwright
 
 SITE = "https://fortyfives.net"
+# A seated player has the Leave button; the page has no line of text for it.
+SEATED = 'id="leave-queue-button"'
 
 failures = []
 
@@ -138,7 +140,7 @@ class Rehearsal:
             seen["slot"] = self.slot(page)
             ok = seen["text"] and (cards is None or seen["cards"] == cards) and seen["slot"] == slot
             return True if ok else seen
-        detail = ", ".join(x for x in [text, cards is not None and f"{cards} at the table"] if x)
+        detail = ", ".join(x for x in [text and "seated", cards is not None and f"{cards} at the table"] if x)
         eventually(there, f"{label}: reloaded onto {slot} at {path}" + (f" ({detail})" if detail else ""))
 
     # --- rounds ------------------------------------------------------------
@@ -164,7 +166,7 @@ class Rehearsal:
         game.click("#create-private-button")
         game.wait_for_url("**/play/private/**")
         self.connected(game)
-        eventually(lambda: "You are in the game lobby" in game.content(), "creator seated on creating the table")
+        eventually(lambda: SEATED in game.content(), "creator seated on creating the table")
         for n in (2, 3):
             self.add_bot(game, n)
         game.click("#add-bot-button")
@@ -175,7 +177,7 @@ class Rehearsal:
 
         queue = self.open(browser, "/play")
         queue.click("#join-queue-button")
-        eventually(lambda: "You are in the queue" in queue.content(), "public queue joined")
+        eventually(lambda: SEATED in queue.content(), "public queue joined")
         self.add_bot(queue, 2)
 
         lobby = self.open(browser, "/play?tab=private")
@@ -183,7 +185,7 @@ class Rehearsal:
         lobby.wait_for_url("**/play/private/**")
         self.connected(lobby)
         lobby_path = lobby.url[len(SITE):]
-        eventually(lambda: "You are in the game lobby" in lobby.content(), "creator seated on creating the table")
+        eventually(lambda: SEATED in lobby.content(), "creator seated on creating the table")
         self.add_bot(lobby, 2)
 
         home = self.open(browser, "/")
@@ -197,8 +199,8 @@ class Rehearsal:
         self.slots("switch")
 
         self.lands(home, "green", "/", label="home")
-        self.lands(queue, "green", "/play", "You are in the queue", 2, label="queue")
-        self.lands(lobby, "green", lobby_path, "You are in the game lobby", 2, label="lobby")
+        self.lands(queue, "green", "/play", SEATED, 2, label="queue")
+        self.lands(lobby, "green", lobby_path, SEATED, 2, label="lobby")
         check(not self.reloaded(game) and self.slot(game) == "blue", "game: not reloaded, still on blue")
         game.reload()
         game.wait_for_selector("#game-container", timeout=20000)
@@ -225,7 +227,7 @@ class Rehearsal:
         check("live=green draining=-" in out and "blue: stopped" in out, "green live, blue stopped")
         for name, page in [("queue", queue), ("lobby", lobby)]:
             check(self.slot(page) == "green", f"{name} still on green after blue stopped")
-        check("You are in the queue" in queue.content(), "queue: still seated after blue stopped")
+        check(SEATED in queue.content(), "queue: still seated after blue stopped")
         for page in (game, queue, lobby, home, newcomer):
             page.context.close()
 
@@ -234,7 +236,7 @@ class Rehearsal:
         home = self.open(browser, "/")
         queue = self.open(browser, "/play")
         queue.click("#join-queue-button")
-        eventually(lambda: "You are in the queue" in queue.content(), "public queue joined on green")
+        eventually(lambda: SEATED in queue.content(), "public queue joined on green")
         for page in (home, queue):
             self.mark(page)
 
@@ -243,13 +245,13 @@ class Rehearsal:
         check(self.slot_by_header("blue"), "X-FF-Slot: blue reaches the restarted slot before the switch")
         self.slots("switch")
         self.lands(home, "blue", "/", label="home")
-        self.lands(queue, "blue", "/play", "You are in the queue", label="queue")
+        self.lands(queue, "blue", "/play", SEATED, label="queue")
 
         for page in (home, queue):
             self.mark(page)
         self.slots("switch")  # the rollback
         self.lands(home, "green", "/", label="home after the rollback")
-        self.lands(queue, "green", "/play", "You are in the queue", label="queue after the rollback")
+        self.lands(queue, "green", "/play", SEATED, label="queue after the rollback")
         self.slots("retire")
         out = self.slots("state")
         check("live=green draining=-" in out and "blue: stopped" in out, "green live, blue stopped")

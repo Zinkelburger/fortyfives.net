@@ -57,7 +57,7 @@ defmodule Website45sV3Web.RulesGuide do
     {"What if both teams reach 120 in the same hand?", "The bidding team wins."},
     {"Is there a joker?", "No. The deck is 52 cards."},
     {"If no one plays a trump in all 5 tricks, who has the high card?",
-     "No one. The high card is the highest trump, so nobody gets the 5 and the hand is worth 25. If you disagree, say so on GitHub. We can be convinced 🙂"}
+     "No one. The high card is the highest trump, so nobody gets the 5 and the hand is worth 25."}
   ]
 
   @doc """

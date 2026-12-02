@@ -59,10 +59,8 @@ defmodule Website45sV3.Game.GameController do
     # How long a paused game waits for its player (see `pause/2`), at most:
     # less on a busy server (`pause_limit/0`).
     pause_timeout: 1_800_000,
-    # How often a paused game looks at the limit again, and the least time
-    # it is left when the limit has dropped under it.
-    pause_check: 30_000,
-    pause_notice: 60_000
+    # How often a paused game looks at the limit again.
+    pause_check: 30_000
   }
 
   # How long a pause may last, by how full the server is. A paused game
@@ -85,8 +83,8 @@ defmodule Website45sV3.Game.GameController do
   @doc """
   How long a game paused now may stay paused, in milliseconds: `:pause_timeout`
   (30 minutes) while fewer than half the server's seats are taken, 15 minutes
-  under three quarters, 5 minutes after that. A game already paused is held
-  to a limit that drops (see `pause_check/1`).
+  under three quarters, 5 minutes after that. A game already paused has
+  what is left of its pause cut to a limit that drops (see `pause_check/1`).
   """
   def pause_limit, do: pause_limit(ActiveGames.seated_count(), GameSupervisor.max_players())
 
@@ -1040,7 +1038,6 @@ defmodule Website45sV3.Game.GameController do
 
     pause = %{
       by: by,
-      started: now,
       limit: limit,
       deadline: now + limit,
       timer: {Process.send_after(self(), {:pause_timeout, token}, limit), token},
@@ -1055,10 +1052,10 @@ defmodule Website45sV3.Game.GameController do
   end
 
   # A game that has sat paused is held to the limit as it is now. When the
-  # server has filled since and the limit is lower, the pause ends that
-  # long after it began, but not sooner than `:pause_notice` from now, so
-  # a player looking at the table sees the clock and can still resume. A
-  # limit that rises again does not give the time back.
+  # server has filled since and the limit is lower, what the pause has left
+  # is cut to the new limit, counted from now: 20 minutes left become 15
+  # when the limit drops to 15, and 10 minutes left stay 10. A limit that
+  # rises again does not give the time back.
   defp pause_check(%{pause: pause} = state) do
     {_ref, token} = pause.timer
     check = Process.send_after(self(), {:pause_check, token}, timing(:pause_check))
@@ -1066,7 +1063,7 @@ defmodule Website45sV3.Game.GameController do
 
     if limit < pause.limit do
       now = now_ms()
-      deadline = min(pause.deadline, max(pause.started + limit, now + timing(:pause_notice)))
+      deadline = min(pause.deadline, now + limit)
       {ref, _token} = pause.timer
       Process.cancel_timer(ref)
       timer = {Process.send_after(self(), {:pause_timeout, token}, max(deadline - now, 0)), token}

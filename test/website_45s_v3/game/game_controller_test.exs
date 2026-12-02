@@ -1216,22 +1216,28 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert %{paused: true, pause_limit: nil} = solo_view(pid, human)
     end
 
-    test "a game already paused is held to the limit when the server fills" do
-      override_timings(pause_check: 20, pause_notice: 60_000)
+    test "a paused game's time left is cut to the new limit when the server fills" do
+      override_timings(pause_check: 20)
       {pid, game, human} = start_solo_game()
       join_presence(pid, [human])
-      started = System.system_time(:millisecond)
       :ok = GameController.pause(game, human)
       assert solo_view(pid, human).pause_limit == nil
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{human}")
 
+      # Twenty of its thirty minutes left when the server fills.
+      before = System.system_time(:millisecond)
+
+      :sys.replace_state(pid, fn state ->
+        put_in(state.pause.deadline, before + 1_200_000)
+      end)
+
       Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
       on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
 
-      # The table's pages are told, not only the next one to ask.
+      # Five minutes from now, and the table's pages are told.
       assert_receive {:update_state, %{paused: true, pause_limit: 300_000} = view}, 1_000
       now = System.system_time(:millisecond)
-      assert view.pause_deadline in (started + 300_000)..(now + 300_000)
+      assert view.pause_deadline in (before + 300_000)..(now + 300_000)
 
       # The server emptying again does not give the time back.
       Application.delete_env(:website_45s_v3, :max_seated_players)
@@ -1239,22 +1245,38 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert solo_view(pid, human).pause_deadline == view.pause_deadline
     end
 
-    test "a pause already past the new limit ends after the notice, not at once" do
-      override_timings(pause_check: 20, pause_notice: 150)
+    test "a paused game with less left than the new limit keeps what it has" do
+      override_timings(pause_check: 20)
       {pid, game, human} = start_solo_game()
-      Process.unlink(pid)
-      ref = Process.monitor(pid)
+      join_presence(pid, [human])
       :ok = GameController.pause(game, human)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{human}")
 
-      # Paused ten minutes ago.
-      :sys.replace_state(pid, fn state ->
-        update_in(state.pause.started, &(&1 - 600_000))
-      end)
+      # Two minutes left.
+      deadline = System.system_time(:millisecond) + 120_000
+      :sys.replace_state(pid, fn state -> put_in(state.pause.deadline, deadline) end)
 
       Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
       on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
 
-      refute_receive {:DOWN, ^ref, _, _, _}, 100
+      assert_receive {:update_state, %{pause_limit: 300_000, pause_deadline: ^deadline}}, 1_000
+    end
+
+    test "the pause ends when the cut time runs out" do
+      override_timings(pause_check: 20, pause_timeout: 150)
+      {pid, game, human} = start_solo_game()
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+
+      # A quiet server's pause, here 150 ms; the game is told it has hours.
+      :ok = GameController.pause(game, human)
+
+      :sys.replace_state(pid, fn state ->
+        state = put_in(state.pause.limit, 3_600_000)
+        put_in(state.pause.deadline, System.system_time(:millisecond) + 3_600_000)
+      end)
+
+      refute_receive {:DOWN, ^ref, _, _, _}, 50
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
     end
 

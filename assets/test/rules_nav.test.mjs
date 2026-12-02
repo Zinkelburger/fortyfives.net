@@ -206,3 +206,22 @@ test('a tap on a contents link and on Print are reported', t => {
     ['rules_print', {}],
   ])
 })
+
+test('the first jump within the page lays the whole page out, once', t => {
+  const {hook, listeners} = tracked(t, {tops: [400, 1200, 3000], barTop: 100})
+  const classes = new Set()
+  globalThis.document.documentElement.classList = {
+    contains: name => classes.has(name), add: name => classes.add(name), remove: name => classes.delete(name),
+  }
+  let layouts = 0
+  Object.defineProperty(hook.el, 'offsetHeight', {get: () => ++layouts, configurable: true})
+  const anchor = {closest: selector => selector === 'a[href^="#"]' ? {} : null}
+  listeners.click({target: {closest: () => null}})
+  assert.equal(classes.has('learn-laid-out'), false)
+  listeners.click({target: anchor})
+  listeners.click({target: anchor})
+  assert.equal(classes.has('learn-laid-out'), true)
+  assert.equal(layouts, 1)
+  hook.destroyed()
+  assert.equal(classes.has('learn-laid-out'), false)
+})

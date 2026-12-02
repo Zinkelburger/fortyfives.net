@@ -214,14 +214,6 @@ defmodule Website45sV3Web.RulesGuide do
           "Spades were led. Normally you would have to follow with a spade. But the Jack is higher than the 6, so you can choose to renege: you can keep the Jack and play the King or the 9."
       },
       %{
-        led: card(6, :spades),
-        hand: [card(11, :spades), card(7, :spades), card(13, :diamonds)],
-        may_play: [card(11, :spades), card(7, :spades)],
-        verdict: "Play a trump",
-        says:
-          "The Jack can renege, but the 7 cannot. You can keep the Jack and play the 7, or play the Jack."
-      },
-      %{
         led: card(5, :spades),
         hand: [card(11, :spades), card(13, :diamonds), card(9, :hearts)],
         may_play: [card(11, :spades)],

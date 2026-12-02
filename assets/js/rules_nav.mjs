@@ -15,6 +15,8 @@ const READING_LINE = 24
 // How long the reader stays on a section before it counts as read to:
 // scrolling past does not.
 const DWELL_MS = 1500
+// On <html> once the whole page has been laid out (see layOut).
+const LAID_OUT = 'learn-laid-out'
 
 // The index of the section being read: the last whose top has reached the
 // reading line, or the first while none has.
@@ -44,6 +46,7 @@ export const RulesNav = {
       this.frame = requestAnimationFrame(() => { this.frame = null; this.update() })
     }
     this.onClick = event => {
+      if (event.target.closest?.('a[href^="#"]')) this.layOut()
       if (event.target.closest?.('[data-print]')) {
         this.track('rules_print', {})
         return window.print()
@@ -71,12 +74,25 @@ export const RulesNav = {
   },
 
   destroyed() {
+    document.documentElement.classList?.remove(LAID_OUT)
     window.removeEventListener('scroll', this.onScroll)
     window.removeEventListener('resize', this.onScroll)
     document.removeEventListener('click', this.onClick)
     document.removeEventListener('keydown', this.onKey)
     if (this.frame) cancelAnimationFrame(this.frame)
     clearTimeout(this.dwell)
+  },
+
+  // Parts away from the window are not laid out until the reader nears
+  // them (content-visibility in app.css), so until then their heights are
+  // guesses, and a smooth jump aimed with guesses lands off target. Before
+  // the first jump the whole page is laid out once; from then on every
+  // height is real. The mark goes on <html>, which LiveView never patches.
+  layOut() {
+    const root = document.documentElement
+    if (!root.classList || root.classList.contains(LAID_OUT)) return
+    root.classList.add(LAID_OUT)
+    void this.el.offsetHeight
   },
 
   track(name, data) {

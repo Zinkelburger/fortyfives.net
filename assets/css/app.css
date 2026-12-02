@@ -765,6 +765,45 @@ input[type='checkbox'], input[type='radio'] {
         border-top: 1px solid var(--learn-line);
 }
 
+/* The browser lays out a part only as the reader nears it: the whole page
+   at once was most of the work of opening /rules on a phone. Until then a
+   part takes the height given here (its height on a phone); once laid out
+   it keeps its real one ("auto"). Nothing in these parts draws outside
+   them, so the paint containment this brings clips nothing. The first
+   part is on screen anyway; "How a hand works" is long, so its steps are
+   the units. A jump within the page lays the rest out first (RulesNav). */
+#cards,
+#hand > section,
+#example,
+#questions,
+#online {
+        content-visibility: auto;
+        contain-intrinsic-size: auto var(--learn-part-height);
+}
+
+#cards { --learn-part-height: 1400px; }
+#deal { --learn-part-height: 180px; }
+#bid { --learn-part-height: 1000px; }
+#keep { --learn-part-height: 900px; }
+#play { --learn-part-height: 3000px; }
+#score { --learn-part-height: 1700px; }
+#example { --learn-part-height: 1250px; }
+#questions { --learn-part-height: 1050px; }
+#online { --learn-part-height: 720px; }
+
+/* The containment also keeps a last child's bottom margin inside its part,
+   where it used to fold into the next part's top margin; without it the
+   gaps between parts stay as they were. (The last part has none after it.) */
+:is(#cards, #hand > section, #example, #questions) > :last-child,
+:is(#cards, #hand > section, #example, #questions) > :is(section, ul, ol, dl):last-child > :last-child {
+        margin-bottom: 0;
+}
+
+/* Before the first jump within the page, RulesNav lays every part out. */
+html.learn-laid-out #rules section {
+        content-visibility: visible;
+}
+
 .learn-page h2 {
         margin: 0 0 18px;
         font-size: 1.9rem;
@@ -2943,6 +2982,11 @@ input[type='checkbox'], input[type='radio'] {
 
         html:has(.learn-page) body {
                 background: #ffffff !important;
+        }
+
+        /* Every part is laid out for paper (over the ids that defer it). */
+        .learn-page section {
+                content-visibility: visible !important;
         }
 
         html:has(.learn-page) .site-header,

@@ -80,6 +80,7 @@ defmodule Website45sV3Web.QueueLive do
         queue_joined_at: nil,
         bot_hint: false,
         bot_hint_timer: nil,
+        server_full: false,
         private_id: nil,
         seating: [],
         table: nil,
@@ -160,7 +161,11 @@ defmodule Website45sV3Web.QueueLive do
     Presence.track(self(), "queue", user_id, %{display_name: display_name})
 
     socket
-    |> assign(in_queue: true, queue_joined_at: System.monotonic_time(:millisecond))
+    |> assign(
+      in_queue: true,
+      server_full: false,
+      queue_joined_at: System.monotonic_time(:millisecond)
+    )
     |> schedule_bot_hint()
   end
 
@@ -781,6 +786,11 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
+  # Their table is full and its game cannot start: the server is at its
+  # game cap (see `Matchmaking.start_game/2`). Sent after the join that
+  # filled the table, so it outlasts that join's reset.
+  def handle_info(:server_full, socket), do: {:noreply, assign(socket, server_full: true)}
+
   # The user's running game ended or crashed while they were on the lobby
   # page: retire the "game in progress" card.
   def handle_info({:game_end, game}, socket), do: {:noreply, game_over(socket, game)}
@@ -1029,7 +1039,11 @@ defmodule Website45sV3Web.QueueLive do
         end
 
         socket
-        |> assign(in_queue: true, queue_joined_at: System.monotonic_time(:millisecond))
+        |> assign(
+          in_queue: true,
+          server_full: false,
+          queue_joined_at: System.monotonic_time(:millisecond)
+        )
         |> read_players()
         |> read_seating()
         |> schedule_bot_hint()
@@ -1483,6 +1497,13 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
+  # Shown to a full table whose game is waiting for the game cap.
+  defp server_full(assigns) do
+    ~H"""
+    <p id="server-full" class="queue-status">Server full. Waiting for a table.</p>
+    """
+  end
+
   # Join / leave / bot controls shared by the public queue and private lobbies.
   attr :in_queue, :boolean, required: true
   attr :active_game, :any, required: true
@@ -1650,6 +1671,7 @@ defmodule Website45sV3Web.QueueLive do
         swap={@in_queue}
       />
 
+      <.server_full :if={@in_queue and @server_full} />
       <.queue_actions
         in_queue={@in_queue}
         active_game={@active_game}
@@ -1686,6 +1708,7 @@ defmodule Website45sV3Web.QueueLive do
 
         <.queue_seats seats={@queue_seats} user_id={@user_id} in_queue={@in_queue} />
 
+        <.server_full :if={@in_queue and @server_full} />
         <.queue_actions
           in_queue={@in_queue}
           active_game={@active_game}

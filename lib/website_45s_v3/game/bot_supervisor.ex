@@ -2,13 +2,16 @@ defmodule Website45sV3.Game.BotSupervisor do
   @moduledoc """
   Supervises `BotPlayerServer` processes, one per bot seat, started on demand
   and stopped when the bot's game ends. `RateLimiter.check_bot_spawn/1`
-  bounds bots per network; `@max_bots` is only a backstop against runaway
+  bounds bots per network; `max_bots/0` is only a backstop against runaway
   growth, enforced by the supervisor itself (`max_children`) so concurrent
   requests cannot race past it.
   """
   use DynamicSupervisor
 
-  @max_bots 300
+  alias Website45sV3.Game.GameSupervisor
+
+  # Bots still waiting in a lobby, on top of those playing.
+  @waiting_bots 100
 
   def start_link(_args) do
     DynamicSupervisor.start_link(__MODULE__, :ok, name: __MODULE__)
@@ -16,8 +19,15 @@ defmodule Website45sV3.Game.BotSupervisor do
 
   @impl true
   def init(:ok) do
-    DynamicSupervisor.init(strategy: :one_for_one, max_children: @max_bots)
+    DynamicSupervisor.init(strategy: :one_for_one, max_children: max_bots())
   end
+
+  @doc """
+  Room for three bots at every game the server allows (most games are one
+  person against three bots), so the game caps are what a busy server
+  runs into, not this. Read once, when the supervisor starts.
+  """
+  def max_bots, do: 3 * GameSupervisor.max_games() + @waiting_bots
 
   # `requester` is the session user_id that asked for the bot; it is stored
   # in the bot's presence metadata so the lobby can cap bots per requester,

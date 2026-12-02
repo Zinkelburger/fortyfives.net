@@ -67,7 +67,8 @@ defmodule Website45sV3.Game.Matchmaking do
   game, what the game before it hands over (see `GameController`).
   `replacing: true` marks that next game, which the game cap lets through
   (see `GameSupervisor`). `retry: true` marks a start tried again after the
-  game cap refused it, so the refusal is not logged as a warning again.
+  game cap refused it, so the refusal is not logged as a warning again. The
+  first refusal sends each player's `user:<id>` topic `:server_full`.
   """
   def start_game(players, opts \\ []) do
     game_name = create_unique_game_name()
@@ -95,16 +96,24 @@ defmodule Website45sV3.Game.Matchmaking do
       :ok
     else
       # A full queue or lobby tries again every second while the server is
-      # at its game cap: warned about once, not every second.
+      # at its game cap: warned about, and its players told, once, not every
+      # second.
       {:error, :too_many_games} ->
         level = if opts[:retry], do: :debug, else: :warning
         Logger.log(level, "Game #{game_name} not started: the server is at its game cap")
+        unless opts[:retry], do: tell_server_full(players)
         {:error, :too_many_games}
 
       {:error, reason} ->
         Logger.error("Failed to start game #{game_name}: #{inspect(reason)}")
         {:error, reason}
     end
+  end
+
+  # The lobby pages of a table that is full and still waiting say why.
+  defp tell_server_full(players) do
+    for {_name, user_id} <- players,
+        do: Phoenix.PubSub.broadcast(Website45sV3.PubSub, "user:#{user_id}", :server_full)
   end
 
   # Before anyone is redirected, so every seat's first view has it and the

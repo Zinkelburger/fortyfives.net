@@ -7,10 +7,23 @@ defmodule Website45sV3.Game.GameSupervisor do
   """
   use DynamicSupervisor
 
-  # Global cap on concurrent games, mirroring BotSupervisor's bot cap:
-  # scripted queue joins must not be able to spawn unbounded game processes.
-  # Overridable through the :max_concurrent_games application env.
-  @default_max_games 50
+  alias Website45sV3.Game.ActiveGames
+
+  # What a new game is refused over, so the games already running stay
+  # smooth however many people (or scripts) ask for one. A seated person
+  # is what costs: their page is redrawn on every move and their browser
+  # sends a recording batch every 10 s, which is a synced SQLite write. On
+  # the production box (4 vCPU, 8 GB; load test of 2026-12-02 against the
+  # deployed image) that came to about 4 ms of CPU a second and 0.1 writes
+  # a second per seated person, and 1.6 MB a game: 500 seated people is
+  # about half the CPU and a quarter of what the disk can sync.
+  #
+  # `:max_seated_players` is that limit. `:max_concurrent_games` only bounds
+  # the game processes themselves (a game nobody sits at any more, a table
+  # people joined after it started). Both are application env. The
+  # measurements and how to repeat them: docs/capacity.md.
+  @default_max_players 500
+  @default_max_games 500
 
   def start_link(_args) do
     DynamicSupervisor.start_link(__MODULE__, :ok, name: __MODULE__)
@@ -22,10 +35,9 @@ defmodule Website45sV3.Game.GameSupervisor do
   end
 
   # `replacing: true` is a private table's next game: the game that starts
-  # it stops as soon as it has, so the count does not grow and the cap does
-  # not apply.
+  # it stops as soon as it has, so nothing grows and the caps do not apply.
   def start_game(game_name, player_tuples, opts \\ []) do
-    if !opts[:replacing] and game_count() >= max_games() do
+    if !opts[:replacing] and full?(player_tuples) do
       {:error, :too_many_games}
     else
       DynamicSupervisor.start_child(
@@ -39,7 +51,17 @@ defmodule Website45sV3.Game.GameSupervisor do
     DynamicSupervisor.count_children(__MODULE__).active
   end
 
-  defp max_games do
+  def max_games do
     Application.get_env(:website_45s_v3, :max_concurrent_games, @default_max_games)
+  end
+
+  def max_players do
+    Application.get_env(:website_45s_v3, :max_seated_players, @default_max_players)
+  end
+
+  defp full?(player_tuples) do
+    people = Enum.count(player_tuples, fn {_name, id} -> not String.starts_with?(id, "bot_") end)
+
+    game_count() >= max_games() or ActiveGames.seated_count() + people > max_players()
   end
 end

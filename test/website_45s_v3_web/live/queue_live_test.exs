@@ -1224,6 +1224,57 @@ defmodule Website45sV3Web.QueueLiveTest do
     end
   end
 
+  describe "a full table at the game cap" do
+    setup do
+      previous = Application.get_env(:website_45s_v3, :max_concurrent_games)
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      Application.put_env(:website_45s_v3, :max_concurrent_games, 0)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:website_45s_v3, :max_concurrent_games, previous),
+          else: Application.delete_env(:website_45s_v3, :max_concurrent_games)
+      end)
+    end
+
+    test "the public queue says the server is full, until the player leaves", %{conn: conn} do
+      me = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play")
+      render_click(view, "join")
+      refute has_element?(view, "#server-full")
+
+      others = for n <- 1..3, do: {"P#{n}", unique("qlt_user_")}
+      for player <- others, do: :ok = QueueStarter.add_player(player)
+
+      assert render(view) =~ "Server full. Waiting for a table."
+
+      # Out of the queue, and back in a table that is not full.
+      for player <- others, do: QueueStarter.remove_player(player)
+      render_click(view, "leave")
+      refute has_element?(view, "#server-full")
+      render_click(view, "join")
+      refute has_element?(view, "#server-full")
+      render_click(view, "leave")
+    end
+
+    test "a private lobby says the server is full", %{conn: conn} do
+      me = unique("qlt_user_")
+      private_id = create_private_lobby(me)
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play/private/#{private_id}")
+      render_click(view, "join")
+      refute has_element?(view, "#server-full")
+
+      others = for n <- 1..3, do: {"P#{n}", unique("qlt_user_")}
+      for player <- others, do: :ok = PrivateQueueManager.add_player(private_id, player)
+
+      assert has_element?(view, "#server-full", "Server full. Waiting for a table.")
+
+      # Leaves no game behind when the start is retried.
+      for {_name, id} <- PrivateQueueManager.queue_players(private_id),
+          do: PrivateQueueManager.remove_player(private_id, id)
+    end
+  end
+
   describe "the link of a table that is playing" do
     # A table that started from lobby `private_id`: `owner` and three bots.
     defp start_table(owner) do

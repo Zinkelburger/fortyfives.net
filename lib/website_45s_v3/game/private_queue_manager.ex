@@ -48,7 +48,10 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # to absorb a double tap: a group whose game fell apart makes a new table
   # straight away, and the network limit bounds everything else.
   @create_cooldown_s 15
-  @default_max_queues 100
+  # Lobbies still filling. A lobby is only an entry in this process's
+  # state, so this is sized with the game caps (see `GameSupervisor`), not
+  # by what it costs.
+  @default_max_queues 500
   # How soon a full lobby whose game could not start (the server is at its
   # game cap) tries again.
   @retry_start_ms 1_000

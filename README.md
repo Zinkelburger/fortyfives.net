@@ -146,6 +146,9 @@ Do not commit `.env`. The database is intentionally not published on a host
 port. First-time setup (database volume, TLS certificate, backups, rollback)
 is documented in [docs/deploy.md](docs/deploy.md).
 
+How many players the production box carries, the caps that follow from it
+and the load test behind them are in [docs/capacity.md](docs/capacity.md).
+
 For local app-only access, `docker-compose.yml` binds the Phoenix port to
 `127.0.0.1`; place a TLS reverse proxy in front before exposing it publicly.
 

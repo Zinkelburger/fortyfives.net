@@ -37,6 +37,9 @@ defmodule Website45sV3.Game.ActiveGames do
     end
   end
 
+  @doc "How many people are seated in running games."
+  def seated_count, do: :ets.info(@table, :size)
+
   @doc """
   Frees a player's seat record in `game_name` (they abandoned the game). A
   record that points at another game by now is left alone.

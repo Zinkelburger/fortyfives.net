@@ -7,6 +7,12 @@ x-logging: &logging
     tag: '{{.Name}}'
 x-web: &web
   restart: unless-stopped
+  # Every open page holds a socket; Docker's default of 1024 open files
+  # would cap the whole site at about 1,000 visitors, games or not.
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 65536
   env_file:
   - .env
   volumes:

@@ -1516,6 +1516,56 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert_receive :table_closed
     end
 
+    test "a newcomer is refused a bot's seat when the server is full of people" do
+      {pid, _table_id, [{_, first}, {_, second} | _]} = start_linked_table()
+      Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
+      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
+
+      {_, late_id} = late = latecomer("Late")
+      assert {:error, :server_full} = GameController.take_seat(pid, 3, late)
+      assert ActiveGames.find_game(late_id) == nil
+      assert List.last(GameController.table(pid).seats).open
+
+      # The seat of a player whose page is gone is one already counted.
+      join_presence(pid, [first])
+      leave_presence(pid, [first])
+      assert {:ok, name} = GameController.take_seat(pid, 0, late)
+      assert ActiveGames.find_game(late_id) == name
+      assert ActiveGames.find_game(first) == nil
+
+      # A player who left for good gave their place up: no room to come back.
+      assert GameController.leave(name, second) == :ok
+      assert ActiveGames.find_game(second) == nil
+      seated = ActiveGames.seated_count()
+      Application.put_env(:website_45s_v3, :max_seated_players, seated)
+      assert {:error, :server_full} = GameController.take_seat(pid, 1, {"Player2", second})
+
+      Application.put_env(:website_45s_v3, :max_seated_players, seated + 1)
+      assert {:ok, ^name} = GameController.take_seat(pid, 1, {"Player2", second})
+    end
+
+    test "a newcomer can start a table again that paused on its only player's clock" do
+      {pid, _table_id, [{_, first}, {_, second}, {_, third} | _]} = start_linked_table()
+      game = GameController.get_game_state(pid).game_name
+
+      # The others left; the one still playing ran out of time on their turn.
+      assert GameController.leave(game, second) == :ok
+      assert GameController.leave(game, third) == :ok
+      :sys.replace_state(pid, &%{&1 | current_player_id: first, phase: :bidding})
+      send(pid, {:idle_timeout, first, :bidding})
+      assert %{pause: %{by: :idle}} = GameController.get_game_state(pid)
+
+      # Someone sits: neither is alone now, and either may start it again.
+      {_, late_id} = late = latecomer("Late")
+      assert {:ok, _name} = GameController.take_seat(pid, 3, late)
+      {:ok, view} = GameController.get_player_view(pid, late_id)
+      assert %{paused: true, idle_paused: true, can_pause: true} = view
+
+      send(pid, {:resume_control, late_id})
+      refute GameController.get_game_state(pid).pause
+      assert [%{"e" => "unpause", "p" => 3} | _] = GameController.get_game_state(pid).events
+    end
+
     test "a newcomer whose page never comes opens their seat again" do
       {pid, _table_id, _players} = start_linked_table()
       {_, late} = latecomer("Late")

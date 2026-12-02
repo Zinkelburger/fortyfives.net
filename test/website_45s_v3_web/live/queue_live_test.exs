@@ -1586,6 +1586,25 @@ defmodule Website45sV3Web.QueueLiveTest do
       refute busy in GameController.get_game_state(pid).player_ids
     end
 
+    test "a seat is refused when the server is full of people", %{conn: conn} do
+      {private_id, pid} = start_table(unique("qlt_user_"))
+      Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
+      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
+      late = unique("qlt_user_")
+
+      {:ok, view, _html} = conn |> anon_conn(late) |> live(~p"/play/private/#{private_id}")
+
+      assert render_click(view, "sit", %{"seat" => "1"}) =~ "Server full"
+      assert Enum.at(GameController.table(pid).seats, 1).open
+      refute late in GameController.get_game_state(pid).player_ids
+
+      assert %{data: %{"action" => "join", "reason" => "server_full"}} =
+               Website45sV3.Repo.get_by!(Website45sV3.Analytics.SiteEvent,
+                 name: "refused",
+                 player_id: late
+               )
+    end
+
     test "a table with no bot shows no seat to take", %{conn: conn} do
       private_id = Ecto.UUID.generate()
       players = for n <- 1..4, do: {"P#{n}", unique("qlt_user_")}

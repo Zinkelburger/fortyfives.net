@@ -18,9 +18,11 @@ defmodule Website45sV3.Game.GameSupervisor do
   # a second per seated person, and 1.6 MB a game: 500 seated people is
   # about half the CPU and a quarter of what the disk can sync.
   #
-  # `:max_seated_players` is that limit. `:max_concurrent_games` only bounds
-  # the game processes themselves (a game nobody sits at any more, a table
-  # people joined after it started). Both are application env. The
+  # `:max_seated_players` is that limit: a new game is refused over it here,
+  # and a person taking an open seat at a table that is playing is refused
+  # over it by the game (`GameController.take_seat/3`).
+  # `:max_concurrent_games` only bounds the game processes themselves (a
+  # game nobody sits at any more). Both are application env. The
   # measurements and how to repeat them: docs/capacity.md.
   @default_max_players 500
   @default_max_games 500

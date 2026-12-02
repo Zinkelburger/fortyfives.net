@@ -1127,6 +1127,10 @@ defmodule Website45sV3.Game.GameController do
           (ActiveGames.find_game(user_id) != nil and not abandoned?(state, user_id)) ->
         {:reply, {:error, :already_in_game}, state}
 
+      adds_a_person?(state, seat, user_id) and
+          ActiveGames.seated_count() >= GameSupervisor.max_players() ->
+        {:reply, {:error, :server_full}, state}
+
       true ->
         {:reply, {:ok, state.game_name}, sit(state, seat, name, user_id)}
     end
@@ -1193,6 +1197,15 @@ defmodule Website45sV3.Game.GameController do
   # Playing a seat here, as opposed to having left it.
   defp seated?(state, user_id),
     do: user_id in human_seats(state) and not abandoned?(state, user_id)
+
+  # Whether `user_id` taking `seat` puts one more person in a game, which
+  # the server's cap on seated people (`GameSupervisor.max_players/0`) has
+  # to have room for. Not when the seat is that of a player whose page is
+  # gone: they are counted until the newcomer takes their place.
+  defp adds_a_person?(state, seat, user_id) do
+    abandoned?(state, user_id) or
+      ActiveGames.find_game(Enum.at(state.player_ids, seat)) != state.game_name
+  end
 
   # A newcomer from the table's link takes `seat` now, in the middle of a
   # hand if need be: its cards, its turn, its place in the next game. A

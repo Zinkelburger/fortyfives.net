@@ -25,8 +25,8 @@ that changes what a move or a page costs, and update the numbers here.
 
 | Limit | Value | Where | What happens at the limit |
 | --- | --- | --- | --- |
-| Seated people | 500 | `GameSupervisor`, `:max_seated_players` | A full table waits and retries every second; its players see "Server full. Waiting for a table." |
-| Game processes | 500 | `GameSupervisor`, `:max_concurrent_games` | Same. Only a backstop: games nobody sits at, tables joined after they started. |
+| Seated people | 500 | `GameSupervisor`, `:max_seated_players` | A full table waits and retries every second; its players see "Server full. Waiting for a table." An open seat at a table that is playing is refused with "Server full" (`GameController.take_seat/3`), unless it is the seat of a player whose page is gone, who is counted already. |
+| Game processes | 500 | `GameSupervisor`, `:max_concurrent_games` | Same as a full table. Only a backstop: games nobody sits at. |
 | Seats one network holds at once | 100 while under half the seat cap is in use, then 40 (under 3/4), 12 (under 9/10), 4 | `NetworkSeats`, application env `:network_seats` (`max`, `enabled`) | The join, the new private table or the open seat is refused, with "Due to demand, your wifi is limited to N players." in a box under the lobby's buttons ("Your wifi is limited to 100 players." at the top figure). Nobody is put out of a game. A `refused` site event with reason `network_limit` records it. |
 | Bots | 3 × game cap + 100 | `BotSupervisor.max_bots/0` | "Too many bots are playing right now." |
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
@@ -43,8 +43,9 @@ the tighter one in practice: most games are one person and three bots, so it
 allowed about 100 games.
 
 A private table's next game (`replacing: true`) is not checked against the
-caps, and neither is a person taking an open seat at a table that is already
-playing.
+caps. A person taking an open seat at a table that is already playing is
+checked against the seat cap (since 2026-12-02; before, every running table
+could fill its bot seats, up to four people a game).
 
 ### Per-network rate limits
 

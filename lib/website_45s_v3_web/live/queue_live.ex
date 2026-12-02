@@ -519,6 +519,10 @@ defmodule Website45sV3Web.QueueLive do
           {:error, {:network_limit, _limit} = reason} ->
             {:noreply, join_refused(socket, reason)}
 
+          {:error, :server_full} ->
+            NetworkSeats.release(user_id)
+            {:noreply, join_refused(socket, :server_full)}
+
           _refused ->
             NetworkSeats.release(user_id)
             {:noreply, refresh_table(socket)}
@@ -1097,6 +1101,13 @@ defmodule Website45sV3Web.QueueLive do
     socket
     |> track_refused("join", :rate_limited)
     |> put_flash(:error, "Too many queue joins from your network. Please wait and try again.")
+  end
+
+  # No room under the cap on seated people for one more at a playing table.
+  defp join_refused(socket, :server_full) do
+    socket
+    |> track_refused("join", :server_full)
+    |> put_flash(:error, "Server full")
   end
 
   defp join_refused(socket, :table_full) do

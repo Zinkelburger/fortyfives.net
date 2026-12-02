@@ -1599,6 +1599,27 @@ input[type='checkbox'], input[type='radio'] {
         .learn-player .learn-step-setup.is-current::before {
                 background: radial-gradient(circle, #041624 0 3px, #81cbf8 3.5px);
         }
+
+        /* Once a hand is under way, the line on the table reads bright
+           and the others step back. Weight stays put so no line rewraps
+           mid-hand. Before Watch, all five lines read as the summary. */
+        .learn-player .learn-step h3,
+        .learn-player .learn-step p {
+                transition: color 0.2s ease-out, opacity 0.2s ease-out;
+        }
+
+        .learn-player:not([data-replay="idle"]) .learn-step:not(.is-current) h3,
+        .learn-player:not([data-replay="idle"]) .learn-step:not(.is-current) p {
+                opacity: 0.5;
+        }
+
+        .learn-page .learn-player .learn-step.is-current h3 {
+                color: #81cbf8;
+        }
+
+        .learn-player .learn-step.is-current p {
+                color: #fff;
+        }
 }
 
 /* Phones: the three buttons fit one row. */

@@ -885,7 +885,7 @@ defmodule Website45sV3.Game.GameControllerTest do
     end
 
     test "the player's turn clock goes on with the time it had left" do
-      override_timings(idle_timeout: 5_000)
+      override_timings(solo_turn_timeout: 5_000)
       {pid, game, human} = start_solo_game()
       state = drive!(pid, &(&1.current_player_id == human))
       %{deadline: deadline} = state.turn_timer
@@ -908,7 +908,7 @@ defmodule Website45sV3.Game.GameControllerTest do
 
     test "a discard clock keeps its time; bots that had not discarded wait" do
       hold_bots()
-      override_timings(discard_timeout: 5_000)
+      override_timings(solo_turn_timeout: 5_000)
       {pid, game, human} = start_solo_game()
       state = drive_bidding!(pid)
       [_ | bots] = state.player_ids
@@ -1026,7 +1026,8 @@ defmodule Website45sV3.Game.GameControllerTest do
       {pid, game, human} = start_solo_game()
       drive!(pid, &(&1.current_player_id == human))
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{human}")
-      send(pid, {:idle_timeout, human, :bidding})
+      # A bot had the seat (the player was away when the table started).
+      :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.new([human])})
       assert solo_view(pid, human).auto_playing
 
       :ok = GameController.pause(game, human)
@@ -1039,7 +1040,74 @@ defmodule Website45sV3.Game.GameControllerTest do
       :ok = GameController.unpause(game, human)
 
       assert Process.read_timer(GameController.get_game_state(pid).turn_timer.ref) >
-               GameController.timing(:idle_timeout) - 1_000
+               GameController.timing(:solo_turn_timeout) - 1_000
+    end
+
+    test "alone with bots a turn is longer, and running out of it pauses the game" do
+      hold_bots()
+      {pid, _game, human} = start_solo_game()
+      drive!(pid, &(&1.current_player_id == human))
+      solo = GameController.timing(:solo_turn_timeout)
+      assert solo > GameController.timing(:idle_timeout)
+
+      state = GameController.get_game_state(pid)
+      assert Process.read_timer(state.turn_timer.ref) in (solo - 1_000)..solo
+      assert %{turn_total: ^solo, turn_ends: :pause, idle_paused: false} = solo_view(pid, human)
+
+      send(pid, {:idle_timeout, human, :bidding})
+
+      # No bot bids for them: the game waits where it was.
+      paused = GameController.get_game_state(pid)
+      assert paused.auto_play_players == MapSet.new()
+      assert paused.bids_placed == state.bids_placed
+      assert paused.current_player_id == human
+      assert {paused.turn_timer, paused.discard_timers} == {nil, %{}}
+
+      assert [%{"e" => "pause", "p" => 0, "phase" => "Bidding", "idle" => true} | _] =
+               paused.events
+
+      assert %{paused: true, idle_paused: true, auto_playing: false, deadline: nil} =
+               solo_view(pid, human)
+
+      # Their first tap starts it again, with a whole turn.
+      send(pid, {:resume_control, human})
+      assert %{paused: false, idle_paused: false} = solo_view(pid, human)
+      state = GameController.get_game_state(pid)
+      assert [%{"e" => "unpause"} | _] = state.events
+      assert %{kind: :idle, player_id: ^human} = state.turn_timer
+      assert Process.read_timer(state.turn_timer.ref) > solo - 1_000
+    end
+
+    test "alone with bots, running out of time on the keep pauses the game" do
+      hold_bots()
+      {pid, game, human} = start_solo_game()
+      drive_bidding!(pid)
+      solo = GameController.timing(:solo_turn_timeout)
+      %{discard_timers: %{^human => %{ref: ref}}} = GameController.get_game_state(pid)
+      assert Process.read_timer(ref) in (solo - 1_000)..solo
+      assert %{turn_total: ^solo} = solo_view(pid, human)
+
+      send(pid, {:discard_idle_timeout, human})
+
+      state = GameController.get_game_state(pid)
+      assert %{phase: :discard, pause: %{by: :idle}, discard_timers: %{}} = state
+      refute human in state.received_discards_from
+      assert state.auto_play_players == MapSet.new()
+
+      # A pause of the player's own is not undone by a tap on the table.
+      assert GameController.unpause(game, human) == :ok
+      assert GameController.pause(game, human) == :ok
+      send(pid, {:resume_control, human})
+      assert %{paused: true, idle_paused: false} = solo_view(pid, human)
+    end
+
+    test "with someone else at the table the turn is the usual one, and a bot takes it" do
+      pid = start_test_game(@humans)
+      %{current_player_id: current} = GameController.get_game_state(pid)
+      usual = GameController.timing(:idle_timeout)
+
+      assert {:ok, %{turn_total: ^usual, turn_ends: :bot}} =
+               GameController.get_player_view(pid, current)
     end
 
     test "a paused game nobody is at waits for the pause timeout, not the minute" do

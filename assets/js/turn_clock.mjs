@@ -20,6 +20,14 @@ export function clockView(left, total, still = false) {
   return {seconds, part, last: seconds <= LAST_SECONDS, draining: span > 0 && left <= span}
 }
 
+// What the pill says and reads out: at a table of bots the game pauses
+// when the clock runs out (data-ends="pause"); otherwise a bot takes the seat.
+export function clockWords(seconds, ends) {
+  return ends === 'pause' ?
+    [`Pauses in ${seconds}s`, `The game pauses in ${seconds} seconds`] :
+    [`Bot in ${seconds}s`, `A bot plays for you in ${seconds} seconds`]
+}
+
 // The server renders how long is left (data-ms-left) whenever the game state
 // changes; only a new reading re-anchors the count. Unrelated patches (the
 // session recorder's, say) re-render the same stale reading and must not
@@ -69,9 +77,8 @@ export const TurnClock = {
   },
   show(seconds) {
     this.el.classList.toggle(HELD, !!this.held)
-    const text = seconds ? `Bot in ${seconds}s` : ''
+    const [text, label] = seconds ? clockWords(seconds, this.el.dataset.ends) : ['', '']
     if (this.el.textContent !== text) this.el.textContent = text
-    const label = seconds ? `A bot plays for you in ${seconds} seconds` : ''
     if (this.el.getAttribute('aria-label') !== label) this.el.setAttribute('aria-label', label)
   },
   drain({part, draining}) {

@@ -1895,7 +1895,9 @@ defmodule Website45sV3Web.GameLiveTest do
       refute hd(Regex.run(~r/<span[^>]*id="turn-clock"[^>]*>/, html)) =~ "data-ms-left"
       assert has_element?(view, ~s(button[phx-value-bid-number="25"][disabled]))
       assert has_element?(view, "#pass-bid-button[disabled]")
-      assert has_element?(view, "#confirm-bid-button[disabled]")
+      # Under the hand, Resume takes Confirm's place.
+      refute has_element?(view, "#confirm-bid-button")
+      assert has_element?(view, "#resume-game-button", "Resume game")
 
       # The time left before the game ends, ticking from the server's reading.
       [ms] =
@@ -1985,6 +1987,207 @@ defmodule Website45sV3Web.GameLiveTest do
       {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       assert paused?(html)
       refute html =~ "data-celebrate"
+    end
+  end
+
+  describe "help at the table" do
+    defp my_bid(conn, user) do
+      {game_name, pid} = start_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {view, html, pid}
+    end
+
+    defp marks(html), do: Regex.scan(~r/id="(step-[a-z]+)"/, html, capture: :all_but_first)
+
+    test "the steps of a bid come up when the player has sat on it, one at a time",
+         %{conn: conn} do
+      {view, html, _pid} = my_bid(conn, unique("help_user_"))
+      assert marks(html) == []
+
+      send(view.pid, {:coach, :bid})
+      html = render(view)
+      assert marks(html) == [["step-bid"]]
+      assert html =~ ~r/id="step-bid"[^>]*>\s*<span class="step-num">\s*1/
+      assert has_element?(view, ".bid-numbers.step-target #step-bid", "Bid")
+
+      view |> element(~s(button[phx-value-bid-number="20"])) |> render_click()
+      assert marks(render(view)) == [["step-trump"]]
+      assert has_element?(view, ".bid-suits.step-target #step-trump", "Trump")
+
+      view |> element(~s(button[phx-value-bid-suit="clubs"])) |> render_click()
+      assert marks(render(view)) == [["step-confirm"]]
+      assert has_element?(view, "#step-confirm .step-num", "3")
+      assert has_element?(view, "#confirm-bid-button.step-target")
+
+      # Passing instead is two steps.
+      view |> element("#pass-bid-button") |> render_click()
+      assert has_element?(view, "#step-confirm .step-num", "2")
+
+      # Once the bid is made the browser is told, and they are not shown again.
+      view |> element("#confirm-bid-button") |> render_click()
+      assert_push_event(view, "coach_done", %{kind: "bid"})
+      assert marks(render(view)) == []
+    end
+
+    test "a bagged dealer's steps start at trump", %{conn: conn} do
+      {view, _html, pid} = my_bid(conn, user = unique("help_user_"))
+      :sys.replace_state(pid, &%{&1 | bagged: true, dealing_player_id: user})
+      push_state(view, pid, user)
+
+      send(view.pid, {:coach, :bid})
+      assert has_element?(view, "#step-trump .step-num", "1")
+      view |> element(~s(button[phx-value-bid-suit="hearts"])) |> render_click()
+      assert has_element?(view, "#step-confirm .step-num", "2")
+    end
+
+    test "steps this browser has shown before stay away, until Help is opened",
+         %{conn: conn} do
+      {view, _html, _pid} = my_bid(conn, unique("help_user_"))
+      render_hook(view, "coach_seen", %{"seen" => ["bid", "nonsense"]})
+
+      send(view.pid, {:coach, :bid})
+      assert marks(render(view)) == []
+
+      view |> element("#open-rules") |> render_click()
+      render_click(view, "close_game_dialog")
+      assert marks(render(view)) == [["step-bid"]]
+    end
+
+    test "a report of steps already seen takes them off the table", %{conn: conn} do
+      {view, _html, _pid} = my_bid(conn, unique("help_user_"))
+      send(view.pid, {:coach, :bid})
+      assert marks(render(view)) == [["step-bid"]]
+
+      render_hook(view, "coach_seen", %{"seen" => ["bid"]})
+      assert marks(render(view)) == []
+    end
+
+    test "the keep and the play have their own steps: the cards, then the button",
+         %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_discard(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      send(view.pid, {:coach, :bid})
+      assert marks(render(view)) == []
+
+      send(view.pid, {:coach, :keep})
+      assert marks(render(view)) == [["step-cards"], ["step-confirm"]]
+      assert has_element?(view, ".hand-seat #step-cards.step-before-pick", "Tap cards")
+      assert has_element?(view, ".hand-actions #step-confirm.step-after-pick", "Keep")
+
+      drive_to_playing(pid)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      push_state(view, pid, user)
+      assert marks(render(view)) == []
+
+      send(view.pid, {:coach, :play})
+      assert has_element?(view, "#step-cards", "Tap a card")
+      assert has_element?(view, "#step-confirm", "Play")
+    end
+
+    test "Help opens on the part of the hand in play, with the others beside it",
+         %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      view |> element("#open-rules") |> render_click()
+      assert has_element?(view, "[role=dialog] h2", "Help")
+      assert has_element?(view, ~s(#help-tab-bid[aria-selected="true"]), "now")
+      assert has_element?(view, "#help-pane h3", "Bid")
+      assert has_element?(view, "#help-pane", "the dealer is bagged at 15")
+      assert has_element?(view, "#help-pane .help-steps", "Confirm Bid")
+      refute has_element?(view, "#help-pane", "Five tricks")
+
+      view |> element("#help-tab-play") |> render_click()
+      assert has_element?(view, ~s(#help-tab-play[aria-selected="true"]))
+      refute has_element?(view, "#help-tab-play", "now")
+      assert has_element?(view, "#help-pane", "Five tricks")
+      refute has_element?(view, "#help-pane", "Trump this hand")
+
+      view |> element("#help-tab-cards") |> render_click()
+      assert has_element?(view, "#help-pane .help-rank", "5 J A♥ A K Q")
+
+      view |> element("#help-tab-table") |> render_click()
+      assert has_element?(view, "#help-pane", "30 s. Then a bot plays your seat.")
+      refute has_element?(view, "#help-pane", "Redeal")
+      render_hook(view, "help_tab", %{"tab" => "nonsense"})
+      assert has_element?(view, ~s(#help-tab-table[aria-selected="true"]))
+      render_click(view, "close_game_dialog")
+
+      # In play it opens on Play, with this hand's trumps in order.
+      drive_to_playing(pid)
+      :sys.replace_state(pid, &%{&1 | trump: :spades})
+      push_state(view, pid, user)
+      view |> element("#open-rules") |> render_click()
+      assert has_element?(view, ~s(#help-tab-play[aria-selected="true"]), "now")
+      assert has_element?(view, "#help-pane .help-rank", "5 J A♥ A K Q 2 3 4 6 7 8 9 10")
+    end
+
+    test "alone with bots the clock is longer and ends in a pause, with Resume under the hand",
+         %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_solo_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      solo = GameController.timing(:solo_turn_timeout)
+
+      assert html =~ ~r/id="turn-clock"[^>]*data-ends="pause"/
+      assert html =~ ~r/id="turn-edge"[^>]*data-ms-total="#{solo}"/
+      refute html =~ ~s(id="resume-game-button")
+
+      view |> element("#open-rules") |> render_click()
+      view |> element("#help-tab-table") |> render_click()
+      assert has_element?(view, "#help-pane", "2 min. Then the game pauses.")
+      assert has_element?(view, "#help-pane", "A new deal, until you bid.")
+      render_click(view, "close_game_dialog")
+
+      # Their clock runs out: no bot, a paused table, and any tap resumes.
+      send(pid, {:idle_timeout, user, :bidding})
+      html = push_state(view, pid, user)
+      assert paused?(html)
+      refute html =~ ~s(id="resume-control-overlay")
+      assert html =~ "Paused · Tap to resume"
+      assert html =~ ~r/id="game-status"[^>]*data-auto-playing="true"/
+      assert has_element?(view, ".hand-actions.with-arrow .resume-arrow")
+      assert has_element?(view, "#resume-game-button", "Resume game")
+      assert marks(html) == []
+
+      render_hook(view, "resume_control", %{})
+      html = push_state(view, pid, user)
+      refute paused?(html)
+      assert html =~ ~r/id="game-status"[^>]*data-auto-playing="false"/
+
+      # A pause of their own waits for Resume.
+      view |> element("#pause-button") |> render_click()
+      html = push_state(view, pid, user)
+      assert paused?(html)
+      assert html =~ ~r/id="game-status"[^>]*data-auto-playing="false"/
+      refute html =~ "Tap to resume"
+      assert has_element?(view, "#resume-game-button")
+    end
+
+    test "with other people at the table a bot takes the seat, and Resume has its arrow",
+         %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert html =~ ~r/id="turn-clock"[^>]*data-ends="bot"/
+
+      # The steps were showing when the bot took the move: they are not
+      # counted as shown.
+      send(view.pid, {:coach, :bid})
+      assert marks(render(view)) == [["step-bid"]]
+      :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.new([user])})
+      html = push_state(view, pid, user)
+      assert marks(html) == []
+      refute_push_event(view, "coach_done", %{}, 50)
+      assert has_element?(view, ".hand-actions.with-arrow .resume-arrow")
+      assert has_element?(view, "#resume-control-overlay", "Resume playing")
     end
   end
 end

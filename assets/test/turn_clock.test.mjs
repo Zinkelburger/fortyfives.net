@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {clockView, LAST_SECONDS, DRAIN_SECONDS} from '../js/turn_clock.mjs'
+import {clockView, clockWords, LAST_SECONDS, DRAIN_SECONDS} from '../js/turn_clock.mjs'
 
 test('the edge waits for the last seconds, then drains from full to empty', () => {
   assert.deepEqual(clockView(30000, 30000), {seconds: 30, part: 1, last: false, draining: false})
@@ -37,4 +37,10 @@ test('a reading longer than the timeout, or no timeout, cannot overdraw the edge
   assert.equal(clockView(31000, 30000).part, 1)
   assert.deepEqual(clockView(5000, NaN), {seconds: 5, part: 0, last: true, draining: false})
   assert.equal(clockView(5000, 0).part, 0)
+})
+
+test('the pill names what the clock ends in: a bot, or a pause at a table of bots', () => {
+  assert.deepEqual(clockWords(10, 'bot'), ['Bot in 10s', 'A bot plays for you in 10 seconds'])
+  assert.deepEqual(clockWords(10, undefined), ['Bot in 10s', 'A bot plays for you in 10 seconds'])
+  assert.deepEqual(clockWords(7, 'pause'), ['Pauses in 7s', 'The game pauses in 7 seconds'])
 })

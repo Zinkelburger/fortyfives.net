@@ -111,3 +111,12 @@ test('disconnect clears stale selection and reconnect waits for the server', t =
   f.click(1)
   assert.equal(f.action.disabled, false)
 })
+
+test('the panel says whether a card is picked, for the step marks', t => {
+  const f = fixture(t, 'Playing')
+  assert.equal(f.hook.el.dataset.picked, 'false')
+  f.click(0)
+  assert.equal(f.hook.el.dataset.picked, 'true')
+  f.click(0)
+  assert.equal(f.hook.el.dataset.picked, 'false')
+})

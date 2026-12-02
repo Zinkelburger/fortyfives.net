@@ -4149,7 +4149,8 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 /* Paused: the time left before the game ends beside "Paused", and the
    table held still and greyed, cards out of reach. */
 .pause-clock { flex: none; min-width: 4em; padding: 1px 8px; border: 1px solid #49677b; border-radius: 999px; color: #d2e8f9; font-size: .8125rem; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
-.game-live[data-paused="true"] .game-play-area { filter: saturate(.35) brightness(.8); }
+/* Resume, under the hand, is the one thing left bright. */
+.game-live[data-paused="true"] .phase-area, .game-live[data-paused="true"] .hand-panel > :not(.hand-actions) { filter: saturate(.35) brightness(.8); }
 .game-live[data-paused="true"] .card-button { cursor: default; }
 /* A bot has the seat: gold status line, dimmed hand, ringed panel. */
 .game-live[data-auto-playing="true"] .turn-text { color: var(--won); }
@@ -4858,4 +4859,75 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 @media (prefers-reduced-motion: reduce) {
   .game-live #scoring-panel[data-hand-result="won"]:not([data-game-result]) .score-history tbody tr:first-child .score-you.score-change,
   .game-live #scoring-panel[data-game-result="won"] .score-history tbody tr:first-child .score-you.score-total { color: var(--won); font-weight: 700; }
+}
+
+/* --- Help at the table (TableHelp) ----------------------------------------
+   Steps: a numbered mark beside what to tap next, shown once to a player
+   who sits on a move (and whenever Help is opened). It hangs off the row it
+   points at and takes no room, so nothing under a finger moves. The arrow
+   and a ring on the target move three times and then rest. */
+.bid-numbers, .bid-suits, .game-live .hand-seat { position: relative; }
+.step-mark { position: absolute; z-index: 3; right: 0; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px 0 4px; border-radius: 999px; background: var(--accent); color: #071f31; font-size: .875rem; font-weight: 700; line-height: 1; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 6px #0008; animation: step-in .45s cubic-bezier(.16, 1, .3, 1) backwards; }
+.step-num { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: #071f31; color: var(--accent); font-size: .75rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.help-arrow { flex: none; width: 16px; height: 16px; }
+.step-mark-down .help-arrow { rotate: 90deg; animation: step-nudge-down 1.6s cubic-bezier(.16, 1, .3, 1) 3; }
+.step-mark-up .help-arrow { rotate: -90deg; animation: step-nudge-up 1.6s cubic-bezier(.16, 1, .3, 1) 3; }
+.step-above { bottom: calc(100% + 6px); }
+.step-below { top: calc(100% + 5px); }
+.step-beside { top: 50%; margin-top: -14px; }
+/* On the top edge of the hand's button, the last thing in its panel, and
+   clear of the cards above it. */
+.hand-actions > .step-mark { right: 14px; bottom: 50px; }
+.step-target { border-radius: 9px; animation: step-ring 1.6s cubic-bezier(.16, 1, .3, 1) 3; }
+/* The keep and the play: the cards first, then the button. Which one is the
+   hand's own doing (CardSelection marks the panel once a card is picked). */
+.hand-panel[data-picked="true"] .step-before-pick, .hand-panel:not([data-picked="true"]) .step-after-pick { display: none; }
+.hand-panel:not([data-picked="true"]):has(.step-before-pick) .player-hand { border-radius: 9px; animation: step-ring 1.6s cubic-bezier(.16, 1, .3, 1) 3; }
+.hand-panel[data-picked="true"]:has(.step-after-pick) .hand-action { animation: step-ring 1.6s cubic-bezier(.16, 1, .3, 1) 3; }
+@keyframes step-in { from { opacity: 0; scale: .9; } }
+@keyframes step-ring { from { box-shadow: 0 0 0 0 rgba(129, 203, 248, .75); } to { box-shadow: 0 0 0 .5rem rgba(129, 203, 248, 0); } }
+@keyframes step-nudge-down { 0%, 100% { translate: 0 0; } 30% { translate: 0 3px; } }
+@keyframes step-nudge-up { 0%, 100% { translate: 0 0; } 30% { translate: 0 -3px; } }
+
+/* Resume, while a bot has the seat or the game is paused: an arrow to its
+   left that keeps leaning at it, for a player who comes back later. */
+.hand-actions.with-arrow { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px; }
+.resume-arrow { display: grid; place-items: center; width: 36px; color: var(--accent); }
+.hand-panel[data-auto-playing="true"] .resume-arrow { color: var(--won); }
+.resume-arrow .help-arrow { width: 30px; height: 30px; stroke-width: 3; animation: resume-nudge 2.2s cubic-bezier(.16, 1, .3, 1) infinite; }
+.with-arrow .hand-action { animation: step-ring 1.6s cubic-bezier(.16, 1, .3, 1) 3; }
+@keyframes resume-nudge { 0%, 55%, 100% { translate: 0 0; } 20% { translate: 6px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .step-mark, .step-mark .help-arrow, .step-target, .resume-arrow .help-arrow, .with-arrow .hand-action,
+  .hand-panel:has(.step-before-pick) .player-hand, .hand-panel:has(.step-after-pick) .hand-action { animation: none; }
+}
+@media (forced-colors: active) { .step-mark { border: 1px solid CanvasText; } }
+
+/* The ? dialog: the parts of a hand down the left, the open one beside
+   them. It opens on the part being played, marked "now". */
+.help { grid-template-columns: 6rem minmax(0, 1fr); gap: 0 14px; align-items: start; min-height: 20rem; }
+.help-rail { display: grid; gap: 2px; }
+.help-tab { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-weight: 500; line-height: 1.2; text-align: left; cursor: pointer; touch-action: manipulation; }
+.help-tab:hover { background: #102c40; color: #f0f7fc; }
+.help-tab[aria-selected="true"] { background: #1b3d54; color: #f0f7fc; font-weight: 700; }
+.help-now { font-size: .6875rem; font-weight: 700; color: var(--accent); }
+.help-pane { display: grid; gap: 10px; align-content: start; align-self: stretch; min-width: 0; padding-left: 14px; border-left: 1px solid var(--line); }
+.help-pane h3 { margin: 0; padding-top: 9px; font-size: 1.125rem; font-weight: 700; line-height: 1.3; letter-spacing: normal; }
+.help-pane h4 { margin: 4px 0 -2px; font-size: .8125rem; font-weight: 700; line-height: 1.3; letter-spacing: normal; color: var(--muted); }
+.help-pane p { margin: 0; text-wrap: pretty; }
+.help-steps { display: grid; gap: 8px; margin: 2px 0; padding: 0; list-style: none; }
+.help-steps li { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.help-steps .step-num { width: 22px; height: 22px; background: var(--accent); color: #071f31; }
+.help-facts { display: grid; gap: 10px; margin: 0; }
+.help-facts > div { display: grid; gap: 1px; }
+.help-facts dt { margin: 0; font-weight: 700; }
+.help-facts dd { margin: 0; color: #d2e8f9; }
+.help-ranks { display: grid; gap: 8px; }
+.help-rank { display: flex; align-items: baseline; gap: 8px; }
+.help-rank-suit { flex: none; min-width: 2.3em; font-size: 1.0625rem; line-height: 1; white-space: nowrap; }
+.help-rank-cards { font-weight: 600; font-variant-numeric: tabular-nums; word-spacing: .2em; }
+@media (max-width: 400px) {
+  .help { grid-template-columns: 4.75rem minmax(0, 1fr); gap: 0 10px; }
+  .help-pane { padding-left: 10px; }
+  .help-tab { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 0 8px; }
 }

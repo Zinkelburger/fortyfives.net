@@ -39,6 +39,9 @@ defmodule Website45sV3.Game.GameController do
   @default_timings %{
     idle_timeout: 30_000,
     discard_timeout: 30_000,
+    # A turn or a keep of the only player at a table of bots: nobody is
+    # waiting, and when it runs out the game pauses (see `idle_pause/2`).
+    solo_turn_timeout: 120_000,
     bot_move_delay: 1_000,
     trick_transition: 2_000,
     # How long the deal after the keep holds the bidder's lead: `:planned`
@@ -304,7 +307,10 @@ defmodule Website45sV3.Game.GameController do
       partners_changed: state.partners_changed,
       can_pause: can_pause?(state, player_id),
       can_redeal: can_redeal?(state, player_id),
+      turn_total: turn_timeout(state, player_id, turn_key(state)),
+      turn_ends: if(alone?(state, player_id), do: :pause, else: :bot),
       paused: paused?(state),
+      idle_paused: match?(%{pause: %{by: :idle}}, state),
       pause_deadline: if(paused?(state), do: state.pause.deadline)
     }
   end
@@ -367,7 +373,7 @@ defmodule Website45sV3.Game.GameController do
         state.discard_timers[player_id].deadline
 
       true ->
-        deadline_after(:discard_timeout)
+        now_ms() + turn_timeout(state, player_id, :discard_timeout)
     end
   end
 
@@ -384,13 +390,20 @@ defmodule Website45sV3.Game.GameController do
         state.turn_timer.deadline
 
       true ->
-        deadline_after(:idle_timeout)
+        now_ms() + turn_timeout(state, player_id, :idle_timeout)
     end
   end
 
   defp idle_deadline(_state, _player_id), do: nil
 
-  defp deadline_after(timing_key), do: now_ms() + timing(timing_key)
+  # How long `player_id` has for a turn (`:idle_timeout`) or a keep
+  # (`:discard_timeout`): longer when nobody else is waiting on them.
+  defp turn_timeout(state, player_id, key) do
+    if alone?(state, player_id), do: timing(:solo_turn_timeout), else: timing(key)
+  end
+
+  defp turn_key(%{phase: :discard}), do: :discard_timeout
+  defp turn_key(_state), do: :idle_timeout
 
   # The clock of the view's deadlines.
   defp now_ms, do: System.system_time(:millisecond)
@@ -730,12 +743,13 @@ defmodule Website45sV3.Game.GameController do
 
       _ ->
         state = cancel_turn_timer(state)
-        %{state | turn_timer: start_turn_timer(kind, player_id, phase, nil)}
+        left = turn_timeout(state, player_id, :idle_timeout)
+        %{state | turn_timer: start_turn_timer(kind, player_id, phase, left)}
     end
   end
 
-  # `left` is the time an idle clock had left when the game was paused;
-  # nil runs the full timeout.
+  # `left` is how long an idle clock runs: the player's full time, or what
+  # it had left when the game was paused.
   defp start_turn_timer(:bot, player_id, phase, _left) do
     message = {:bot_execute, player_id, phase}
     ref = Process.send_after(self(), message, timing(:bot_move_delay))
@@ -748,8 +762,7 @@ defmodule Website45sV3.Game.GameController do
     %{player_id: player_id, phase: phase, kind: :expired, ref: ref, deadline: now_ms() + ms}
   end
 
-  defp start_turn_timer(:idle, player_id, phase, left) do
-    ms = left || timing(:idle_timeout)
+  defp start_turn_timer(:idle, player_id, phase, ms) do
     ref = Process.send_after(self(), {:idle_timeout, player_id, phase}, ms)
     %{player_id: player_id, phase: phase, kind: :idle, ref: ref, deadline: now_ms() + ms}
   end
@@ -777,7 +790,8 @@ defmodule Website45sV3.Game.GameController do
     timers =
       Enum.reduce(pending, kept, fn player_id, acc ->
         Map.put_new_lazy(acc, player_id, fn ->
-          start_discard_timer(control_kind(state, player_id), player_id, nil)
+          left = turn_timeout(state, player_id, :discard_timeout)
+          start_discard_timer(control_kind(state, player_id), player_id, left)
         end)
       end)
 
@@ -795,8 +809,7 @@ defmodule Website45sV3.Game.GameController do
     %{kind: :expired, ref: ref, deadline: now_ms() + ms}
   end
 
-  defp start_discard_timer(:idle, player_id, left) do
-    ms = left || timing(:discard_timeout)
+  defp start_discard_timer(:idle, player_id, ms) do
     ref = Process.send_after(self(), {:discard_idle_timeout, player_id}, ms)
     %{kind: :idle, ref: ref, deadline: now_ms() + ms}
   end
@@ -882,9 +895,12 @@ defmodule Website45sV3.Game.GameController do
   # only human still playing (a seat its player left for good is a bot's
   # from then on), and a hand is being played or scored.
   defp can_pause?(state, player_id) do
-    Enum.reject(human_seats(state), &abandoned?(state, &1)) == [player_id] and
-      state.phase in [:bidding, :discard, :playing, :scoring]
+    alone?(state, player_id) and state.phase in [:bidding, :discard, :playing, :scoring]
   end
+
+  # The only human still playing: every other seat is a bot's.
+  defp alone?(state, player_id),
+    do: Enum.reject(human_seats(state), &abandoned?(state, &1)) == [player_id]
 
   # A new deal for the only human at a table of bots, until they have bid.
   defp can_redeal?(state, player_id) do
@@ -921,6 +937,19 @@ defmodule Website45sV3.Game.GameController do
     |> Map.put(:redealt_at, now_ms())
   end
 
+  # The clock of a player alone with bots ran out. No bot plays their cards:
+  # the game pauses where it is, and they come back to a whole turn.
+  defp idle_pause(state, player_id) do
+    state
+    |> pause_game(:idle)
+    |> log("pause", %{
+      p: GameEvents.seat(state, player_id),
+      phase: Phase.label(state.phase),
+      idle: true
+    })
+    |> reconcile_all_bot_controlled_timer()
+  end
+
   defp pause_refusal(state, {action, player_id}) do
     cond do
       not can_pause?(state, player_id) -> :not_allowed
@@ -930,7 +959,8 @@ defmodule Website45sV3.Game.GameController do
     end
   end
 
-  defp pause_game(state) do
+  # `by` is `:player` (the Pause button) or `:idle` (their clock ran out).
+  defp pause_game(state, by) do
     now = now_ms()
     token = make_ref()
     ref = Process.send_after(self(), {:pause_timeout, token}, timing(:pause_timeout))
@@ -940,6 +970,7 @@ defmodule Website45sV3.Game.GameController do
     held = for {ref, message} <- state.transitions, Process.cancel_timer(ref), do: message
 
     pause = %{
+      by: by,
       deadline: now + timing(:pause_timeout),
       timer: {ref, token},
       held: held,
@@ -1437,12 +1468,17 @@ defmodule Website45sV3.Game.GameController do
          {:idle_timeout, player_id, phase},
          %{current_player_id: player_id, phase: phase} = state
        ) do
+    state = clear_fired_turn_timer(state, player_id, :idle)
+
     new_state =
-      state
-      |> clear_fired_turn_timer(player_id, :idle)
-      |> enable_auto_play(player_id)
-      |> cancel_turn_timer()
-      |> then(&%{&1 | turn_timer: start_turn_timer(:expired, player_id, phase, nil)})
+      if alone?(state, player_id) do
+        idle_pause(state, player_id)
+      else
+        state
+        |> enable_auto_play(player_id)
+        |> cancel_turn_timer()
+        |> then(&%{&1 | turn_timer: start_turn_timer(:expired, player_id, phase, nil)})
+      end
 
     broadcast_state(new_state)
     {:noreply, new_state}
@@ -1451,16 +1487,18 @@ defmodule Website45sV3.Game.GameController do
   defp handle_message({:idle_timeout, _player_id, _phase}, state), do: {:noreply, state}
 
   defp handle_message({:discard_idle_timeout, player_id}, %{phase: :discard} = state) do
-    new_state =
-      state
-      |> clear_fired_discard_timer(player_id, :idle)
-      |> then(fn state ->
-        if player_id in state.received_discards_from,
-          do: state,
-          else: state |> enable_auto_play(player_id) |> expire_discard_clock(player_id)
-      end)
+    cleared = clear_fired_discard_timer(state, player_id, :idle)
 
-    if new_state.auto_play_players != state.auto_play_players, do: broadcast_state(new_state)
+    new_state =
+      cond do
+        player_id in cleared.received_discards_from -> cleared
+        alone?(cleared, player_id) -> idle_pause(cleared, player_id)
+        true -> cleared |> enable_auto_play(player_id) |> expire_discard_clock(player_id)
+      end
+
+    if new_state.auto_play_players != state.auto_play_players or paused?(new_state),
+      do: broadcast_state(new_state)
+
     {:noreply, new_state}
   end
 
@@ -1721,6 +1759,11 @@ defmodule Website45sV3.Game.GameController do
 
   defp handle_message(:slot_draining, state), do: {:noreply, announce_table(state)}
 
+  # The first tap of a player who is back: it takes their seat from the
+  # bot, or starts a game again that paused when their clock ran out.
+  defp handle_message({:resume_control, player_id}, %{pause: %{by: :idle}} = state),
+    do: handle_message({:unpause, player_id}, state)
+
   defp handle_message({:resume_control, player_id}, state) do
     if auto_playing?(state, player_id) and not abandoned?(state, player_id) do
       new_state = disable_auto_play(state, player_id)
@@ -1738,7 +1781,7 @@ defmodule Website45sV3.Game.GameController do
       new_state =
         state
         |> disable_auto_play(player_id)
-        |> pause_game()
+        |> pause_game(:player)
         |> log("pause", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
         |> reconcile_all_bot_controlled_timer()
 

@@ -19,8 +19,8 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3Web.Presence
-  alias Website45sV3Web.RulesComponents
   alias Website45sV3Web.SiteTracking
+  alias Website45sV3Web.TableHelp
 
   require Logger
 
@@ -118,6 +118,13 @@ defmodule Website45sV3Web.GameLive do
       overlay_visible: false,
       rules_visible: false,
       partners_visible: false,
+      help_tab: :bid,
+      # The steps shown to a player who is new here (see "Steps").
+      act: nil,
+      coach: nil,
+      coach_asked: false,
+      coach_seen: MapSet.new(),
+      coach_timer: nil,
       # Session replay (see Website45sV3.Analytics). Only a connected socket
       # can receive chunks; the replay row is opened on the first one.
       record_replay: connected?(socket) and Analytics.record_replays?(),
@@ -147,9 +154,11 @@ defmodule Website45sV3Web.GameLive do
       paused: game_state[:paused] == true,
       can_pause: game_state[:can_pause] == true,
       can_redeal: game_state[:can_redeal] == true,
+      idle_paused: game_state[:idle_paused] == true,
       pause_ms_left: pause_ms_left(game_state)
     )
     |> forget_stale_bid()
+    |> sync_coach()
   end
 
   # Whether this view was at the table when the scores came up. A win is
@@ -186,8 +195,93 @@ defmodule Website45sV3Web.GameLive do
   defp pause_ms_left(_state), do: nil
 
   # The whole of that clock, so the turn line's edge never overdraws.
-  defp turn_ms_total(:discard), do: GameController.timing(:discard_timeout)
-  defp turn_ms_total(_phase), do: GameController.timing(:idle_timeout)
+  defp turn_ms_total(%{turn_total: total}) when is_integer(total), do: total
+  defp turn_ms_total(%{phase: :discard}), do: GameController.timing(:discard_timeout)
+  defp turn_ms_total(_state), do: GameController.timing(:idle_timeout)
+
+  ## Steps
+  #
+  # A player who sits on their bid, keep or card without finishing it is
+  # shown what to tap, as numbered marks on the table (`TableHelp.step_mark/1`):
+  # once for each of the three in a browser, which remembers them (the
+  # CoachMemory hook), and again whenever they open Help. `act` is what the
+  # table is waiting on from this player, `coach` the one whose marks show.
+
+  # Milliseconds before the marks appear: on the first hand, and after it.
+  @coach_delays %{solo: {20_000, 60_000}, shared: {10_000, 20_000}}
+
+  defp pending_act(assigns) do
+    if your_turn?(assigns), do: act_for(assigns.game_state.phase)
+  end
+
+  defp act_for(:bidding), do: :bid
+  defp act_for(:discard), do: :keep
+  defp act_for(:playing), do: :play
+
+  defp sync_coach(socket) do
+    was = socket.assigns.act
+
+    case pending_act(socket.assigns) do
+      ^was ->
+        socket
+
+      act ->
+        socket
+        |> finish_coach(was)
+        |> cancel_coach_timer()
+        |> assign(act: act, coach: nil)
+        |> start_coach(act)
+    end
+  end
+
+  # The player made the move the marks were showing: not again. A bot
+  # making it for them, or a pause, leaves the marks for when they are back.
+  defp finish_coach(%{assigns: %{coach: coach}} = socket, coach) when coach != nil do
+    if socket.assigns.auto_playing or socket.assigns.paused do
+      socket
+    else
+      socket
+      |> assign(
+        coach_asked: false,
+        coach_seen: MapSet.put(socket.assigns.coach_seen, coach)
+      )
+      |> push_event("coach_done", %{kind: Atom.to_string(coach)})
+    end
+  end
+
+  defp finish_coach(socket, _was), do: socket
+
+  defp start_coach(socket, nil), do: socket
+
+  defp start_coach(socket, act) do
+    cond do
+      socket.assigns.coach_asked ->
+        assign(socket, coach: act)
+
+      not connected?(socket) or act in socket.assigns.coach_seen ->
+        socket
+
+      true ->
+        assign(socket,
+          coach_timer: Process.send_after(self(), {:coach, act}, coach_delay(socket))
+        )
+    end
+  end
+
+  defp cancel_coach_timer(socket) do
+    if timer = socket.assigns.coach_timer, do: Process.cancel_timer(timer)
+    assign(socket, coach_timer: nil)
+  end
+
+  defp coach_delay(%{assigns: %{game_state: state, can_pause: solo}}) do
+    delays = Application.get_env(:website_45s_v3, :coach_delays, @coach_delays)
+    {first, later} = if solo, do: delays.solo, else: delays.shared
+    if state.team_1_history == [], do: first, else: later
+  end
+
+  # Help was opened: the marks are on the table when it closes, now or on
+  # this player's next move.
+  defp ask_coach(socket), do: assign(socket, coach_asked: true, coach: socket.assigns.act)
 
   @impl true
   # Views are sent to the player, not the page: one of another game (a
@@ -214,10 +308,20 @@ defmodule Website45sV3Web.GameLive do
   def handle_info({:next_game_failed, game}, %{assigns: %{game_id: game}} = socket),
     do: {:noreply, put_flash(socket, :error, "Could not start the next game. Try again.")}
 
-  def handle_info(:auto_playing, socket), do: {:noreply, assign(socket, :auto_playing, true)}
+  def handle_info(:auto_playing, socket),
+    do: {:noreply, socket |> assign(:auto_playing, true) |> sync_coach()}
 
   def handle_info(:auto_play_disabled, socket),
-    do: {:noreply, assign(socket, :auto_playing, false)}
+    do: {:noreply, socket |> assign(:auto_playing, false) |> sync_coach()}
+
+  # The player has sat on this move long enough (see "Steps").
+  def handle_info({:coach, act}, %{assigns: %{act: act}} = socket) do
+    if act in socket.assigns.coach_seen,
+      do: {:noreply, socket},
+      else: {:noreply, assign(socket, coach: act, coach_timer: nil)}
+  end
+
+  def handle_info({:coach, _act}, socket), do: {:noreply, socket}
 
   # Lobby notices can still arrive on "user:<id>" after the player moved to
   # the table (a private lobby they were in expiring, a late redirect).
@@ -309,8 +413,35 @@ defmodule Website45sV3Web.GameLive do
     {:noreply, show_dialog(socket, :overlay_visible)}
   end
 
+  # Help opens on the part of the hand being played.
   def handle_event("toggle_rules_overlay", _params, socket) do
-    {:noreply, show_dialog(socket, :rules_visible)}
+    socket = show_dialog(socket, :rules_visible)
+
+    if socket.assigns.rules_visible do
+      tab = TableHelp.tab_for(socket.assigns.game_state.phase)
+      {:noreply, socket |> assign(help_tab: tab) |> ask_coach()}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("help_tab", %{"tab" => tab}, socket) do
+    case Enum.find(TableHelp.tabs(), fn {key, _title} -> Atom.to_string(key) == tab end) do
+      {key, _title} -> {:noreply, assign(socket, help_tab: key)}
+      nil -> {:noreply, socket}
+    end
+  end
+
+  # The steps this browser has already shown (the CoachMemory hook).
+  def handle_event("coach_seen", %{"seen" => seen}, socket) when is_list(seen) do
+    seen =
+      for act <- [:bid, :keep, :play], Atom.to_string(act) in seen, into: MapSet.new(), do: act
+
+    socket = assign(socket, coach_seen: MapSet.union(socket.assigns.coach_seen, seen))
+
+    if socket.assigns.act in seen and not socket.assigns.coach_asked,
+      do: {:noreply, socket |> cancel_coach_timer() |> assign(coach: nil)},
+      else: {:noreply, socket}
   end
 
   def handle_event("toggle_partners", _params, socket) do
@@ -676,15 +807,16 @@ defmodule Website45sV3Web.GameLive do
           type="button"
           class="score-button"
           phx-click="toggle_rules_overlay"
-          aria-label="Quick rules"
+          aria-label="Help"
         >?</button>
+        <span id="coach-memory" phx-hook="CoachMemory" hidden></span>
       </header>
 
       <div
         id="game-status"
         class="game-status"
         phx-hook="ResumeAnywhere"
-        data-auto-playing={to_string(@auto_playing)}
+        data-auto-playing={to_string(@auto_playing or @idle_paused)}
       >
         <%!-- While a hand is in play the turn line is the headline; the
              phase is plain from the table itself. --%>
@@ -714,6 +846,7 @@ defmodule Website45sV3Web.GameLive do
             class="turn-clock"
             phx-hook="TurnClock"
             data-ms-left={@turn_ms_left}
+            data-ends={@game_state[:turn_ends]}
             role="timer"
           ></span>
           <%!-- Drains along the foot of the line over the last seconds. --%>
@@ -722,7 +855,7 @@ defmodule Website45sV3Web.GameLive do
             class="turn-edge"
             phx-hook="TurnClock"
             data-ms-left={@turn_ms_left}
-            data-ms-total={turn_ms_total(@game_state.phase)}
+            data-ms-total={turn_ms_total(@game_state)}
             aria-hidden="true"
           ></span>
         </div>
@@ -789,7 +922,11 @@ defmodule Website45sV3Web.GameLive do
           </header>
           <div class="dialog-body">
             <%= if @rules_visible do %>
-              <RulesComponents.quick_rules />
+              <TableHelp.help_panel
+                tab={@help_tab}
+                now={@in_hand && TableHelp.tab_for(@game_state.phase)}
+                game={@game_state}
+              />
             <% else %>
               <%= if @partners do %>
                 <.partner_options seats={@partners} changed_by={changed_by(@game_state, @user_id)} />
@@ -905,7 +1042,7 @@ defmodule Website45sV3Web.GameLive do
     "#{div(seconds, 60)}:#{seconds |> rem(60) |> Integer.to_string() |> String.pad_leading(2, "0")}"
   end
 
-  defp dialog_title(%{rules_visible: true}), do: "Quick rules"
+  defp dialog_title(%{rules_visible: true}), do: "Help"
   defp dialog_title(%{partners: [_ | _]}), do: "Partners"
   defp dialog_title(_assigns), do: "Scores"
 
@@ -1103,6 +1240,7 @@ defmodule Website45sV3Web.GameLive do
   defp phase_title(:final_scoring), do: "Game over"
   defp phase_title(phase), do: Phase.label(phase)
 
+  defp turn_message(%{paused: true, idle_paused: true}), do: "Paused · Tap to resume"
   defp turn_message(%{paused: true}), do: "Paused"
   defp turn_message(%{auto_playing: true}), do: "Bot playing · Tap to resume"
 
@@ -1440,6 +1578,7 @@ defmodule Website45sV3Web.GameLive do
       )
       |> assign(:bid_values, @bid_values)
       |> assign(:suit_symbols, @suit_symbols)
+      |> assign(:bid_step, bid_step(assigns))
       |> then(fn a ->
         if a.game_state.bagged and is_current_player, do: assign(a, :selected_bid, "15"), else: a
       end)
@@ -1457,7 +1596,18 @@ defmodule Website45sV3Web.GameLive do
         >
           Pass<span class="key-check" aria-hidden="true">✓</span>
         </button>
-        <div class="bid-numbers" role="group" aria-label="Bid amount">
+        <div
+          class={["bid-numbers", @bid_step == {:bid, :bid} && "step-target"]}
+          role="group"
+          aria-label="Bid amount"
+        >
+          <TableHelp.step_mark
+            :if={@bid_step == {:bid, :bid}}
+            id="step-bid"
+            flow={:bid}
+            step={:bid}
+            class="step-above"
+          />
           <%= for bid <- @bid_values do %>
             <% available = Rules.bid_allowed?(bid, @current_bid) and @can_control %>
             <button
@@ -1472,7 +1622,19 @@ defmodule Website45sV3Web.GameLive do
             </button>
           <% end %>
         </div>
-        <div class="bid-suits" role="group" aria-label="Trump suit">
+        <div
+          class={["bid-suits", match?({_, :trump}, @bid_step) && "step-target"]}
+          role="group"
+          aria-label="Trump suit"
+        >
+          <TableHelp.step_mark
+            :if={match?({_, :trump}, @bid_step)}
+            id="step-trump"
+            flow={elem(@bid_step, 0)}
+            step={:trump}
+            point="up"
+            class="step-below"
+          />
           <%= for {suit, symbol, color} <- @suit_symbols do %>
             <button
               type="button"
@@ -1491,6 +1653,18 @@ defmodule Website45sV3Web.GameLive do
     </div>
     """
   end
+
+  # The step of a bid its marks point at, as `{flow, step}` for
+  # `TableHelp.step_mark/1`; nil while they are not shown.
+  defp bid_step(%{coach: :bid, selected_suit: "pass"}), do: {:pass, :confirm}
+
+  defp bid_step(%{coach: :bid, game_state: %{bagged: true}, selected_suit: suit}),
+    do: {:bagged, if(suit, do: :confirm, else: :trump)}
+
+  defp bid_step(%{coach: :bid, selected_bid: nil}), do: {:bid, :bid}
+  defp bid_step(%{coach: :bid, selected_suit: nil}), do: {:bid, :trump}
+  defp bid_step(%{coach: :bid}), do: {:bid, :confirm}
+  defp bid_step(_assigns), do: nil
 
   defp bid_selection_complete?(nil, _suit), do: false
   defp bid_selection_complete?(_bid, nil), do: false
@@ -1607,6 +1781,13 @@ defmodule Website45sV3Web.GameLive do
           <span :if={@my_status != []} class="seat-sep" aria-hidden="true">·</span>
           <.seat_status_line status={@my_status} />
         </span>
+        <TableHelp.step_mark
+          :if={@coach in [:keep, :play]}
+          id="step-cards"
+          flow={@coach}
+          step={:cards}
+          class="step-beside step-before-pick"
+        />
       </p>
       <div
         class={["player-hand", if(length(@cards) > 5, do: "player-hand-eight", else: "hand-fan")]}
@@ -1653,22 +1834,46 @@ defmodule Website45sV3Web.GameLive do
     <%= cond do %>
       <% @auto_playing -> %>
         <p class="selection-summary"></p>
-        <button
-          type="button"
-          id="resume-control-overlay"
-          class="blue-button hand-action"
-          phx-click="resume_control"
-          phx-disable-with="Resuming…"
-          phx-mounted={JS.focus()}
-        >Resume playing</button>
+        <div class="hand-actions with-arrow">
+          <TableHelp.resume_arrow />
+          <button
+            type="button"
+            id="resume-control-overlay"
+            class="blue-button hand-action"
+            phx-click="resume_control"
+            phx-disable-with="Resuming…"
+            phx-mounted={JS.focus()}
+          >Resume playing</button>
+        </div>
+      <% @paused and @can_pause -> %>
+        <p class="selection-summary"></p>
+        <div class="hand-actions with-arrow">
+          <TableHelp.resume_arrow />
+          <button
+            type="button"
+            id="resume-game-button"
+            class="blue-button hand-action"
+            phx-click="unpause"
+          >Resume game</button>
+        </div>
       <% @game_state.phase == :bidding -> %>
         <p class="selection-summary" aria-live="polite">{bid_summary(assigns)}</p>
         <div class={["hand-actions", @can_redeal && "with-redeal"]}>
           <.redeal_button :if={@can_redeal} id="redeal-button" class="redeal-side" />
+          <TableHelp.step_mark
+            :if={match?({_, :confirm}, bid_step(assigns))}
+            id="step-confirm"
+            flow={elem(bid_step(assigns), 0)}
+            step={:confirm}
+            class="step-above"
+          />
           <button
             type="button"
             id="confirm-bid-button"
-            class="blue-button hand-action"
+            class={[
+              "blue-button hand-action",
+              match?({_, :confirm}, bid_step(assigns)) && "step-target"
+            ]}
             phx-click="confirm_bid"
             phx-disable-with="Sending…"
             disabled={not @can_bid or not bid_selection_complete?(@selected_bid, @selected_suit)}
@@ -1676,22 +1881,31 @@ defmodule Website45sV3Web.GameLive do
         </div>
       <% true -> %>
         <p id="selection-summary" class="selection-summary" aria-live="polite"></p>
-        <button
-          :if={@game_state.phase == :discard}
-          type="button"
-          id="confirm-discard-button"
-          class="blue-button hand-action"
-          data-hand-action="confirm_discard"
-          disabled
-        >Choose cards to keep</button>
-        <button
-          :if={@game_state.phase == :playing}
-          type="button"
-          id="play-card-button"
-          class="blue-button hand-action"
-          data-hand-action="play-card"
-          disabled
-        >Play Card</button>
+        <div class="hand-actions">
+          <TableHelp.step_mark
+            :if={@coach in [:keep, :play]}
+            id="step-confirm"
+            flow={@coach}
+            step={:confirm}
+            class="step-above step-after-pick"
+          />
+          <button
+            :if={@game_state.phase == :discard}
+            type="button"
+            id="confirm-discard-button"
+            class="blue-button hand-action"
+            data-hand-action="confirm_discard"
+            disabled
+          >Choose cards to keep</button>
+          <button
+            :if={@game_state.phase == :playing}
+            type="button"
+            id="play-card-button"
+            class="blue-button hand-action"
+            data-hand-action="play-card"
+            disabled
+          >Play Card</button>
+        </div>
     <% end %>
     """
   end

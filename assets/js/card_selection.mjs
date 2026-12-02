@@ -78,6 +78,8 @@ export const CardSelection = {
   },
   render() {
     this.el.dataset.selectedCards = JSON.stringify([...this.selectedCards])
+    // The step marks point at the cards until one is picked, then at the button.
+    this.el.dataset.picked = String(this.selectedCards.size > 0)
     this.el.querySelectorAll('button[data-card]').forEach(button => {
       const selected = this.selectedCards.has(button.dataset.card)
       button.setAttribute('aria-pressed', String(selected))

@@ -140,6 +140,9 @@ defmodule Website45sV3.Analytics.Timeline do
   defp describe(%{"e" => "resume"} = e, names),
     do: "#{name(names, e["p"])} takes back control"
 
+  defp describe(%{"e" => "pause", "idle" => true} = e, names),
+    do: "#{name(names, e["p"])} timed out in #{e["phase"]}; the game pauses"
+
   defp describe(%{"e" => "pause"} = e, names),
     do: "#{name(names, e["p"])} paused the game during #{e["phase"]}"
 

@@ -17,6 +17,7 @@ import {PauseClock} from "./pause_clock.mjs"
 import {ScoringCountdown} from "./scoring_countdown.mjs"
 import {ResumeAnywhere} from "./resume_anywhere.mjs"
 import {TurnAttention} from "./turn_attention.mjs"
+import {CoachMemory} from "./coach_memory.mjs"
 import {Celebrate} from "./confetti.mjs"
 import {Turnstile} from "./turnstile_hook.mjs"
 import {RulesNav} from "./rules_nav.mjs"
@@ -92,6 +93,7 @@ Hooks.CardMotion = CardMotion
 Hooks.Deal = Deal
 Hooks.TurnClock = TurnClock
 Hooks.TurnAttention = TurnAttention
+Hooks.CoachMemory = CoachMemory
 Hooks.Celebrate = Celebrate
 
 // Drains the progress bar of a flash message and then clicks it away. Only

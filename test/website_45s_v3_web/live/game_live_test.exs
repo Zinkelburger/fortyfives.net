@@ -1698,9 +1698,9 @@ defmodule Website45sV3Web.GameLiveTest do
       assert bar =~ ~s(aria-label="Game: your team 40, opponents 60")
       refute bar =~ "High"
 
-      # A hand that scored nothing is a dash on the sheet, as on paper.
+      # A hand that scored nothing is a 0 on the sheet.
       assert html =~
-               ~r/<td class="score-you score-total">\s*40\s*<\/td>\s*<td class="score-change score-you">\s*—\s*</
+               ~r/<td class="score-you score-total">\s*40\s*<\/td>\s*<td class="score-change score-you">\s*0\s*</
     end
 
     test "each seat shows how many cards it kept while keeping, and not in the tricks",

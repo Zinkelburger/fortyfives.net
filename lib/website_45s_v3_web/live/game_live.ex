@@ -1319,6 +1319,20 @@ defmodule Website45sV3Web.GameLive do
 
   defp turn_message(%{game_state: %{phase: :discard}}), do: "Tap the cards you want to keep"
 
+  # All four have bid: the bids stay up a moment before the keep.
+  defp turn_message(
+         %{
+           game_state: %{
+             phase: :bidding,
+             current_player_id: nil,
+             winning_bid: {bid, bidder, suit}
+           }
+         } =
+           assigns
+       )
+       when bid > 0,
+       do: "#{who(assigns, bidder)} won the bid · #{bid} #{@symbols[suit]}"
+
   defp turn_message(%{game_state: %{phase: :bidding, bagged: true}} = assigns)
        when assigns.user_id == assigns.game_state.current_player_id,
        do: "Your bid is 15 · Choose trump"
@@ -2211,7 +2225,7 @@ defmodule Website45sV3Web.GameLive do
       {if @total, do: minus(@total), else: "—"}
     </td>
     <td class={["score-change", @you && "score-you"]}>
-      {if @change in [nil, "0"], do: "—", else: minus(@change)}
+      {if @change, do: minus(@change), else: "—"}
     </td>
     """
   end

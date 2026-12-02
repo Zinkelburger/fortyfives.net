@@ -235,6 +235,35 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert length(state.hands[dealer]) == 8
     end
 
+    test "the four bids stay on the table, nobody's turn, before the keep" do
+      override_timings(bid_display: 60_000)
+      pid = start_test_game(@humans)
+      state = GameController.get_game_state(pid)
+      dealer = state.dealing_player_id
+      [first, second, third] = bidders_before_dealer(state)
+
+      bid!(pid, first, "15", :hearts)
+      bid!(pid, second, "0", :pass)
+      bid!(pid, third, "20", :spades)
+      bid!(pid, dealer, "0", :pass)
+
+      state = GameController.get_game_state(pid)
+      assert state.phase == :bidding
+      assert state.current_player_id == nil
+      assert state.bids[dealer] == {0, :pass}
+      assert state.winning_bid == {20, third, :spades}
+
+      # A late move does nothing while the bids are shown.
+      send(pid, {:player_bid, first, "25", :hearts})
+      assert GameController.get_game_state(pid).winning_bid == {20, third, :spades}
+
+      send(pid, :end_bidding)
+      state = GameController.get_game_state(pid)
+      assert state.phase == :discard
+      assert state.trump == :spades
+      assert length(state.hands[third]) == 8
+    end
+
     test "a player who is not the dealer cannot match the high bid either" do
       pid = start_test_game(@humans)
       state = GameController.get_game_state(pid)

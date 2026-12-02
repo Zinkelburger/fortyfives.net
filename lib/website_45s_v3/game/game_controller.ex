@@ -43,6 +43,9 @@ defmodule Website45sV3.Game.GameController do
     # waiting, and when it runs out the game pauses (see `idle_pause/2`).
     solo_turn_timeout: 120_000,
     bot_move_delay: 1_000,
+    # How long the four bids stay on the table after the last one, before
+    # the keep.
+    bid_display: 1_500,
     trick_transition: 2_000,
     # How long the deal after the keep holds the bidder's lead: `:planned`
     # for the deal's own length (`Website45sV3.Game.Deal`), or milliseconds.
@@ -102,7 +105,12 @@ defmodule Website45sV3.Game.GameController do
   # The messages that move a trick or score screen on (see
   # `schedule_transition/2`).
   defguardp is_transition(message)
-            when message in [:transition_to_scoring, :transition_to_final_scoring, :end_scoring] or
+            when message in [
+                   :end_bidding,
+                   :transition_to_scoring,
+                   :transition_to_final_scoring,
+                   :end_scoring
+                 ] or
                    (is_tuple(message) and tuple_size(message) == 2 and
                       elem(message, 0) in [:transition_to_end_bid, :end_deal])
 
@@ -1151,6 +1159,7 @@ defmodule Website45sV3.Game.GameController do
     %{state | transitions: [{ref, message} | state.transitions]}
   end
 
+  defp transition_delay(:end_bidding), do: timing(:bid_display)
   defp transition_delay(:end_scoring), do: timing(:scoring_display)
   # Only after a pause: the deal is shown finished by then.
   defp transition_delay({:end_deal, _bidder}), do: 0
@@ -1967,6 +1976,14 @@ defmodule Website45sV3.Game.GameController do
 
   defp handle_message(_msg, state), do: {:noreply, state}
 
+  defp transition(:end_bidding, %{phase: :bidding, bids_placed: 4} = state) do
+    new_state = maybe_start_discard(state)
+    broadcast_state(new_state)
+    {:noreply, new_state}
+  end
+
+  defp transition(:end_bidding, state), do: {:noreply, state}
+
   defp transition({:transition_to_end_bid, winning_player_id}, %{phase: :playing} = state) do
     new_state = %{
       state
@@ -2326,7 +2343,7 @@ defmodule Website45sV3.Game.GameController do
       |> log("bid", %{p: GameEvents.seat(state, player_id), v: bid, s: suit, b: from_bot})
       |> record_bid(player_id, bid, suit)
       |> maybe_bag_dealer()
-      |> maybe_start_discard()
+      |> maybe_hold_bids()
 
     broadcast_state(new_state)
 
@@ -2357,7 +2374,14 @@ defmodule Website45sV3.Game.GameController do
 
   defp maybe_bag_dealer(state), do: state
 
-  # Once all four have bid, the winner takes the kitty and names trump.
+  # Once all four have bid, the bids stay on the table a moment, nobody's
+  # turn, so the last one is seen before the keep.
+  defp maybe_hold_bids(%{bids_placed: 4} = state),
+    do: schedule_transition(%{state | current_player_id: nil}, :end_bidding)
+
+  defp maybe_hold_bids(state), do: state
+
+  # Then the winner takes the kitty and names trump.
   defp maybe_start_discard(%{bids_placed: 4} = state) do
     {bid, winner, suit} = state.winning_bid
     {kitty, deck} = draw_cards(state.deck, 3)

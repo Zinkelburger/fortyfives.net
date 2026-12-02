@@ -31,6 +31,7 @@ config :website_45s_v3, Website45sV3.Mailer, adapter: Bamboo.TestAdapter
 # Idle/discard timeouts stay long so tests control every move themselves.
 config :website_45s_v3, :game_timings,
   bot_move_delay: 10,
+  bid_display: 0,
   trick_transition: 10,
   scoring_display: 10,
   deal_display: 0

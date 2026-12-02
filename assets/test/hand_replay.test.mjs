@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {beats, turnOrder, stepStart, stepBefore, stepAfter, pausable, STOPPED, TIMING} from '../js/hand_replay.mjs'
+import {beats, turnOrder, SPEEDS, speedAfter, stepStart, stepBefore, stepAfter, pausable, STOPPED, TIMING} from '../js/hand_replay.mjs'
 
 // The rules page's example hand, as RulesGuide.replay/0 gives it.
 const hand = {
@@ -25,7 +25,7 @@ test('the turn starts on the dealer\'s left and ends with the dealer', () => {
 
 test('the beats go through the five steps in order', () => {
   const steps = beats(hand).map(beat => beat.step)
-  assert.deepEqual([...new Set(steps)], [1, 2, 3, 4, 5])
+  assert.deepEqual([...new Set(steps)], [0, 1, 2, 3, 4, 5])
   assert.deepEqual(steps, [...steps].sort((a, b) => a - b))
 })
 
@@ -77,18 +77,26 @@ test('the table rests between two steps, and the next step is marked before it m
     assert.deepEqual([list[at].act, list[at].wait], ['begin', TIMING.lead])
     assert.ok(list[at - 1].wait >= TIMING.rest, `step ${step - 1} ends with a rest`)
   }
-  assert.equal(list.filter(beat => beat.act === 'begin').length, 4)
+  assert.equal(list.filter(beat => beat.act === 'begin').length, 5)
 })
 
-test('Deal, Bid and Keep take two to four seconds each', () => {
+test('Play holds on Setup before the deal', () => {
+  const list = beats(hand)
+  assert.deepEqual([list[0].step, list[0].act, list[0].wait], [0, 'begin', TIMING.settle])
+  assert.equal(list[1].act, 'gather')
+  assert.ok(TIMING.settle <= TIMING.rest)
+})
+
+test('Deal, Bid and Keep take six to twelve seconds each, the rest after them included', () => {
   const length = step => beats(hand).filter(b => b.step === step).reduce((ms, b) => ms + b.wait, 0)
-  for (const step of [1, 2, 3]) assert.ok(length(step) > 2000 && length(step) < 4000, `step ${step}: ${length(step)}`)
+  for (const step of [1, 2, 3]) assert.ok(length(step) > 6000 && length(step) < 12000, `step ${step}: ${length(step)}`)
   assert.ok(TIMING.card <= TIMING.seat)
 })
 
 test('a step begins at its first beat, and what came before it is the table it starts from', () => {
   const list = beats(hand)
-  assert.equal(stepStart(list, 1), 0)
+  assert.equal(stepStart(list, 0), 0)
+  assert.equal(stepStart(list, 1), 1)
   for (const step of [2, 3, 4, 5]) {
     const at = stepStart(list, step)
     assert.equal(list[at].step, step)
@@ -97,6 +105,13 @@ test('a step begins at its first beat, and what came before it is the table it s
   assert.equal(list[stepStart(list, 3) + 1].act, 'kitty')
   assert.equal(list[stepStart(list, 4) + 1].act, 'play')
   assert.equal(stepStart(list, 6), list.length)
+})
+
+test('the speed button steps through the speeds and comes back round', () => {
+  assert.deepEqual(SPEEDS, [1, 1.5, 2])
+  assert.equal(speedAfter(1), 1.5)
+  assert.equal(speedAfter(1.5), 2)
+  assert.equal(speedAfter(2), 1)
 })
 
 test('Back and Next stay between Setup and the last step', () => {
@@ -170,6 +185,32 @@ test('a wait begun while paused starts on Resume', async () => {
   timers.advance(50)
   await wait
   assert.equal(done, true)
+})
+
+test('a new speed stretches what is left of the wait, paused or not', async () => {
+  const timers = fakeTimers()
+  const clock = pausable(timers)
+  let done = false
+  const wait = clock.sleep(1000).then(() => { done = true })
+  timers.advance(400)
+  clock.rescale(0.5)
+  timers.advance(299)
+  await Promise.resolve()
+  assert.equal(done, false)
+  timers.advance(1)
+  await wait
+  assert.equal(done, true)
+
+  let later = false
+  const held = clock.sleep(100).then(() => { later = true })
+  clock.pause()
+  clock.rescale(2)
+  clock.resume()
+  timers.advance(199)
+  await Promise.resolve()
+  assert.equal(later, false)
+  timers.advance(1)
+  await held
 })
 
 test('stop ends the wait under way, paused or not', async () => {

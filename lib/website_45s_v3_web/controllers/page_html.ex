@@ -324,7 +324,8 @@ defmodule Website45sV3Web.PageHTML do
 
   On screen the two are one player (`assets/js/hand_replay.mjs`). It plays
   the example hand on the table (`RulesGuide.replay/0`): the cards stay
-  blank and move from seat to seat, each player says their bid, and the
+  blank and move from seat to seat, turning up as they are played to the
+  middle, each player says their bid, and the
   line of the step being shown is marked. A line shows its step when it is
   picked, and the first line, Setup, is the table as dealt. Everything the
   hand shows in words is rendered here, hidden, for the script to show in
@@ -401,6 +402,11 @@ defmodule Website45sV3Web.PageHTML do
               <span><span class="sr-only">Opponents</span> {signed(@hand.scores.them)}</span>
             </span>
           </div>
+          <span hidden data-replay-faces>
+            <%= for {plays, trick} <- Enum.with_index(@hand.faces), {seat, card} <- plays do %>
+              <span data-face={"#{trick}-#{seat}"}><.rule_card card={card} /></span>
+            <% end %>
+          </span>
           <figcaption>
             Partners sit across from each other. <br /> The game moves clockwise (to the left).
           </figcaption>
@@ -410,7 +416,7 @@ defmodule Website45sV3Web.PageHTML do
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="m14.5 6-6 6 6 6" />
             </svg>
-            Back
+            <span class="learn-player-skip-label">Back</span>
           </button>
           <button type="button" class="learn-player-play" data-replay-button hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -421,10 +427,19 @@ defmodule Website45sV3Web.PageHTML do
             <span data-replay-label>Watch a hand</span>
           </button>
           <button type="button" class="learn-player-skip" data-replay-next hidden>
-            Next
+            <span class="learn-player-skip-label">Next</span>
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="m9.5 6 6 6-6 6" />
             </svg>
+          </button>
+          <button
+            type="button"
+            class="learn-player-speed"
+            data-replay-speed
+            aria-label="Speed"
+            hidden
+          >
+            1×
           </button>
         </div>
       </div>

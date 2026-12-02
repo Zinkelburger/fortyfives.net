@@ -744,7 +744,7 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .learn-body > section {
-        margin-top: 88px;
+        margin-top: 44px;
         padding-top: 22px;
         border-top: 2px solid #d2e8f9;
 }
@@ -760,7 +760,7 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .learn-body > section > section {
-        margin-top: 44px;
+        margin-top: 22px;
         padding-top: 24px;
         border-top: 1px solid var(--learn-line);
 }
@@ -790,7 +790,7 @@ input[type='checkbox'], input[type='radio'] {
 #score { --learn-part-height: 1700px; }
 #example { --learn-part-height: 1250px; }
 #questions { --learn-part-height: 1050px; }
-#online { --learn-part-height: 720px; }
+#online { --learn-part-height: 160px; }
 
 /* The containment also keeps a last child's bottom margin inside its part,
    where it would fold into the next part's top margin; without it the gap
@@ -800,6 +800,7 @@ input[type='checkbox'], input[type='radio'] {
 :is(#cards, #hand > section, #example, #questions) > :is(section, ul, ol, dl):last-child > :last-child {
         margin-bottom: 0;
 }
+
 
 .learn-page h2 {
         margin: 0 0 18px;
@@ -879,8 +880,16 @@ input[type='checkbox'], input[type='radio'] {
         text-decoration: none;
 }
 
-.learn-end {
-        margin-top: 28px;
+.learn-play-online {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+}
+
+.learn-play-online svg {
+        width: 1em;
+        height: 1em;
+        fill: currentColor;
 }
 
 /* Only paper carries this line. */
@@ -1501,15 +1510,30 @@ input[type='checkbox'], input[type='radio'] {
         .learn-seats-trick [data-slot] {
                 position: absolute;
                 display: flex;
+                align-items: center;
+                justify-content: center;
                 width: 0.8em;
                 height: 1.16em;
                 margin: -0.58em 0 0 -0.4em;
         }
 
-        .learn-seats-trick [data-slot="top"] { top: -1em; }
-        .learn-seats-trick [data-slot="you"] { top: 1em; }
-        .learn-seats-trick [data-slot="left"] { left: -1.25em; }
-        .learn-seats-trick [data-slot="right"] { left: 1.25em; }
+        .learn-seats-trick [data-slot="top"] { top: -1.6em; }
+        .learn-seats-trick [data-slot="you"] { top: 1.6em; }
+        .learn-seats-trick [data-slot="left"] { left: -1.95em; }
+        .learn-seats-trick [data-slot="right"] { left: 1.95em; }
+
+        /* A played card, face up: the rules page's card, sized to the
+           table. */
+        .learn-seat-card.is-up {
+                width: auto;
+                height: auto;
+                border-radius: 5px;
+                background: none;
+        }
+
+        .learn-seat-card.is-up .learn-card {
+                font-size: 1em;
+        }
 
         .learn-seat-card.is-best {
                 outline: 0.18em solid #81cbf8;
@@ -1543,7 +1567,7 @@ input[type='checkbox'], input[type='radio'] {
                 color: #041624;
         }
 
-        /* The bar: Back, the button that plays and pauses, Next. */
+        /* The bar: Back, the button that plays and pauses, Next, the speed. */
         .learn-player-bar {
                 display: flex;
                 align-items: center;
@@ -1604,7 +1628,15 @@ input[type='checkbox'], input[type='radio'] {
         }
 
         .learn-player-skip:first-child { padding-left: 6px; }
-        .learn-player-skip:last-child { padding-right: 6px; }
+        .learn-player-skip[data-replay-next] { padding-right: 6px; }
+
+        /* The speed: as narrow as a tap allows, and as wide as 1.5×
+           whatever it shows, so the bar holds still. */
+        .learn-player-bar .learn-player-speed {
+                min-width: max(44px, 3.25em);
+                padding: 0 8px;
+                font-variant-numeric: tabular-nums;
+        }
 
         /* Wide enough for its longest label, so the bar holds still. */
         .learn-player-bar .learn-player-play {
@@ -1736,7 +1768,7 @@ input[type='checkbox'], input[type='radio'] {
         }
 }
 
-/* Phones: the three buttons fit one row. */
+/* Phones: the four buttons fit one row. */
 @media screen and (max-width: 600px) {
         .learn-player-bar {
                 gap: 6px;
@@ -1749,11 +1781,31 @@ input[type='checkbox'], input[type='radio'] {
         }
 
         .learn-player-bar .learn-player-skip:first-child { padding-left: 4px; }
-        .learn-player-bar .learn-player-skip:last-child { padding-right: 4px; }
+        .learn-player-bar .learn-player-skip[data-replay-next] { padding-right: 4px; }
 
         .learn-player-skip svg {
                 width: 16px;
                 height: 16px;
+        }
+}
+
+/* Narrow phones: Back and Next keep only their arrows, so the button that
+   plays keeps room for its label beside the speed. */
+@media screen and (max-width: 440px) {
+        .learn-player-bar .learn-player-skip,
+        .learn-player-bar .learn-player-skip:first-child,
+        .learn-player-bar .learn-player-skip[data-replay-next] {
+                min-width: 44px;
+                padding: 0;
+        }
+
+        .learn-player-skip-label {
+                position: absolute;
+                width: 1px;
+                height: 1px;
+                overflow: hidden;
+                clip: rect(0 0 0 0);
+                white-space: nowrap;
         }
 }
 
@@ -2920,11 +2972,11 @@ input[type='checkbox'], input[type='radio'] {
         }
 
         .learn-body > section {
-                margin-top: 64px;
+                margin-top: 32px;
         }
 
         .learn-body > section > section {
-                margin-top: 36px;
+                margin-top: 18px;
         }
 
         .learn-table th,

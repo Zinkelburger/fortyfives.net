@@ -1,10 +1,14 @@
 // At a glance on the rules page (PageHTML.seats/1) is a player: a table, a
 // bar (Back, Play, Next) and the lines of a hand, with Setup before them.
 // It plays the example hand on the table, as RulesGuide.replay/0 gives it.
-// The cards stay blank. They are dealt from the deck by the dealer, the
-// players say their bids, the kitty goes to the high bidder, everyone
+// The cards in hand stay blank. They are dealt from the deck by the dealer,
+// the players say their bids, the kitty goes to the high bidder, everyone
 // discards and is dealt back up to five, the five tricks are played to the
-// middle and go to whoever takes them, and the score shows.
+// middle, each card turning up as it lands, and go to whoever takes them,
+// and the score shows.
+//
+// A speed button (1×, 1.5×, 2×) divides every wait and flight; the choice
+// is kept in the browser.
 //
 // The line of the step on the table is marked. Picking a line, or Back or
 // Next, puts the table as it is when that step begins, plays the step and
@@ -16,20 +20,37 @@
 // layout decides every resting place and a resize needs no care.
 
 export const TIMING = {
-  card: 300, // a card's flight
-  stagger: 45, // between the cards dealt to one seat
-  seat: 300, // between seats, in the deal
-  redeal: 260, // between seats, dealing back up to five
-  bid: 480, // between bids
-  trump: 700, // the bid that won, alone
-  kitty: 600, // the kitty to the high bidder
-  discard: 320, // the discards leaving
-  play: 170, // between the cards of a trick
-  won: 320, // the trick, with its best card marked
-  take: 320, // the trick to its winner
-  next: 100, // before the next trick is led
-  rest: 800, // the table at the end of a step, before the next one
-  lead: 400, // a step's line marked, before its first move
+  settle: 1500, // Setup marked, the table as dealt, before anything moves
+  card: 450, // a card's flight
+  stagger: 80, // between the cards dealt to one seat
+  seat: 600, // between seats, in the deal
+  redeal: 550, // between seats, dealing back up to five
+  bid: 1100, // between bids
+  trump: 1500, // the bid that won, alone
+  kitty: 1000, // the kitty to the high bidder
+  discard: 600, // the discards leaving
+  play: 650, // between the cards of a trick: a flight and a turn
+  turn: 180, // a played card turning up
+  won: 900, // the trick, with its best card marked
+  take: 600, // the trick to its winner
+  next: 500, // before the next trick is led
+  rest: 3000, // the table at the end of a step, before the next one
+  lead: 1000, // a step's line marked, before its first move
+}
+
+// The speeds the player offers, in the order its speed button steps
+// through them. Every wait and every flight is divided by the speed.
+export const SPEEDS = [1, 1.5, 2]
+export const speedAfter = speed => SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]
+const SPEED_KEY = 'rulesReplaySpeed'
+
+function savedSpeed() {
+  try {
+    const speed = Number(localStorage.getItem(SPEED_KEY))
+    return SPEEDS.includes(speed) ? speed : SPEEDS[0]
+  } catch {
+    return SPEEDS[0]
+  }
 }
 
 const HAND = 5
@@ -44,13 +65,15 @@ export function turnOrder(seats, dealer) {
 
 // The hand as beats in order. A beat is one thing happening at the table
 // (`act`, at a `seat`) in one of the five steps, and the `wait` after it.
-// Between two steps the table rests, then the next step's line is marked
-// a moment before anything moves (`begin`).
+// Play first holds on Setup, the table as dealt. Between two steps the
+// table rests, then the next step's line is marked a moment before anything
+// moves (`begin`).
 export function beats(hand, t = TIMING) {
   const round = turnOrder(hand.seats, hand.dealer)
   const list = []
   const add = (step, act, wait, more = {}) => list.push({step, act, wait, ...more})
 
+  add(0, 'begin', t.settle)
   add(1, 'gather', t.card + 100)
   round.forEach(seat => add(1, 'deal', t.seat, {seat, count: HAND}))
   add(1, 'deal', t.seat + t.rest, {seat: 'kitty', count: KITTY})
@@ -70,7 +93,7 @@ export function beats(hand, t = TIMING) {
   add(4, 'begin', t.lead)
   hand.tricks.forEach((trick, index) => {
     const last = index === hand.tricks.length - 1
-    trick.plays.forEach(seat => add(4, 'play', t.play, {seat}))
+    trick.plays.forEach(seat => add(4, 'play', t.play, {seat, trick: index}))
     add(4, 'win', t.won, {seat: trick.winner})
     add(4, 'take', last ? t.rest : t.next, {seat: trick.winner})
   })
@@ -91,7 +114,8 @@ export const stepBefore = step => Math.max(0, step - 1)
 export const stepAfter = (step, last) => Math.min(last, step + 1)
 
 // A wait that Pause holds and Resume lets run out. One wait at a time.
-// `stop` ends the wait under way: its promise rejects with STOPPED.
+// `rescale` stretches what is left of it (a new speed). `stop` ends the
+// wait under way: its promise rejects with STOPPED.
 export const STOPPED = Symbol('stopped')
 
 export function pausable({setTimeout: set, clearTimeout: clear, now}) {
@@ -120,6 +144,13 @@ export function pausable({setTimeout: set, clearTimeout: clear, now}) {
       if (!paused) return
       paused = false
       if (wait) arm()
+    },
+    rescale(factor) {
+      if (!wait) return
+      if (paused) { wait.left *= factor; return }
+      clear(wait.timer)
+      wait.left = Math.max(0, wait.left - (now() - wait.since)) * factor
+      arm()
     },
     stop() {
       paused = false
@@ -158,10 +189,12 @@ export const HandReplay = {
     this.table = el.querySelector('.learn-seats-table')
     this.stage = el.querySelector('.learn-player-stage')
     this.setup = this.table.innerHTML
+    this.faces = el.querySelector('[data-replay-faces]')
     this.button = el.querySelector('[data-replay-button]')
     this.label = el.querySelector('[data-replay-label]')
     this.back = el.querySelector('[data-replay-back]')
     this.next = el.querySelector('[data-replay-next]')
+    this.speedButton = el.querySelector('[data-replay-speed]')
     this.live = el.querySelector('[data-replay-live]')
     this.lines = [...el.querySelectorAll('[data-replay-step]')]
     this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -173,6 +206,7 @@ export const HandReplay = {
 
     this.onClick = event => {
       const target = event.target
+      if (this.speedButton.contains(target)) return this.setSpeed(speedAfter(this.speed))
       if (this.button.contains(target)) this.press()
       else if (this.back.contains(target)) this.show(stepBefore(this.step))
       else if (this.next.contains(target)) this.show(stepAfter(this.step, this.last))
@@ -192,7 +226,8 @@ export const HandReplay = {
     this.until = null
     this.showStep(SETUP, {quiet: true})
     this.setState('idle')
-    for (const control of [this.button, this.back, this.next]) control.hidden = false
+    this.setSpeed(savedSpeed(), {save: false})
+    for (const control of [this.button, this.back, this.next, this.speedButton]) control.hidden = false
   },
 
   destroyed() {
@@ -207,6 +242,21 @@ export const HandReplay = {
     this.label.textContent = LABELS[state]
   },
 
+  // Takes effect at once, on the wait and the flights under way too, and
+  // is kept for the next visit.
+  setSpeed(speed, {save = true} = {}) {
+    const was = this.speed
+    this.speed = speed
+    if (was && was !== speed) {
+      this.clock.rescale(was / speed)
+      for (const flight of this.flights()) flight.playbackRate *= speed / was
+    }
+    this.speedButton.textContent = `${speed}×`
+    this.speedButton.setAttribute('aria-label', `Speed ${speed}×`)
+    if (!save) return
+    try { localStorage.setItem(SPEED_KEY, String(speed)) } catch {}
+  },
+
   // The table as dealt, as the page rendered it.
   reset() {
     this.clock.stop()
@@ -218,18 +268,20 @@ export const HandReplay = {
   },
 
   // The button: pause, or play on to the end of the hand from where the
-  // table is. After the score, from the deal again.
+  // table is. After the score, from Setup again.
   async press() {
     if (this.state === 'playing') {
       this.clock.pause()
+      this.flights().filter(flight => flight.playState === 'running').forEach(flight => flight.pause())
       return this.setState('paused')
     }
     this.until = null
     if (this.state === 'paused') {
       this.setState('playing')
+      this.flights().filter(flight => flight.playState === 'paused').forEach(flight => flight.play())
       return this.clock.resume()
     }
-    if (this.state === 'done') await this.cue(1)
+    if (this.state === 'done') await this.cue(SETUP)
     this.run()
   },
 
@@ -267,7 +319,7 @@ export const HandReplay = {
         if (this.until !== null && beat.step > this.until) break
         this.showStep(beat.step)
         await this[beat.act](beat)
-        await this.clock.sleep(beat.wait)
+        await this.clock.sleep(beat.wait / this.speed)
         this.cursor += 1
       }
     } catch (reason) {
@@ -320,6 +372,8 @@ export const HandReplay = {
   // ---- The table --------------------------------------------------------
 
   find(selector) { return this.table.querySelector(selector) },
+  // The cards' animations, so Pause and the speed reach them too.
+  flights() { return this.table.getAnimations({subtree: true}) },
   seat(seat) { return this.find(`[data-seat="${seat}"]`) },
   row(seat) { return this.seat(seat).querySelector('.learn-seat-cards') },
   cards(seat) { return [...this.row(seat).querySelectorAll(CARD)] },
@@ -347,10 +401,10 @@ export const HandReplay = {
       if (was && near(was.rest, rest)) continue
       card.getAnimations().forEach(animation => animation.cancel())
       const from = was ? was.seen : deck
-      const delay = Math.max(0, dealt.indexOf(card)) * TIMING.stagger
+      const delay = Math.max(0, dealt.indexOf(card)) * TIMING.stagger / this.speed
       card.animate(
         [{transform: `translate(${from.x - rest.x}px, ${from.y - rest.y}px)`}, {transform: 'none'}],
-        {duration: TIMING.card, delay, easing: EASE, fill: 'backwards'}
+        {duration: TIMING.card / this.speed, delay, easing: EASE, fill: 'backwards'}
       )
     }
   },
@@ -365,7 +419,7 @@ export const HandReplay = {
           {opacity: 1},
           {transform: `translate(${point.x - seen.x}px, ${point.y - seen.y}px) scale(${scale})`, opacity: 0},
         ],
-        {duration: TIMING.card, easing: 'ease-in', fill: 'forwards'}
+        {duration: TIMING.card / this.speed, easing: 'ease-in', fill: 'forwards'}
       )
     }
   },
@@ -373,7 +427,7 @@ export const HandReplay = {
   // The length of a flight, for a beat that waits one out.
   flight(ms) {
     if (this.instant) return Promise.resolve()
-    return this.clock.sleep(this.still?.matches ? 0 : ms)
+    return this.clock.sleep(this.still?.matches ? 0 : ms / this.speed)
   },
 
   // ---- The beats --------------------------------------------------------
@@ -433,9 +487,24 @@ export const HandReplay = {
     this.move(() => { gone.forEach(card => card.remove()) })
   },
 
-  play({seat}) {
+  // The card goes to the middle face down and turns up when it lands.
+  play({seat, trick}) {
     const card = this.cards(seat).pop()
     this.move(() => { this.find(`[data-slot="${seat}"]`).append(card) })
+    const flight = card.getAnimations()[0]
+    if (!flight) return this.turnUp(card, seat, trick)
+    const up = () => { if (card.isConnected) this.turnUp(card, seat, trick) }
+    flight.finished.then(up, up)
+  },
+
+  // A played card shows its face, as the page rendered it.
+  turnUp(card, seat, trick) {
+    const face = this.faces?.querySelector(`[data-face="${trick}-${seat}"] .learn-card`)
+    if (!face || card.classList.contains('is-up')) return
+    card.classList.add('is-up')
+    card.append(face.cloneNode(true))
+    if (this.instant || this.still?.matches) return
+    card.animate([{transform: 'scaleX(0)'}, {transform: 'none'}], {duration: TIMING.turn / this.speed, easing: 'ease-out'})
   },
 
   win({seat}) {

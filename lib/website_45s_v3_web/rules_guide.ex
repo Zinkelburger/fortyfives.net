@@ -263,9 +263,11 @@ defmodule Website45sV3Web.RulesGuide do
 
   @doc """
   The example hand as the Setup figure plays it back
-  (`PageHTML.seats/1`, `assets/js/hand_replay.mjs`): no cards are shown,
-  so only who deals, bids, keeps how many, plays in what order and takes
-  each trick, and the score. Players are named by their seat in the figure.
+  (`PageHTML.seats/1`, `assets/js/hand_replay.mjs`): who deals, bids,
+  keeps how many, plays in what order and takes each trick, and the score.
+  Cards in hand stay face down; `faces` holds the cards of each trick, as
+  `{seat, card}` in the order played, which turn up as they reach the
+  middle. Players are named by their seat in the figure.
   """
   def replay do
     hand = example()
@@ -285,6 +287,10 @@ defmodule Website45sV3Web.RulesGuide do
             plays: for({player, _card} <- trick.plays, do: seat[player]),
             winner: seat[trick.winner]
           }
+        end,
+      faces:
+        for trick <- hand.tricks do
+          for {player, card} <- trick.plays, do: {seat[player], card}
         end,
       scores: %{us: hand.changes.team1, them: hand.changes.team2}
     }

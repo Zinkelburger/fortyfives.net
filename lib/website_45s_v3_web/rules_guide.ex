@@ -211,7 +211,7 @@ defmodule Website45sV3Web.RulesGuide do
         may_play: :any,
         verdict: "You can renege",
         says:
-          "Spades were led, but the 6 is lower than your Jack. Keep the Jack and play the King or the 9."
+          "Spades were led. Normally you would have to follow with a spade. But the Jack is higher than the 6, so you can choose to renege: you can keep the Jack and play the King or the 9."
       },
       %{
         led: card(6, :spades),
@@ -219,14 +219,14 @@ defmodule Website45sV3Web.RulesGuide do
         may_play: [card(11, :spades), card(7, :spades)],
         verdict: "Play a trump",
         says:
-          "The Jack can renege, but the 7 cannot. Play the 7 and keep the Jack, or play the Jack."
+          "The Jack can renege, but the 7 cannot. You can keep the Jack and play the 7, or play the Jack."
       },
       %{
         led: card(5, :spades),
         hand: [card(11, :spades), card(13, :diamonds), card(9, :hearts)],
         may_play: [card(11, :spades)],
         verdict: "You cannot renege",
-        says: "The 5 is higher than the Jack, so the Jack has to follow."
+        says: "The 5 is higher than the Jack, so the Jack has to follow (it cannot renege)."
       }
     ]
   end

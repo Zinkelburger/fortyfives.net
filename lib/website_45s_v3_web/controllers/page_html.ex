@@ -85,8 +85,8 @@ defmodule Website45sV3Web.PageHTML do
 
   @doc """
   The reneging cases (`RulesGuide.renege_cases/0`), a row each: the card
-  led and the hand, with the cards that cannot be played greyed; what to
-  play; and why.
+  led and the hand, with the cards that cannot be played greyed; whether
+  you can renege or what to play; and why.
   """
   attr :cases, :list, required: true
 
@@ -112,11 +112,11 @@ defmodule Website45sV3Web.PageHTML do
               </span>
             </span>
           </span>
-          <strong :if={renege.may_play == :any} class="learn-verdict learn-verdict-any">
-            Play any card
-          </strong>
-          <strong :if={renege.may_play != :any} class="learn-verdict learn-verdict-trump">
-            Play a trump
+          <strong class={[
+            "learn-verdict",
+            if(renege.may_play == :any, do: "learn-verdict-any", else: "learn-verdict-trump")
+          ]}>
+            {renege.verdict}
           </strong>
           <span class="learn-case-says">{renege.says}</span>
         </li>

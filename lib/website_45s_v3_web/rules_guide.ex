@@ -200,7 +200,8 @@ defmodule Website45sV3Web.RulesGuide do
 
   @doc """
   Reneging cases with spades trump: the card led, a hand, the cards the
-  page shows as playable from it (`:any` for the whole hand) and why.
+  page shows as playable from it (`:any` for the whole hand), the verdict
+  and why.
   """
   def renege_cases do
     [
@@ -208,19 +209,24 @@ defmodule Website45sV3Web.RulesGuide do
         led: card(6, :spades),
         hand: [card(11, :spades), card(13, :diamonds), card(9, :hearts)],
         may_play: :any,
-        says: "The Jack is your only trump, and the 6 is lower."
+        verdict: "You can renege",
+        says:
+          "Spades were led, but the 6 is lower than your Jack. Keep the Jack and play the King or the 9."
       },
       %{
         led: card(6, :spades),
         hand: [card(11, :spades), card(7, :spades), card(13, :diamonds)],
         may_play: [card(11, :spades), card(7, :spades)],
-        says: "You also hold the 7. Play the 7 or the Jack."
+        verdict: "Play a trump",
+        says:
+          "The Jack can renege, but the 7 cannot. Play the 7 and keep the Jack, or play the Jack."
       },
       %{
         led: card(5, :spades),
         hand: [card(11, :spades), card(13, :diamonds), card(9, :hearts)],
         may_play: [card(11, :spades)],
-        says: "The 5 is higher than the Jack. The Jack has to follow."
+        verdict: "You cannot renege",
+        says: "The 5 is higher than the Jack, so the Jack has to follow."
       }
     ]
   end

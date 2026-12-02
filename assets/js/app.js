@@ -23,6 +23,7 @@ import {RulesNav} from "./rules_nav.mjs"
 import {HandReplay} from "./hand_replay.mjs"
 import {KeepDeal} from "./keep_deal.mjs"
 import {createSessionRecorder} from "./session_recorder.mjs"
+import {createArrival} from "./arrival.mjs"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 
@@ -247,15 +248,18 @@ Hooks.StoreName = {
   }
 }
 
-// Viewport and referrer feed the site analytics (Website45sV3Web.SiteTracking).
+// Viewport, referrer and how the page was reached (arrival.mjs) feed the
+// site analytics (Website45sV3Web.SiteTracking).
 // A function, so a page joined later in the visit sends the name saved since.
+const arrival = createArrival()
 let liveSocket = new LiveSocket("/live", Socket, {
   params: () => ({
     _csrf_token: csrfToken,
     _vw: window.innerWidth,
     _vh: window.innerHeight,
     _ref: document.referrer,
-    _name: storedName()
+    _name: storedName(),
+    ...arrival.params()
   }),
   hooks: Hooks,
   // Card motion reads the table around every patch (card_motion.mjs); the

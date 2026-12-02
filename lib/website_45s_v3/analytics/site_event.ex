@@ -9,6 +9,8 @@ defmodule Website45sV3.Analytics.SiteEvent do
   `"private_created"`, `"game_view"`, `"abandon"`, and `"refused"`: the
   lobby turned down a create, join or bot (`data` has `action` and
   `reason`). Events from a private lobby carry its tag in `data.lobby`.
+  A page view's `data.nav` says how the page was reached (`"back"` for the
+  browser's Back; see `Website45sV3Web.SiteTracking`).
   At a finished private table (`data.game_name`): `"partners_opened"`,
   `"partners_changed"` (`overwrote`: another player had changed the
   pairing in the 3 seconds before), `"next_game"` (`partners_changed`:

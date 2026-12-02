@@ -8,6 +8,10 @@ defmodule Website45sV3Web.SiteTracking do
   numbers count people whose browser ran the page. Paths are stored as the
   route pattern (`/game/:id`), never with ids or tokens in them.
 
+  A page view says how the page was reached in `data.nav` (see `arrival/1`):
+  the browser's Back shows as `"back"`, and as `data.redirects` when the
+  page it went back to sent the browser on to this one.
+
   Mount it with `on_mount: [{Website45sV3Web.SiteTracking, :default}]`
   after the hook that assigns `:user_id`.
   """
@@ -18,6 +22,9 @@ defmodule Website45sV3Web.SiteTracking do
 
   @crawler ~r/bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit/i
   @mobile ~r/Mobi|Android|iPhone|iPad/
+  # What the browser says of a page load (assets/js/arrival.mjs).
+  # "back_forward": one of the two, in a browser that does not say which.
+  @page_loads ~w(navigate reload back forward back_forward prerender)
 
   def on_mount(:default, _params, session, socket) do
     socket = Phoenix.Component.assign(socket, :site_tracking, context(socket, session))
@@ -63,7 +70,7 @@ defmodule Website45sV3Web.SiteTracking do
     {data, attrs} = attrs |> Map.new() |> Map.pop(:data, %{})
 
     context
-    |> Map.drop([:last_route])
+    |> Map.drop([:last_route, :arrival])
     |> Map.merge(attrs)
     |> Map.put(:data, Map.merge(Map.get(context, :data, %{}), data))
     |> Map.put(:name, name)
@@ -87,6 +94,7 @@ defmodule Website45sV3Web.SiteTracking do
         viewport_w: positive_int(params["_vw"]),
         viewport_h: positive_int(params["_vh"]),
         referrer: referrer_host(params["_ref"]),
+        arrival: arrival(params),
         last_route: nil
       }
 
@@ -117,13 +125,49 @@ defmodule Website45sV3Web.SiteTracking do
     # handle_params also runs for patches within a page (tabs, modals);
     # only a move to a different route counts as a new page.
     if route && route != context.last_route do
-      track(socket, "page_view", %{path: route})
+      # How the page was reached is true of the socket's first page only.
+      arrival = if context.last_route, do: %{}, else: context.arrival
+      track(socket, "page_view", %{path: route, data: arrival})
 
       {:cont, Phoenix.Component.assign(socket, :site_tracking, %{context | last_route: route})}
     else
       {:cont, socket}
     end
   end
+
+  # How the visitor got to this page, for the page view's `data`:
+  #
+  #   * `nav` - `"navigate"` (a link, a typed address, a redirect), `"reload"`
+  #     (the visitor's, or the site loading the page it is on again),
+  #     `"back"`, `"forward"`, `"back_forward"`: a page the browser loaded;
+  #     `"link"`: a live navigation within the site, with `"back"` and
+  #     `"forward"` again for the browser's buttons; `"reconnect"`: the same
+  #     page joining again after its connection dropped.
+  #   * `redirects` - on a loaded page, how many redirects led to it, if any.
+  #     Back onto a game that is over reads `nav: "back", redirects: 1` on
+  #     the lobby.
+  defp arrival(params) do
+    nav = params["_nav"]
+
+    cond do
+      positive_int(params["_mounts"]) ->
+        %{nav: "reconnect"}
+
+      is_binary(params["_live_referer"]) ->
+        %{nav: if(nav in ~w(back forward), do: nav, else: "link")}
+
+      nav in @page_loads ->
+        page_load(nav, params["_redir"])
+
+      true ->
+        %{}
+    end
+  end
+
+  defp page_load(nav, redirects) when is_integer(redirects) and redirects in 1..20,
+    do: %{nav: nav, redirects: redirects}
+
+  defp page_load(nav, _redirects), do: %{nav: nav}
 
   defp route_pattern(router, path) do
     case Phoenix.Router.route_info(router, "GET", path, nil) do

@@ -51,6 +51,48 @@ defmodule Website45sV3Web.SiteTrackingTest do
     assert is_binary(visitor_id)
   end
 
+  test "a page view says how the page was reached", %{conn: conn} do
+    for params <- [
+          %{"_nav" => "navigate", "_redir" => 0},
+          %{"_nav" => "back", "_redir" => 1},
+          %{"_nav" => "back_forward"},
+          %{"_nav" => "reload", "_redir" => "2"},
+          # Between live pages only Back and Forward come from the browser.
+          %{"_nav" => "back", "_live_referer" => "http://localhost/rules", "_redir" => 1},
+          %{"_nav" => "navigate", "_live_referer" => "http://localhost/rules"},
+          %{"_nav" => "something else"},
+          %{}
+        ] do
+      {:ok, _view, _html} = conn |> put_connect_params(params) |> live(~p"/rules")
+    end
+
+    assert Enum.map(events(), & &1.data) == [
+             %{"nav" => "navigate"},
+             %{"nav" => "back", "redirects" => 1},
+             %{"nav" => "back_forward"},
+             %{"nav" => "reload"},
+             %{"nav" => "back"},
+             %{"nav" => "link"},
+             %{},
+             %{}
+           ]
+  end
+
+  test "how the page was reached stays with the first page of a visit to the lobby", %{conn: conn} do
+    {:ok, view, _html} = conn |> put_connect_params(%{"_nav" => "back"}) |> live(~p"/play")
+    render_click(view, "join")
+    render_click(view, "leave")
+
+    assert [
+             %SiteEvent{name: "page_view", data: %{"nav" => "back"}},
+             %SiteEvent{name: "queue_join", data: join},
+             %SiteEvent{name: "queue_leave", data: leave}
+           ] = events()
+
+    refute Map.has_key?(join, "nav")
+    refute Map.has_key?(leave, "nav")
+  end
+
   test "Meta's scan of a link sent in a message is not a visitor", %{conn: conn} do
     chrome =
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/150.0 Safari/537.36"

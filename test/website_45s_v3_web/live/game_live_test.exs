@@ -2170,7 +2170,7 @@ defmodule Website45sV3Web.GameLiveTest do
       refute html =~ ~s(id="resume-control-overlay")
       assert html =~ "Paused · Tap to resume"
       assert html =~ ~r/id="game-status"[^>]*data-auto-playing="true"/
-      assert has_element?(view, ".hand-actions.with-arrow .resume-arrow")
+      refute has_element?(view, ".resume-arrow")
       assert has_element?(view, "#resume-game-button", "Resume game")
       assert marks(html) == []
 
@@ -2188,7 +2188,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert has_element?(view, "#resume-game-button")
     end
 
-    test "with other people at the table a bot takes the seat, and Resume has its arrow",
+    test "with other people at the table a bot takes the seat until Resume playing",
          %{conn: conn} do
       user = unique("help_user_")
       {game_name, pid} = start_game(user)
@@ -2207,7 +2207,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert marks(html) == [["step-bid"], ["step-trump"]]
       refute html =~ "step-target"
       refute_push_event(view, "coach_done", %{}, 50)
-      assert has_element?(view, ".hand-actions.with-arrow .resume-arrow")
+      refute has_element?(view, ".resume-arrow")
       assert has_element?(view, "#resume-control-overlay", "Resume playing")
 
       # Back in the seat they are shown the first step at once.
@@ -2215,6 +2215,46 @@ defmodule Website45sV3Web.GameLiveTest do
       html = push_state(view, pid, user)
       assert marks(html) == [["step-bid"]]
       assert has_element?(view, ".bid-numbers.step-target")
+    end
+
+    test "alone with bots, Help hands the seat to a bot to watch until Resume playing",
+         %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_solo_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      render_hook(view, "coach_seen", %{"seen" => []})
+
+      view |> element("#open-rules") |> render_click()
+      view |> element("#help-tab-table") |> render_click()
+      assert has_element?(view, "#help-pane", "A bot plays your seat.")
+      view |> element("#help-watch", "Watch bots") |> render_click()
+      refute has_element?(view, "#help-pane")
+
+      html = push_state(view, pid, user)
+      assert html =~ "Watching bots"
+      # Only the button takes the seat back, and nothing says what to tap.
+      assert html =~ ~r/id="game-status"[^>]*data-auto-playing="false"/
+      assert has_element?(view, "#resume-control-overlay", "Resume playing")
+      assert marks(html) == []
+
+      view |> element("#open-rules") |> render_click()
+      refute has_element?(view, "#help-watch")
+      render_click(view, "close_game_dialog")
+
+      view |> element("#resume-control-overlay") |> render_click()
+      html = push_state(view, pid, user)
+      refute html =~ ~s(id="resume-control-overlay")
+      refute MapSet.member?(GameController.get_game_state(pid).auto_play_players, user)
+    end
+
+    test "a table with other people has no Watch bots", %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      view |> element("#open-rules") |> render_click()
+      assert has_element?(view, "#help-tab-bid")
+      refute has_element?(view, "#help-watch")
     end
 
     test "a bot in the seat shows the steps of the keep and the play too, until they are known",

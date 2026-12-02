@@ -250,6 +250,14 @@ defmodule Website45sV3.Game.GameController do
   """
   def redeal(game_name, player_id), do: dispatch(game_name, {:redeal, player_id})
 
+  @doc """
+  The only human at a table of bots hands their seat to a bot to watch the
+  bots play, a paused game going on again. Resume playing (`:resume_control`)
+  or a move of their own takes it back. Allowed while the view's
+  `can_watch` is true.
+  """
+  def watch(game_name, player_id), do: dispatch(game_name, {:watch, player_id})
+
   defp call_game(game_name, message) do
     case Registry.lookup(Website45sV3.Registry, game_name) do
       [{game_pid, _}] -> GenServer.call(game_pid, message)
@@ -308,6 +316,7 @@ defmodule Website45sV3.Game.GameController do
       partners_changed: state.partners_changed,
       can_pause: can_pause?(state, player_id),
       can_redeal: can_redeal?(state, player_id),
+      can_watch: can_watch?(state, player_id),
       turn_total: turn_timeout(state, player_id, turn_key(state)),
       turn_ends: if(alone?(state, player_id), do: :pause, else: :bot),
       paused: paused?(state),
@@ -582,9 +591,18 @@ defmodule Website45sV3.Game.GameController do
 
   # A finished table waits for its players (see `unattended?/1`), also for
   # ones whose seat a bot was playing when the game ended.
-  # A paused game is left to `:pause_timeout`.
+  # A paused game is left to `:pause_timeout`, and one its only player is
+  # watching (`watch/2`) to `:unattended_timeout` once their page is gone.
   defp left_to_bots?(state),
-    do: all_bot_controlled?(state) and not awaiting_next_game?(state) and not paused?(state)
+    do:
+      all_bot_controlled?(state) and not awaiting_next_game?(state) and not paused?(state) and
+        not watched?(state)
+
+  defp watched?(state) do
+    Enum.any?(state.active_players, fn player_id ->
+      auto_playing?(state, player_id) and alone?(state, player_id)
+    end)
+  end
 
   # The timer record is `{ref, token}`, as for the unattended timer below.
   defp reconcile_all_bot_controlled_timer(state) do
@@ -915,6 +933,13 @@ defmodule Website45sV3.Game.GameController do
   defp can_redeal?(state, player_id) do
     state.phase == :bidding and not paused?(state) and not Map.has_key?(state.bids, player_id) and
       alone?(state, player_id)
+  end
+
+  # Handing the seat to a bot to watch: the only human, in a hand, playing
+  # it themselves.
+  defp can_watch?(state, player_id) do
+    state.phase in [:bidding, :discard, :playing, :scoring] and alone?(state, player_id) and
+      not bot_controlled?(state, player_id)
   end
 
   @redeal_cooldown_ms 1_000
@@ -1776,6 +1801,24 @@ defmodule Website45sV3.Game.GameController do
   defp handle_message({:resume_control, player_id}, state) do
     if auto_playing?(state, player_id) and not abandoned?(state, player_id) do
       new_state = disable_auto_play(state, player_id)
+      broadcast_state(new_state)
+      {:noreply, new_state}
+    else
+      {:noreply, state}
+    end
+  end
+
+  defp handle_message({:watch, player_id}, state) do
+    if can_watch?(state, player_id) do
+      Phoenix.PubSub.broadcast(Website45sV3.PubSub, "user:#{player_id}", :auto_playing)
+
+      new_state =
+        state
+        |> Map.update!(:auto_play_players, &MapSet.put(&1, player_id))
+        |> then(&if(paused?(&1), do: unpause_game(&1), else: &1))
+        |> log("watch", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
+        |> reconcile_all_bot_controlled_timer()
+
       broadcast_state(new_state)
       {:noreply, new_state}
     else

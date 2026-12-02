@@ -151,6 +151,12 @@ defmodule Website45sV3Web.GameLive do
       # Once the game is over there is no seat to take back from a bot, and
       # the first tap must reach the buttons.
       auto_playing: game_state.auto_playing and game_state.phase != :final_scoring,
+      # Alone with bots, a bot has the seat only because they asked to
+      # watch (Help), so only Resume playing takes it back.
+      watching:
+        game_state.auto_playing and game_state.phase != :final_scoring and
+          game_state[:turn_ends] == :pause,
+      can_watch: game_state[:can_watch] == true,
       dealer: game_state.dealing_player_id == user_id,
       turn_ms_left: turn_ms_left(game_state),
       paused: game_state[:paused] == true,
@@ -224,6 +230,8 @@ defmodule Website45sV3Web.GameLive do
   defp act_for(:bidding), do: :bid
   defp act_for(:discard), do: :keep
   defp act_for(:playing), do: :play
+
+  defp review_kind(%{watching: true}), do: nil
 
   defp review_kind(%{coach_ready: true, auto_playing: bot, idle_paused: paused} = assigns)
        when bot or paused do
@@ -576,6 +584,18 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
+  # Help's Watch bots: a bot plays the seat until Resume playing.
+  def handle_event("watch", _params, socket) do
+    if socket.assigns.can_watch do
+      {:noreply,
+       socket
+       |> assign(rules_visible: false)
+       |> dispatch_game({:watch, socket.assigns.user_id})}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("resume_control", _params, socket) do
     {:noreply, dispatch_game(socket, {:resume_control, socket.assigns.user_id})}
   end
@@ -854,7 +874,7 @@ defmodule Website45sV3Web.GameLive do
         id="game-status"
         class="game-status"
         phx-hook="ResumeAnywhere"
-        data-auto-playing={to_string(@auto_playing or @idle_paused)}
+        data-auto-playing={to_string((@auto_playing and !@watching) or @idle_paused)}
       >
         <%!-- While a hand is in play the turn line is the headline; the
              phase is plain from the table itself. --%>
@@ -964,6 +984,7 @@ defmodule Website45sV3Web.GameLive do
                 tab={@help_tab}
                 now={@in_hand && TableHelp.tab_for(@game_state.phase)}
                 game={@game_state}
+                can_watch={@can_watch}
               />
             <% else %>
               <%= if @partners do %>
@@ -1280,6 +1301,7 @@ defmodule Website45sV3Web.GameLive do
 
   defp turn_message(%{paused: true, idle_paused: true}), do: "Paused · Tap to resume"
   defp turn_message(%{paused: true}), do: "Paused"
+  defp turn_message(%{watching: true}), do: "Watching bots"
   defp turn_message(%{auto_playing: true}), do: "Bot playing · Tap to resume"
 
   defp turn_message(%{game_state: %{phase: :discard}, confirm_discard_clicked: true}),
@@ -1881,8 +1903,7 @@ defmodule Website45sV3Web.GameLive do
     <%= cond do %>
       <% @auto_playing -> %>
         <p class="selection-summary"></p>
-        <div class="hand-actions with-arrow">
-          <TableHelp.resume_arrow />
+        <div class="hand-actions">
           <button
             type="button"
             id="resume-control-overlay"
@@ -1894,8 +1915,7 @@ defmodule Website45sV3Web.GameLive do
         </div>
       <% @paused and @can_pause -> %>
         <p class="selection-summary"></p>
-        <div class="hand-actions with-arrow">
-          <TableHelp.resume_arrow />
+        <div class="hand-actions">
           <button
             type="button"
             id="resume-game-button"

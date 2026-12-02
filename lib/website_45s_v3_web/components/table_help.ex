@@ -1,9 +1,9 @@
 defmodule Website45sV3Web.TableHelp do
   @moduledoc """
   Help at the game table: the numbered marks that point a new player at
-  what to tap (`step_mark/1`), the arrow beside Resume (`resume_arrow/1`),
-  and the `?` dialog (`help_panel/1`): the four parts of a hand, then Cards
-  and Table to look things up, in a list beside the one that is open. The rules it prints are `RulesGuide`'s, so a rule is
+  what to tap (`step_mark/1`) and the `?` dialog (`help_panel/1`): the four
+  parts of a hand, then Cards and Table to look things up, in a list beside
+  the one that is open, and for a player alone with bots, Watch bots. The rules it prints are `RulesGuide`'s, so a rule is
   still written once.
   """
   use Phoenix.Component
@@ -68,13 +68,6 @@ defmodule Website45sV3Web.TableHelp do
     """
   end
 
-  @doc "The arrow at Resume, to its left and pointing at it."
-  def resume_arrow(assigns) do
-    ~H"""
-    <span class="resume-arrow" aria-hidden="true"><.arrow /></span>
-    """
-  end
-
   # Drawn pointing right; the mark turns it.
   defp arrow(assigns) do
     ~H"""
@@ -96,11 +89,13 @@ defmodule Website45sV3Web.TableHelp do
 
   @doc """
   The `?` dialog: the parts of a hand down the left, the open one beside
-  them. `now` is the part the game is in.
+  them. `now` is the part the game is in. `can_watch` adds Watch bots,
+  which hands the seat to a bot (`GameController.watch/2`).
   """
   attr :tab, :atom, required: true
   attr :now, :atom, default: nil
   attr :game, :map, required: true
+  attr :can_watch, :boolean, default: false
 
   def help_panel(assigns) do
     assigns =
@@ -126,6 +121,13 @@ defmodule Website45sV3Web.TableHelp do
         >
           {title}<span :if={key == @now} class="help-now">now</span>
         </button>
+        <button
+          :if={@can_watch}
+          id="help-watch"
+          type="button"
+          class="help-tab help-tab-ref help-watch"
+          phx-click="watch"
+        >Watch bots</button>
       </div>
       <div id="help-pane" class="help-pane" role="tabpanel" aria-labelledby={"help-tab-#{@tab}"}>
         <h3>{@title}</h3>
@@ -209,6 +211,10 @@ defmodule Website45sV3Web.TableHelp do
       <div :if={@solo}>
         <dt>Turn</dt>
         <dd>{@turn}. Then the game pauses. Resume game starts it again.</dd>
+      </div>
+      <div :if={@solo}>
+        <dt>Watch bots</dt>
+        <dd>A bot plays your seat. Resume playing takes it back.</dd>
       </div>
       <div :if={@pausable}>
         <dt>Pause</dt>

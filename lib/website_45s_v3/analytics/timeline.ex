@@ -139,6 +139,9 @@ defmodule Website45sV3.Analytics.Timeline do
   defp describe(%{"e" => "idle"} = e, names),
     do: "#{name(names, e["p"])} timed out in #{e["phase"]}; a bot takes over"
 
+  defp describe(%{"e" => "watch"} = e, names),
+    do: "#{name(names, e["p"])} hands their seat to a bot to watch, in #{e["phase"]}"
+
   defp describe(%{"e" => "resume"} = e, names),
     do: "#{name(names, e["p"])} takes back control"
 

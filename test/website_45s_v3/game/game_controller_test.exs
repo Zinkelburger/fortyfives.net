@@ -811,6 +811,38 @@ defmodule Website45sV3.Game.GameControllerTest do
       refute GameController.get_game_state(pid).pause
     end
 
+    test "the lone human may hand the seat to a bot to watch, and take it back" do
+      {pid, game, human} = start_solo_game()
+      hold_bots()
+      :sys.replace_state(pid, &%{&1 | active_players: [human]})
+      assert solo_view(pid, human).can_watch
+
+      # A paused game goes on, with a bot in the seat.
+      assert GameController.pause(game, human) == :ok
+      assert GameController.watch(game, human) == :ok
+      state = GameController.get_game_state(pid)
+      refute state.pause
+      assert MapSet.member?(state.auto_play_players, human)
+      # Nobody is left out of a game they are watching.
+      assert state.all_bot_controlled_timer_ref == nil
+      assert %{auto_playing: true, can_watch: false, turn_ends: :pause} = solo_view(pid, human)
+
+      send(pid, {:resume_control, human})
+      refute MapSet.member?(GameController.get_game_state(pid).auto_play_players, human)
+      assert solo_view(pid, human).can_watch
+
+      # Not at a table of humans, nor once the game is over.
+      humans = start_test_game(@humans)
+      {_name, id} = hd(@humans)
+      {:ok, view} = GameController.get_player_view(humans, id)
+      refute view.can_watch
+      GameController.watch(GameController.get_game_state(humans).game_name, id)
+      assert GameController.get_game_state(humans).auto_play_players == MapSet.new()
+
+      :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
+      refute solo_view(pid, human).can_watch
+    end
+
     test "the last human still playing may pause once the other has left" do
       n = System.unique_integer([:positive])
       {stayer, leaver} = {"stay_#{n}", "gone_#{n}"}

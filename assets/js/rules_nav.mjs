@@ -15,8 +15,10 @@ const READING_LINE = 24
 // How long the reader stays on a section before it counts as read to:
 // scrolling past does not.
 const DWELL_MS = 1500
-// On <html> once the whole page has been laid out (see layOut).
-const LAID_OUT = 'learn-laid-out'
+// The parts app.css leaves unlaid-out until the reader nears them
+// (content-visibility: auto) are laid out after the page opens, one at a
+// time while the browser is idle (see reveal).
+const SHOWN_STYLE = 'learn-shown'
 
 // The index of the section being read: the last whose top has reached the
 // reading line, or the first while none has.
@@ -70,11 +72,22 @@ export const RulesNav = {
     window.addEventListener('resize', this.onScroll)
     document.addEventListener('click', this.onClick)
     document.addEventListener('keydown', this.onKey)
+    // Back, Forward or a typed #section move to a heading too.
+    this.onHash = () => this.layOut()
+    window.addEventListener('hashchange', this.onHash)
+    window.addEventListener('popstate', this.onHash)
     this.update()
+    // Opened at a section (a shared link, a search result): every height
+    // above it should be real, not a guess.
+    if (window.location?.hash) this.layOut()
+    else this.reveal()
   },
 
   destroyed() {
-    document.documentElement.classList?.remove(LAID_OUT)
+    this.gone = true
+    document.getElementById?.(SHOWN_STYLE)?.remove()
+    window.removeEventListener('hashchange', this.onHash)
+    window.removeEventListener('popstate', this.onHash)
     window.removeEventListener('scroll', this.onScroll)
     window.removeEventListener('resize', this.onScroll)
     document.removeEventListener('click', this.onClick)
@@ -83,15 +96,42 @@ export const RulesNav = {
     clearTimeout(this.dwell)
   },
 
-  // Parts away from the window are not laid out until the reader nears
-  // them (content-visibility in app.css), so until then their heights are
-  // guesses, and a smooth jump aimed with guesses lands off target. Before
-  // the first jump the whole page is laid out once; from then on every
-  // height is real. The mark goes on <html>, which LiveView never patches.
+  // Parts away from the window are not laid out when the page opens
+  // (content-visibility in app.css): that was most of the work of opening
+  // /rules on a phone. Until a part is laid out its height is a guess, which
+  // throws off a jump to a heading, the scrollbar and how far down the
+  // reader is. So once the page is open the parts are laid out one per
+  // idle moment (each is under 50 ms on a slow phone, all at once is not),
+  // and a jump lays out whatever is left first. What is laid out is noted in
+  // a <style> in <head>, which LiveView's patches never touch.
+  shown() {
+    let style = document.getElementById(SHOWN_STYLE)
+    if (!style) {
+      style = document.createElement('style')
+      style.id = SHOWN_STYLE
+      document.head.appendChild(style)
+    }
+    return style
+  },
+
+  reveal() {
+    const idle = window.requestIdleCallback || (fn => setTimeout(fn, 50))
+    const next = () => {
+      if (this.gone || this.laidOut) return
+      const part = this.sections.find(section =>
+        section.id && getComputedStyle(section).contentVisibility === 'auto')
+      if (!part) return
+      this.shown().textContent += `#rules #${part.id}{content-visibility:visible}`
+      void this.el.offsetHeight
+      idle(next)
+    }
+    idle(next)
+  },
+
   layOut() {
-    const root = document.documentElement
-    if (!root.classList || root.classList.contains(LAID_OUT)) return
-    root.classList.add(LAID_OUT)
+    if (this.laidOut || !document.head) return
+    this.laidOut = true
+    this.shown().textContent = '#rules section{content-visibility:visible}'
     void this.el.offsetHeight
   },
 

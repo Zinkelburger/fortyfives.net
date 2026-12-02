@@ -771,7 +771,8 @@ input[type='checkbox'], input[type='radio'] {
    it keeps its real one ("auto"). Nothing in these parts draws outside
    them, so the paint containment this brings clips nothing. The first
    part is on screen anyway; "How a hand works" is long, so its steps are
-   the units. A jump within the page lays the rest out first (RulesNav). */
+   the units. Once the page is open RulesNav lays the rest out a part at a
+   time, and before a jump. */
 #cards,
 #hand > section,
 #example,
@@ -792,16 +793,12 @@ input[type='checkbox'], input[type='radio'] {
 #online { --learn-part-height: 720px; }
 
 /* The containment also keeps a last child's bottom margin inside its part,
-   where it used to fold into the next part's top margin; without it the
-   gaps between parts stay as they were. (The last part has none after it.) */
+   where it would fold into the next part's top margin; without it the gap
+   between parts is that top margin alone, laid out or not. (The last part
+   has nothing after it to fold into.) */
 :is(#cards, #hand > section, #example, #questions) > :last-child,
 :is(#cards, #hand > section, #example, #questions) > :is(section, ul, ol, dl):last-child > :last-child {
         margin-bottom: 0;
-}
-
-/* Before the first jump within the page, RulesNav lays every part out. */
-html.learn-laid-out #rules section {
-        content-visibility: visible;
 }
 
 .learn-page h2 {

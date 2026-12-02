@@ -9,7 +9,7 @@ test('the section being read is the last whose heading reached the line', () => 
   assert.equal(currentIndex([-900, -300, -10], 24), 2)
 })
 
-function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000}) {
+function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = '', deferred = []}) {
   const listeners = {}
   const section = (id, title, top) => ({
     id, dataset: {rulesSection: title}, getBoundingClientRect: () => ({top}),
@@ -48,15 +48,30 @@ function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000}) {
     addEventListener(name, fn) { listeners[name] = fn },
     removeEventListener(name) { delete listeners[name] },
   }
-  globalThis.window = {...target, innerHeight: 800, scrollY}
-  globalThis.document = {...target, documentElement: {scrollHeight: pageHeight}}
+  // Idle callbacks wait until the test runs them; the <head> holds the
+  // style that marks parts laid out, and a part is deferred until it does.
+  const idles = []
+  const head = {style: null, appendChild(node) { head.style = node; node.remove = () => { head.style = null } }}
+  let layouts = 0
+  Object.defineProperty(el, 'offsetHeight', {get: () => ++layouts})
+  globalThis.window = {...target, innerHeight: 800, scrollY, location: {hash},
+    requestIdleCallback: fn => idles.push(fn)}
+  globalThis.document = {...target, documentElement: {scrollHeight: pageHeight}, head,
+    createElement: () => ({textContent: ''}),
+    getElementById: id => head.style && head.style.id === id ? head.style : null}
+  const shownCss = () => head.style?.textContent ?? ''
+  const deferredNow = section => deferred.includes(section.id) &&
+    !shownCss().includes(`#${section.id}{`) && !shownCss().includes('#rules section{')
+  globalThis.getComputedStyle = section => ({contentVisibility: deferredNow(section) ? 'auto' : 'visible'})
   globalThis.requestAnimationFrame = fn => { fn(); return 1 }
   globalThis.cancelAnimationFrame = () => {}
-  t.after(() => { delete globalThis.window; delete globalThis.document })
+  t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.getComputedStyle })
 
   const hook = {...RulesNav, el}
   hook.mounted()
-  return {hook, links, label, list, toggle, toggleAttrs, listeners}
+  const idle = () => { const fn = idles.shift(); fn && fn() }
+  return {hook, links, label, list, toggle, toggleAttrs, listeners, idles, idle, shownCss,
+    layouts: () => layouts, head}
 }
 
 test('at the top the first section is current', t => {
@@ -207,21 +222,50 @@ test('a tap on a contents link and on Print are reported', t => {
   ])
 })
 
-test('the first jump within the page lays the whole page out, once', t => {
-  const {hook, listeners} = tracked(t, {tops: [400, 1200, 3000], barTop: 100})
-  const classes = new Set()
-  globalThis.document.documentElement.classList = {
-    contains: name => classes.has(name), add: name => classes.add(name), remove: name => classes.delete(name),
-  }
-  let layouts = 0
-  Object.defineProperty(hook.el, 'offsetHeight', {get: () => ++layouts, configurable: true})
+test('once open, deferred parts are laid out one per idle moment, in order', t => {
+  const {idle, idles, shownCss, layouts} = fixture(t, {tops: [400, 1200, 3000], deferred: ['cards', 'online']})
+  assert.equal(shownCss(), '')
+  idle()
+  assert.equal(shownCss(), '#rules #cards{content-visibility:visible}')
+  assert.equal(layouts(), 1)
+  idle()
+  assert.match(shownCss(), /#cards\{.*#online\{/)
+  idle()
+  assert.equal(idles.length, 0)
+  assert.equal(layouts(), 2)
+})
+
+test('a jump within the page lays out everything left, once', t => {
+  const {listeners, idle, idles, shownCss, layouts} = fixture(t, {tops: [400, 1200, 3000], deferred: ['cards', 'online']})
   const anchor = {closest: selector => selector === 'a[href^="#"]' ? {} : null}
   listeners.click({target: {closest: () => null}})
-  assert.equal(classes.has('learn-laid-out'), false)
+  assert.equal(shownCss(), '')
   listeners.click({target: anchor})
   listeners.click({target: anchor})
-  assert.equal(classes.has('learn-laid-out'), true)
-  assert.equal(layouts, 1)
+  assert.equal(shownCss(), '#rules section{content-visibility:visible}')
+  assert.equal(layouts(), 1)
+  idle()
+  assert.equal(idles.length, 0)
+  assert.equal(shownCss(), '#rules section{content-visibility:visible}')
+})
+
+test('opened at a section, or moved to one by Back or the address bar, everything is laid out', t => {
+  const opened = fixture(t, {tops: [400, 1200, 3000], hash: '#score', deferred: ['cards']})
+  assert.equal(opened.shownCss(), '#rules section{content-visibility:visible}')
+  assert.equal(opened.idles.length, 0)
+  opened.hook.destroyed()
+
+  const moved = fixture(t, {tops: [400, 1200, 3000], deferred: ['cards']})
+  moved.listeners.popstate()
+  assert.equal(moved.shownCss(), '#rules section{content-visibility:visible}')
+})
+
+test('leaving the page removes the marks and stops laying out', t => {
+  const {hook, idle, head, listeners} = fixture(t, {tops: [400, 1200, 3000], deferred: ['cards', 'online']})
+  idle()
   hook.destroyed()
-  assert.equal(classes.has('learn-laid-out'), false)
+  assert.equal(head.style, null)
+  idle()
+  assert.equal(head.style, null)
+  assert.equal(listeners.hashchange, undefined)
 })

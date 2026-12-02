@@ -63,14 +63,19 @@ defmodule Website45sV3Web.PageLeavesTest do
   test "a process that moves to another route leaves the first" do
     context = %{visitor_id: Ecto.UUID.generate(), device: "desktop"}
 
+    test = self()
+
     page =
       spawn(fn ->
         PageLeaves.watch(context, "/play")
         PageLeaves.watch(context, "/play/private/:id")
+        # Its own casts are handled before this call returns.
+        settle()
+        send(test, :watched)
         receive do: (:close -> :ok)
       end)
 
-    settle()
+    assert_receive :watched
     assert [%SiteEvent{name: "page_leave", path: "/play"}] = events()
 
     ref = Process.monitor(page)

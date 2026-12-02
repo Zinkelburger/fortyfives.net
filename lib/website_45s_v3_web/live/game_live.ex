@@ -704,7 +704,8 @@ defmodule Website45sV3Web.GameLive do
     :chunk_too_large,
     :replay_gone,
     :invalid_events,
-    :too_many_replays
+    :too_many_replays,
+    :replay_budget_spent
   ]
 
   # Analytics must never take the table down: whatever goes wrong while

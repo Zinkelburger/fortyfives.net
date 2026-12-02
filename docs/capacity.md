@@ -31,7 +31,10 @@ that changes what a move or a page costs, and update the numbers here.
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
 | Open files in the app container | 65,536 in the repo's compose file; **1,024 on the host until the next `release.sh deploy --push-compose`** | `deploy/contabo/docker-compose.yml` | Every open page of the site is a socket. At 1,024 the app cannot accept connections or open files at all, games or not. |
 | nginx connections | 4 workers × 1,024; a proxied socket uses two | the nginx image's own `nginx.conf` | About 2,000 open pages. |
-| Analysis-board evaluations | 2 at once | `Analysis.Gate`, `:analysis_max_evaluations` | The next evaluation waits its turn, first come first served. A warning in the log, at most once a minute, says how many waited. |
+| Recording taken in a day | 150 MB stored, per UTC day | `Analytics`, `:replay_daily_bytes` | Nothing more is recorded until 00:00 UTC; games play on. One warning in the log ("Recording budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
+| One recording | 2 MB stored, 10 MB decoded, 1 MB a batch, 5 recordings a seat at a table | `Analytics` (`@max_replay_bytes` and the lines by it) | That seat stops recording and keeps playing. |
+| All recordings | 2 GB stored, 60 days | `Analytics`, `:replay_max_bytes`, `:replay_days` | The oldest are deleted, when a recording starts and once a day. |
+| One websocket frame | 10 MB | `WebSockAdapter`'s default; the endpoint sets none | The socket is closed (1009). |
 | SQLite writes | about 200 synced commits a second on the host's disk | WAL, `synchronous: :full`, pool of 3 | Recording batches queue; a seat whose batch fails stops recording and keeps playing (`GameLive.store_replay_chunk/4`). |
 
 Before 2026-12-02 the game cap was 50 and the bot cap 300. The bot cap was
@@ -196,16 +199,35 @@ the limits above, not tested:
 - The origin answers directly, not only through Cloudflare (left open for
   the uptime check), so Cloudflare's protections can be bypassed by anyone
   who knows the address.
-- Every recording can store up to 10 MB, a seat can open 5, and total
-  recording storage is capped at 2 GB by deleting the oldest. Scripted
-  clients can push real recordings out.
-- `/analysis` runs the neural nets on the server for every position. Since
-  2026-12-02 at most 2 evaluations run at once (`Analysis.Gate`), so the
-  board can take two cores and no more; a flood of board pages makes the
-  board slow, not the games. Measured on the laptop (production cores are
-  about 1.4 times slower): a card to play 1 to 2 ms, a bid about 8 ms, a
-  keep 6 to 120 ms, a whole hand about 0.2 s. 40 keeps asked for at once
-  were all answered in 0.9 s.
+- Recordings cannot fill the disk: they are capped at 2 GB by deleting the
+  oldest, the journal at 4 GB, and 14 days of database backups (30 copies,
+  13.4 GB on 2026-12-02 with a 514 MB database) would come to about 65 GB
+  with the store full, on a 145 GB disk with 112 GB free.
+- What a flood of recordings could do is push the real ones out of the
+  2 GB store. Until 2026-12-02 one recording could store 10 MB and a seat
+  could open 5, so one network (60 solo games an hour) could store about
+  3 GB an hour and turn the whole store over within the hour. Production
+  held 415 MB in 2,955 recordings then (60 days), the largest 361 KB
+  stored and 2.5 MB decoded, the busiest day 15 MB; in three weeks of logs
+  no recording had been stopped for its size. Now one recording stores at
+  most 2 MB and a UTC day takes in at most 150 MB, ten times the busiest
+  day. At that rate the 1.6 GB of room above the real recordings lasts
+  about 10 days before the first real one is deleted, and the log has
+  said so since the first day. The database backups also hold deleted
+  recordings for 14 days.
+- The day's budget is also what sheds recording under real load: 150 MB
+  is about 1,000 recordings of average size, so on a day far busier than
+  any so far recording stops and takes its share of the CPU (over a
+  third) and all the steady writes with it.
+- `/analysis` does not run the neural nets on the server. Since 2026-12-02
+  the browser evaluates them (`assets/js/analysis_net.mjs`); the server
+  replays the game, works out the network inputs and sends them, which is
+  list work like a move at a table. Each variant's weights (1.5 to 1.6 MB)
+  come from `/analysis/weights/<variant>-<hash>.bin`, cached for a year by
+  the browser and by Cloudflare (no cookie on it). Measured on the laptop
+  before the move (production cores are about 1.4 times slower): a card to
+  play 1 to 2 ms, a bid about 8 ms, a keep 6 to 120 ms, a whole hand about
+  0.2 s.
 
 ## Not done (in order of value)
 
@@ -213,9 +235,9 @@ the limits above, not tested:
    the hourly budgets. This is what stops a handful of addresses from taking
    every seat. It needs the network carried from the lobby to
    `ActiveGames`.
-2. **Stop starting new recordings when busy** (for example above 150 seated
-   people). Recording is over a third of the CPU and all of the steady
-   writes; at that load the 2 GB store turns over within a day anyway.
+2. **Tell someone when the day's recording budget is spent.** It is one
+   warning in the app's log; the daily health line and the host's alert
+   email do not mention it.
 3. **nginx `limit_conn` per address** in `site.conf` (for example 30), so
    one address cannot hold all 2,000 connections. `limit_conn_zone` goes at
    the top of the file, keyed on `$binary_remote_addr` (already the visitor,

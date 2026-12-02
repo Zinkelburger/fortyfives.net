@@ -16,6 +16,8 @@ defmodule Website45sV3.Analytics do
     * `:replay_days` - delete replays older than this (default 60)
     * `:replay_max_bytes` - keep total compressed replay storage under this
       by deleting the oldest replays first (default 2 GB)
+    * `:replay_daily_bytes` - stop recording for the rest of the UTC day
+      once this much has been stored in it (default 150 MB)
     * `:game_events_days` - null `game_logs.events` older than this; the
       summary row is kept forever (default 365)
     * `:site_event_days` - delete site events (page views, queue actions)
@@ -25,6 +27,8 @@ defmodule Website45sV3.Analytics do
   """
 
   import Ecto.Query
+
+  require Logger
 
   alias Website45sV3.Analytics.Replay
   alias Website45sV3.Analytics.ReplayChunk
@@ -39,9 +43,13 @@ defmodule Website45sV3.Analytics do
   # what the player has to hold), the clicks reported with one batch, and
   # the recordings one seat may open at one table (each reconnect opens a
   # new one).
+  #
+  # The largest of the 2,955 recordings production held on 2026-12-02 was
+  # 361 KB stored and 2.5 MB decoded, and none had ever been stopped for
+  # its size, so a whole recording is allowed about five times that.
   @max_chunk_bytes 1_000_000
-  @max_replay_bytes 10_000_000
-  @max_replay_raw_bytes 50_000_000
+  @max_replay_bytes 2_000_000
+  @max_replay_raw_bytes 10_000_000
   @max_clicks_per_chunk 500
   @max_replays_per_seat 5
 
@@ -62,9 +70,14 @@ defmodule Website45sV3.Analytics do
     record_replays: true,
     replay_days: 60,
     replay_max_bytes: 2_000_000_000,
+    # Ten times the busiest day so far (15 MB, 2026-11-30).
+    replay_daily_bytes: 150_000_000,
     game_events_days: 365,
     site_event_days: 365
   ]
+
+  # Bytes of recording stored so far, by UTC day (see `replay_intake_today/0`).
+  @intake __MODULE__.Intake
 
   def config(key) do
     :website_45s_v3
@@ -74,9 +87,87 @@ defmodule Website45sV3.Analytics do
 
   @doc """
   Whether game pages should record. Read once per mount, so flipping the
-  config affects new games only.
+  config affects new games only. False for the rest of a day whose
+  recording budget is spent.
   """
-  def record_replays?, do: config(:record_replays) == true
+  def record_replays?, do: config(:record_replays) == true and not replay_budget_spent?()
+
+  ## The day's recording budget
+  #
+  # The storage cap keeps the disk from filling by deleting the oldest
+  # recordings, which on its own lets a flood of new ones (scripted clients
+  # sending valid batches, or a day far busier than any so far) push every
+  # real recording out within the hour. So one UTC day takes in no more
+  # than `:replay_daily_bytes`; past that nothing more is recorded until
+  # midnight UTC and the games play on. The count is kept in memory, per
+  # node, and starts from what the database holds for today.
+
+  @doc """
+  Creates the day's intake count. Called by `Website45sV3.Analytics.Pruner`,
+  which owns the table.
+  """
+  def init_replay_intake do
+    if :ets.whereis(@intake) == :undefined do
+      :ets.new(@intake, [:named_table, :public, write_concurrency: true])
+      :ets.insert(@intake, {{:bytes, Date.utc_today()}, stored_today()})
+    end
+
+    :ok
+  end
+
+  defp stored_today do
+    midnight = DateTime.new!(Date.utc_today(), ~T[00:00:00], "Etc/UTC")
+
+    Repo.one(
+      from(r in Replay,
+        where: r.inserted_at >= ^midnight,
+        select: type(coalesce(sum(r.bytes), 0), :integer)
+      )
+    )
+  rescue
+    _error -> 0
+  end
+
+  @doc "Compressed bytes of recording stored so far today (UTC), on this node."
+  def replay_intake_today do
+    case :ets.lookup(@intake, {:bytes, Date.utc_today()}) do
+      [{_key, bytes}] -> bytes
+      [] -> 0
+    end
+  rescue
+    # No table: a script running without the application.
+    ArgumentError -> 0
+  end
+
+  defp replay_budget_spent?, do: replay_intake_today() >= config(:replay_daily_bytes)
+
+  defp count_replay_intake(bytes) do
+    key = {:bytes, Date.utc_today()}
+    :ets.update_counter(@intake, key, bytes, {key, 0})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Said once a day, by whichever seat is refused first.
+  defp replay_budget_refusal do
+    today = Date.utc_today()
+
+    if warn_once?({:warned, today}) do
+      Logger.warning(
+        "Recording budget for #{today} spent (#{replay_intake_today()} bytes stored, " <>
+          "limit #{config(:replay_daily_bytes)}): nothing more is recorded until 00:00 UTC"
+      )
+    end
+
+    {:error, :replay_budget_spent}
+  end
+
+  defp warn_once?(key) do
+    :ets.insert_new(@intake, {key, 0})
+  rescue
+    ArgumentError -> false
+  end
 
   ## Recording
 
@@ -85,9 +176,10 @@ defmodule Website45sV3.Analytics do
 
   Refused with `{:error, :too_many_replays}` once the seat has opened
   `#{@max_replays_per_seat}` recordings at that table, so reconnecting in a
-  loop cannot mint fresh per-recording budgets. When total replay storage is
-  already over the cap, the oldest recordings are deleted first rather than
-  waiting for the daily pruner.
+  loop cannot mint fresh per-recording budgets, and with
+  `{:error, :replay_budget_spent}` once the day's recording budget is spent.
+  When total replay storage is already over the cap, the oldest recordings
+  are deleted first rather than waiting for the daily pruner.
   """
   def start_replay(attrs) do
     changeset = Replay.changeset(%Replay{}, attrs)
@@ -95,6 +187,9 @@ defmodule Website45sV3.Analytics do
     cond do
       not changeset.valid? ->
         {:error, changeset}
+
+      replay_budget_spent?() ->
+        replay_budget_refusal()
 
       seat_replay_count(changeset) >= @max_replays_per_seat ->
         {:error, :too_many_replays}
@@ -171,8 +266,9 @@ defmodule Website45sV3.Analytics do
   them to the player, so anything else is refused with `:invalid_events`
   rather than stored.
 
-  Batches beyond the size caps, replayed sequence numbers, and batches for a
-  replay that has since been pruned are refused with `{:error, reason}`.
+  Batches beyond the size caps, replayed sequence numbers, batches for a
+  replay that has since been pruned and batches after the day's recording
+  budget is spent are refused with `{:error, reason}`.
   Never raises for a well-formed call; the game view relies on that.
   """
   def append_chunk(replay, seq, json, clicks \\ [])
@@ -185,6 +281,9 @@ defmodule Website45sV3.Analytics do
 
       replay.raw_bytes + byte_size(json) > @max_replay_raw_bytes ->
         {:error, :replay_too_large}
+
+      replay_budget_spent?() ->
+        replay_budget_refusal()
 
       not rrweb_events?(json) ->
         {:error, :invalid_events}
@@ -200,9 +299,15 @@ defmodule Website45sV3.Analytics do
     data = :zlib.gzip(json)
     stored = byte_size(data) + clicks_bytes(clicks)
 
-    if replay.bytes + stored > @max_replay_bytes,
-      do: {:error, :replay_too_large},
-      else: Repo.transaction(fn -> insert_chunk(replay, seq, json, data, stored, clicks) end)
+    if replay.bytes + stored > @max_replay_bytes do
+      {:error, :replay_too_large}
+    else
+      with {:ok, replay} <-
+             Repo.transaction(fn -> insert_chunk(replay, seq, json, data, stored, clicks) end) do
+        count_replay_intake(stored)
+        {:ok, replay}
+      end
+    end
   end
 
   defp rrweb_events?(json) do

@@ -81,8 +81,60 @@ defmodule Website45sV3.AnalyticsTest do
           end
         end)
 
-      assert replay.raw_bytes <= 50_000_000
+      assert replay.raw_bytes <= 10_000_000
       assert replay.chunk_count < 60
+    end
+
+    test "stored size is capped" do
+      replay = start_replay!()
+      # ~900 KB a batch that gzip cannot shrink much.
+      noise = Base.encode64(:crypto.strong_rand_bytes(675_000))
+      batch = ~s([{"type":3,"timestamp":1,"data":"#{noise}"}])
+
+      replay =
+        Enum.reduce_while(0..9, replay, fn seq, replay ->
+          case Analytics.append_chunk(replay, seq, batch) do
+            {:ok, replay} -> {:cont, replay}
+            {:error, :replay_too_large} -> {:halt, replay}
+          end
+        end)
+
+      assert replay.bytes <= 2_000_000
+      assert replay.chunk_count < 5
+    end
+
+    test "nothing more is recorded once the day's budget is spent" do
+      import ExUnit.CaptureLog
+
+      replay = start_replay!()
+      spent = Analytics.replay_intake_today()
+      {:ok, replay} = Analytics.append_chunk(replay, 0, @batch)
+      stored = Analytics.replay_intake_today() - spent
+      assert stored == replay.bytes
+      assert Analytics.record_replays?()
+
+      # Room for exactly one more batch of this size.
+      Application.put_env(:website_45s_v3, Website45sV3.Analytics,
+        replay_daily_bytes: spent + 2 * stored
+      )
+
+      on_exit(fn -> Application.delete_env(:website_45s_v3, Website45sV3.Analytics) end)
+
+      {:ok, replay} = Analytics.append_chunk(replay, 1, @batch)
+
+      log =
+        capture_log(fn ->
+          assert {:error, :replay_budget_spent} = Analytics.append_chunk(replay, 2, @batch)
+
+          assert {:error, :replay_budget_spent} =
+                   Analytics.start_replay(%{game_name: "G2", player_id: "p9", device: "desktop"})
+        end)
+
+      refute Analytics.record_replays?()
+      assert Analytics.get_replay!(replay.id).chunk_count == 2
+      # Said once, not for every seat that is refused. Another test may
+      # already have said it today.
+      assert length(String.split(log, "Recording budget for")) <= 2
     end
 
     test "click rows count toward the stored size" do

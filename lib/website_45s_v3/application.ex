@@ -31,6 +31,8 @@ defmodule Website45sV3.Application do
       # Game processes must be up before the Endpoint accepts requests: the
       # lobby and game LiveViews call into them on mount.
       Website45sV3.Game.ActiveGames,
+      # Seats held per network, limited by how full the server is
+      Website45sV3.Game.NetworkSeats,
       Website45sV3.Game.GameSupervisor,
       Website45sV3.Game.QueueStarter,
       Website45sV3.Game.PrivateQueueManager,

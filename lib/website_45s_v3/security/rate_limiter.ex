@@ -349,6 +349,13 @@ defmodule Website45sV3.Security.RateLimiter do
 
   defp account_key(_), do: nil
 
+  @doc """
+  The network a client address belongs to, as every per-network budget here
+  groups them: an IPv4 address, an IPv6 /64, or the opaque key itself. `nil`
+  when there is no address.
+  """
+  def network(client_ip), do: network_key(client_ip)
+
   # Group IPv6 clients by /64 so rotating privacy addresses can neither bypass
   # a budget nor grow the table one row per address. IPv4 clients, and opaque
   # fallback keys such as "session:<id>", keep their individual key.

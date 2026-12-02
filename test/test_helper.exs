@@ -10,6 +10,11 @@ missing =
 
 exclude = Enum.map(missing, &{:weights, &1}) ++ if(missing == [], do: [], else: [weights: "all"])
 
+# Every test's visitor comes from one address, and the tests of the game cap
+# fill the server: the per-network seat limit is tested on its own
+# (network_seats_test.exs, queue_live_test.exs) and off for the rest.
+Application.put_env(:website_45s_v3, :network_seats, enabled: false)
+
 # A game stopping writes its log before its monitors hear of it; on a busy
 # machine that takes longer than the default 100 ms.
 ExUnit.start(capture_log: true, exclude: exclude, assert_receive_timeout: 1_000)

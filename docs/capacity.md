@@ -27,6 +27,7 @@ that changes what a move or a page costs, and update the numbers here.
 | --- | --- | --- | --- |
 | Seated people | 500 | `GameSupervisor`, `:max_seated_players` | A full table waits and retries every second; its players see "Server full. Waiting for a table." |
 | Game processes | 500 | `GameSupervisor`, `:max_concurrent_games` | Same. Only a backstop: games nobody sits at, tables joined after they started. |
+| Seats one network holds at once | 100 while under half the seat cap is in use, then 40 (under 3/4), 12 (under 9/10), 4 | `NetworkSeats`, application env `:network_seats` (`max`, `enabled`) | The join, the new private table or the open seat is refused, with "Due to demand, your wifi is limited to N players." in a box under the lobby's buttons ("Your wifi is limited to 100 players." at the top figure). Nobody is put out of a game. A `refused` site event with reason `network_limit` records it. |
 | Bots | 3 × game cap + 100 | `BotSupervisor.max_bots/0` | "Too many bots are playing right now." |
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
 | Open files in the app container | 65,536 in the repo's compose file; **1,024 on the host until the next `release.sh deploy --push-compose`** | `deploy/contabo/docker-compose.yml` | Every open page of the site is a socket. At 1,024 the app cannot accept connections or open files at all, games or not. |
@@ -61,8 +62,8 @@ IPv6 is grouped by /64.
 | Emails | 20 an hour per network, 5 per address, 5 per account |
 | Seat moves | 100 per 10 minutes per player |
 
-These limit how fast one network can ask. Nothing limits how many games one
-network holds at once (see "Not done").
+These limit how fast one network can ask. How many seats one network holds
+at once is `NetworkSeats`' limit, in the table above.
 
 ## Measurements
 
@@ -190,12 +191,22 @@ The caps keep running games smooth when more are asked for than the box can
 carry. They do not stop one actor from using the caps up. Worked out from
 the limits above, not tested:
 
-- One network can start about 60 solo games an hour. A solo game can be
-  paused, and a paused game with nobody connected keeps its seat for 30
-  minutes (`pause_timeout`), so one address holds about 30 seats without
-  keeping a single connection open: about 17 addresses fill 500 seats.
-  Staying connected holds more (a game lives up to 2 hours), so about 5
-  addresses do.
+- Until 2026-12-02 nothing limited the seats one network held at once. One
+  network can start about 60 solo games an hour, and a paused game with
+  nobody connected keeps its seat for 30 minutes (`pause_timeout`), so 17
+  addresses could fill 500 seats without keeping a connection open.
+  Staying connected, tables of four scripted players need no bots: 120
+  queue joins an hour and a game that lives up to 2 hours is about 240
+  seats an address, so 2 or 3 addresses could.
+- Now a network holds at most 100 seats, and fewer as the server fills
+  (`NetworkSeats`): 100 each up to 250 seated, 40 each up to 375, 12 each
+  up to 450, 4 each after that. Filling all 500 seats takes about 27
+  addresses (3 + 4 + 7 + 13), and the last 50 seats go 4 to an address.
+  The owner chose a limit that scales with demand over a flat one (a flat
+  12 would need 42 addresses) so that a quiet server limits nobody. A
+  phone on mobile data can share its address with strangers; a refusal
+  is a `refused` site event with reason `network_limit`, so it can be
+  counted.
 - The origin answers directly, not only through Cloudflare (left open for
   the uptime check), so Cloudflare's protections can be bypassed by anyone
   who knows the address.
@@ -231,19 +242,15 @@ the limits above, not tested:
 
 ## Not done (in order of value)
 
-1. **A limit on games held at once per network** (for example 8), next to
-   the hourly budgets. This is what stops a handful of addresses from taking
-   every seat. It needs the network carried from the lobby to
-   `ActiveGames`.
-2. **Tell someone when the day's recording budget is spent.** It is one
+1. **Tell someone when the day's recording budget is spent.** It is one
    warning in the app's log; the daily health line and the host's alert
    email do not mention it.
-3. **nginx `limit_conn` per address** in `site.conf` (for example 30), so
+2. **nginx `limit_conn` per address** in `site.conf` (for example 30), so
    one address cannot hold all 2,000 connections. `limit_conn_zone` goes at
    the top of the file, keyed on `$binary_remote_addr` (already the visitor,
    through `real_ip_header`).
-4. **A Cloudflare rate-limiting rule** on `/live/websocket` and `/play`, and
+3. **A Cloudflare rate-limiting rule** on `/live/websocket` and `/play`, and
    closing the origin to everything but Cloudflare's ranges once the uptime
    check has another way in.
-5. Turnstile is off (`TURNSTILE_ENABLED=false`); turning it on is the
+4. Turnstile is off (`TURNSTILE_ENABLED=false`); turning it on is the
    existing answer to a signup or login flood.

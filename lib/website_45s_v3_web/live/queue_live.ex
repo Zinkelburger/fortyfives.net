@@ -25,6 +25,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.BotSupervisor
   alias Website45sV3.Game.GameController
+  alias Website45sV3.Game.NetworkSeats
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
   alias Website45sV3.Security.RateLimiter
@@ -81,6 +82,7 @@ defmodule Website45sV3Web.QueueLive do
         bot_hint: false,
         bot_hint_timer: nil,
         server_full: false,
+        network_limit: nil,
         private_id: nil,
         seating: [],
         table: nil,
@@ -509,12 +511,16 @@ defmodule Website45sV3Web.QueueLive do
          )}
 
       true ->
-        case take_seat(pid, String.to_integer(seat), {display_name, user_id}) do
-          {:ok, game_name} ->
-            SiteTracking.track(socket, "queue_join", %{data: %{queue: "private", table: true}})
-            {:noreply, push_navigate(socket, to: ~p"/game/#{game_name}")}
+        with :ok <- NetworkSeats.claim(user_id, client_ip),
+             {:ok, game_name} <- take_seat(pid, String.to_integer(seat), {display_name, user_id}) do
+          SiteTracking.track(socket, "queue_join", %{data: %{queue: "private", table: true}})
+          {:noreply, push_navigate(socket, to: ~p"/game/#{game_name}")}
+        else
+          {:error, {:network_limit, _limit} = reason} ->
+            {:noreply, join_refused(socket, reason)}
 
           _refused ->
+            NetworkSeats.release(user_id)
             {:noreply, refresh_table(socket)}
         end
     end
@@ -681,29 +687,38 @@ defmodule Website45sV3Web.QueueLive do
 
   defp create_private_queue(socket) do
     private_id = Ecto.UUID.generate()
+    %{user_id: user_id, client_ip: client_ip} = socket.assigns
 
-    case PrivateQueueManager.create_queue(
-           private_id,
-           socket.assigns.user_id,
-           socket.assigns.client_ip,
-           seat: socket.assigns.display_name
-         ) do
-      :ok ->
-        tag = PrivateQueueManager.lobby_tag(private_id)
-        SiteTracking.track(socket, "private_created", %{data: %{lobby: tag}})
-
-        # The lobby seats its creator, so their page only takes the seat back
-        # (`retake_seat/1`, untracked); this is their join.
-        SiteTracking.track(socket, "queue_join", %{
-          data: %{queue: "private", waiting: 0, lobby: tag}
-        })
-
-        {:noreply, push_navigate(socket, to: ~p"/play/private/#{private_id}")}
+    with :ok <- NetworkSeats.claim(user_id, client_ip),
+         :ok <-
+           PrivateQueueManager.create_queue(private_id, user_id, client_ip,
+             seat: socket.assigns.display_name
+           ) do
+      create_private_queue_done(socket, private_id)
+    else
+      {:error, {:network_limit, limit}} ->
+        {:noreply,
+         socket |> track_refused("create", :network_limit) |> assign(network_limit: limit)}
 
       {:error, reason} ->
+        NetworkSeats.release(user_id)
+
         {:noreply,
          socket |> track_refused("create", reason) |> put_flash(:error, create_error(reason))}
     end
+  end
+
+  defp create_private_queue_done(socket, private_id) do
+    tag = PrivateQueueManager.lobby_tag(private_id)
+    SiteTracking.track(socket, "private_created", %{data: %{lobby: tag}})
+
+    # The lobby seats its creator, so their page only takes the seat back
+    # (`retake_seat/1`, untracked); this is their join.
+    SiteTracking.track(socket, "queue_join", %{
+      data: %{queue: "private", waiting: 0, lobby: tag}
+    })
+
+    {:noreply, push_navigate(socket, to: ~p"/play/private/#{private_id}")}
   end
 
   defp create_error(:too_soon), do: "Please wait before creating another link"
@@ -874,6 +889,8 @@ defmodule Website45sV3Web.QueueLive do
       leave_queue(socket, "explicit")
     end
 
+    NetworkSeats.release(socket.assigns.user_id)
+
     socket = socket |> cancel_bot_hint() |> assign(in_queue: false)
 
     case socket.assigns.live_action do
@@ -1013,18 +1030,21 @@ defmodule Website45sV3Web.QueueLive do
 
     opts = [on_drop: departure_recorder(socket), seat: join_opts[:seat]]
 
+    # The network's place first (see `NetworkSeats`), then the seat itself.
     result =
-      case socket.assigns.live_action do
-        :private_game ->
-          PrivateQueueManager.add_player(
-            socket.assigns.private_id,
-            {display_name, user_id},
-            socket.assigns.client_ip,
-            opts
-          )
+      with :ok <- NetworkSeats.claim(user_id, socket.assigns.client_ip) do
+        case socket.assigns.live_action do
+          :private_game ->
+            PrivateQueueManager.add_player(
+              socket.assigns.private_id,
+              {display_name, user_id},
+              socket.assigns.client_ip,
+              opts
+            )
 
-        _ ->
-          QueueStarter.add_player({display_name, user_id}, socket.assigns.client_ip, opts)
+          _ ->
+            QueueStarter.add_player({display_name, user_id}, socket.assigns.client_ip, opts)
+        end
       end
 
     case result do
@@ -1042,15 +1062,28 @@ defmodule Website45sV3Web.QueueLive do
         |> assign(
           in_queue: true,
           server_full: false,
+          network_limit: nil,
           queue_joined_at: System.monotonic_time(:millisecond)
         )
         |> read_players()
         |> read_seating()
         |> schedule_bot_hint()
 
+      {:error, {:network_limit, _limit} = reason} ->
+        join_refused(socket, reason)
+
       {:error, reason} ->
+        NetworkSeats.release(user_id)
         join_refused(socket, reason)
     end
+  end
+
+  # Their network holds as many seats as it may for now: said on the page,
+  # under the buttons, until a join goes through.
+  defp join_refused(socket, {:network_limit, limit}) do
+    socket
+    |> track_refused("join", :network_limit)
+    |> assign(network_limit: limit)
   end
 
   defp join_refused(socket, :already_in_game) do
@@ -1504,6 +1537,18 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
+  # Shown when the visitor's network holds every seat it may (`NetworkSeats`).
+  # "Due to demand" only when the server's filling is what set the figure.
+  attr :limit, :integer, required: true
+
+  defp network_limit(assigns) do
+    ~H"""
+    <p id="network-limit" class="queue-notice" role="status">
+      {if @limit < NetworkSeats.max_seats(), do: "Due to demand, your", else: "Your"} wifi is limited to {@limit} players.
+    </p>
+    """
+  end
+
   # Join / leave / bot controls shared by the public queue and private lobbies.
   attr :in_queue, :boolean, required: true
   attr :active_game, :any, required: true
@@ -1651,6 +1696,7 @@ defmodule Website45sV3Web.QueueLive do
       <p :if={!@active_game && !Enum.member?(@seating, nil)} class="queue-status">
         Table full
       </p>
+      <.network_limit :if={@network_limit} limit={@network_limit} />
     </div>
     """
   end
@@ -1679,6 +1725,7 @@ defmodule Website45sV3Web.QueueLive do
         leave_label="Leave"
         seats={map_size(@queue)}
       />
+      <.network_limit :if={@network_limit} limit={@network_limit} />
     </div>
     """
   end
@@ -1717,6 +1764,7 @@ defmodule Website45sV3Web.QueueLive do
           seats={min(length(@players), 4)}
           bot_hint={@bot_hint}
         />
+        <.network_limit :if={@network_limit} limit={@network_limit} />
       </div>
 
       <div :if={@tab == "private"} class="queue-page queue-page-private">
@@ -1738,6 +1786,7 @@ defmodule Website45sV3Web.QueueLive do
         >
           Create Private Game
         </button>
+        <.network_limit :if={@network_limit} limit={@network_limit} />
       </div>
     </div>
     """

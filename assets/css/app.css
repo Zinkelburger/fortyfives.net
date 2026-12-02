@@ -3333,6 +3333,19 @@ input[type='checkbox'], input[type='radio'] {
         text-overflow: ellipsis;
 }
 
+/* A limit the visitor ran into: plain text in a ruled box, under the
+   buttons. It may wrap. */
+.queue-notice {
+        max-width: 26rem;
+        margin: 14px auto 0;
+        padding: 10px 14px;
+        border: 1px solid #3d627a;
+        border-radius: 9px;
+        font-size: 1rem;
+        line-height: 1.4;
+        text-wrap: balance;
+}
+
 .queue-cards {
         display: flex;
         flex-wrap: wrap;

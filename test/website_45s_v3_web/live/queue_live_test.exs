@@ -1275,6 +1275,91 @@ defmodule Website45sV3Web.QueueLiveTest do
     end
   end
 
+  describe "a network at its seat limit" do
+    alias Website45sV3.Game.NetworkSeats
+
+    # The address the lobby has for this page's visitor.
+    defp network(view), do: :sys.get_state(view.pid).socket.assigns.client_ip
+
+    defp limit_seats(opts) do
+      before = Application.get_env(:website_45s_v3, :network_seats)
+      Application.put_env(:website_45s_v3, :network_seats, Keyword.put(opts, :enabled, true))
+      on_exit(fn -> Application.put_env(:website_45s_v3, :network_seats, before) end)
+    end
+
+    # Other people from the visitor's address, already holding `n` places.
+    defp hold_seats(view, n) do
+      ids = for _ <- 1..n, do: unique("qlt_user_")
+      on_exit(fn -> Enum.each(ids, &NetworkSeats.release/1) end)
+      for id <- ids, do: :ok = NetworkSeats.claim(id, network(view))
+      ids
+    end
+
+    test "the queue says so under the buttons, and lets them in once there is room",
+         %{conn: conn} do
+      limit_seats(max: 2)
+      me = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play")
+      [other | _] = hold_seats(view, 2)
+
+      refute has_element?(view, "#network-limit")
+      render_click(view, "join")
+
+      assert has_element?(view, "#network-limit", "Your wifi is limited to 2 players.")
+      refute render(view) =~ "Due to demand"
+      refute has_element?(view, "#leave-queue-button")
+
+      NetworkSeats.release(other)
+      render_click(view, "join")
+      refute has_element?(view, "#network-limit")
+      assert has_element?(view, "#leave-queue-button")
+
+      render_click(view, "leave")
+      assert NetworkSeats.held(network(view)) == 1
+    end
+
+    test "says it is due to demand when the server filling set the limit", %{conn: conn} do
+      limit_seats(max: 100)
+      # Nothing may be seated, so the server counts as full: 4 a network.
+      Application.put_env(:website_45s_v3, :max_seated_players, 0)
+      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
+
+      me = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play")
+      hold_seats(view, 4)
+      render_click(view, "join")
+
+      assert has_element?(
+               view,
+               "#network-limit",
+               "Due to demand, your wifi is limited to 4 players."
+             )
+    end
+
+    test "creating a private table is refused the same way", %{conn: conn} do
+      limit_seats(max: 2)
+      me = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play?tab=private")
+      hold_seats(view, 2)
+      render_click(view, "create_private")
+
+      assert has_element?(view, "#network-limit", "Your wifi is limited to 2 players.")
+    end
+
+    test "a private lobby is refused the same way", %{conn: conn} do
+      limit_seats(max: 2)
+      owner = unique("qlt_user_")
+      private_id = create_private_lobby(owner)
+      me = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play/private/#{private_id}")
+      hold_seats(view, 2)
+      render_click(view, "join")
+
+      assert has_element?(view, "#network-limit", "Your wifi is limited to 2 players.")
+      refute Enum.any?(PrivateQueueManager.queue_players(private_id), fn {_n, id} -> id == me end)
+    end
+  end
+
   describe "the link of a table that is playing" do
     # A table that started from lobby `private_id`: `owner` and three bots.
     defp start_table(owner) do

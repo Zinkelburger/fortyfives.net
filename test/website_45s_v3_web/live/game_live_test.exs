@@ -1859,6 +1859,24 @@ defmodule Website45sV3Web.GameLiveTest do
       end
     end
 
+    test "at a private table every player pauses, and resumes another's pause", %{conn: conn} do
+      user = unique("pause_user_")
+      {game_name, pid} = start_game(user)
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{}})
+      [_me, other | _] = GameController.get_game_state(pid).player_ids
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert has_element?(view, ~s(#pause-button[phx-click="pause"]), "Pause")
+      refute has_element?(view, "#redeal-button")
+
+      :ok = GameController.pause(game_name, other)
+      wait_until(fn -> paused?(render(view)) end)
+      assert has_element?(view, "#resume-game-button", "Resume game")
+
+      view |> element("#resume-game-button") |> render_click()
+      refute GameController.get_game_state(pid).pause
+      wait_until(fn -> not paused?(render(view)) end)
+    end
+
     test "a second tap on Pause straight after the first does not resume", %{conn: conn} do
       Application.put_env(:website_45s_v3, :pause_double_tap_ms, 60_000)
       on_exit(fn -> Application.put_env(:website_45s_v3, :pause_double_tap_ms, 0) end)

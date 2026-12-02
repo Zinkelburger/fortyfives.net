@@ -221,12 +221,13 @@ defmodule Website45sV3.Game.GameController do
   def table_topic(id), do: "table:#{id}"
 
   @doc """
-  The only human at a table of bots pauses the game: no clock runs, no bot
-  moves and no trick or score screen moves on until `unpause/2`, or until
+  The only human at a table of bots, or anyone playing at a private table,
+  pauses the game: no clock runs, no bot moves and no trick or score screen
+  moves on until `unpause/2` (by any player who may pause), or until
   `:pause_timeout` ends the game. Nobody being connected does not end a
-  paused game before that, and pausing takes the seat back from a bot
-  playing it for an idle player. Allowed while the view's `can_pause` is
-  true.
+  paused game before that, and pausing takes the pauser's seat back from a
+  bot playing it while they were idle. Allowed while the view's `can_pause`
+  is true.
   """
   @spec pause(String.t(), State.player_id()) ::
           :ok | {:error, :game_not_found | :timeout | :not_allowed | :already_paused}
@@ -879,7 +880,8 @@ defmodule Website45sV3.Game.GameController do
 
   ## Pausing
   #
-  # The only human left at a table of bots can pause the game (`pause/2`). While
+  # The only human left at a table of bots, and anyone playing at a private
+  # table, can pause the game (`pause/2`). While
   # `state.pause` is set, `ensure_timers/1` runs no clock and no bot, moves
   # are ignored, and the trick and score screens are held: a transition
   # that was waiting is cancelled and kept in `pause.held` (or kept there
@@ -893,9 +895,16 @@ defmodule Website45sV3.Game.GameController do
 
   # Whether `player_id` may pause and unpause the game now: they are the
   # only human still playing (a seat its player left for good is a bot's
-  # from then on), and a hand is being played or scored.
+  # from then on) or they play at a private table, where the people know
+  # each other, and a hand is being played or scored.
   defp can_pause?(state, player_id) do
-    alone?(state, player_id) and state.phase in [:bidding, :discard, :playing, :scoring]
+    state.phase in [:bidding, :discard, :playing, :scoring] and
+      (alone?(state, player_id) or playing_at_private_table?(state, player_id))
+  end
+
+  defp playing_at_private_table?(state, player_id) do
+    state.queue == "private" and player_id in human_seats(state) and
+      not abandoned?(state, player_id)
   end
 
   # The only human still playing: every other seat is a bot's.
@@ -905,7 +914,7 @@ defmodule Website45sV3.Game.GameController do
   # A new deal for the only human at a table of bots, until they have bid.
   defp can_redeal?(state, player_id) do
     state.phase == :bidding and not paused?(state) and not Map.has_key?(state.bids, player_id) and
-      can_pause?(state, player_id)
+      alone?(state, player_id)
   end
 
   @redeal_cooldown_ms 1_000

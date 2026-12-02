@@ -194,6 +194,7 @@ defmodule Website45sV3Web.TableHelp do
     assigns =
       assign(assigns,
         solo: solo,
+        pausable: solo or assigns.game[:can_pause] == true,
         turn: duration(turn_ms(solo)),
         pause: duration(GameController.timing(:pause_timeout)),
         link: assigns.game[:table_id] != nil
@@ -209,7 +210,7 @@ defmodule Website45sV3Web.TableHelp do
         <dt>Turn</dt>
         <dd>{@turn}. Then the game pauses. Resume game starts it again.</dd>
       </div>
-      <div :if={@solo}>
+      <div :if={@pausable}>
         <dt>Pause</dt>
         <dd>Holds the game for up to {@pause}.</dd>
       </div>

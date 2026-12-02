@@ -302,9 +302,9 @@ defmodule Website45sV3Web.GameLive do
     assign(socket, coach_timer: nil)
   end
 
-  defp coach_delay(%{assigns: %{game_state: state, can_pause: solo}}) do
+  defp coach_delay(%{assigns: %{game_state: state}}) do
     delays = Application.get_env(:website_45s_v3, :coach_delays, @coach_delays)
-    {first, later} = if solo, do: delays.solo, else: delays.shared
+    {first, later} = if state[:turn_ends] == :pause, do: delays.solo, else: delays.shared
     if state.team_1_history == [], do: first, else: later
   end
 
@@ -581,7 +581,7 @@ defmodule Website45sV3Web.GameLive do
   end
 
   # The game broadcasts the paused (or running) table to every view. A
-  # refusal (no longer the only player, already paused, game gone) changes
+  # refusal (not allowed, already paused, game gone) changes
   # nothing here: the next state to arrive is what the table shows.
   #
   # Pause and Resume are one button. A tap that lands on it again straight

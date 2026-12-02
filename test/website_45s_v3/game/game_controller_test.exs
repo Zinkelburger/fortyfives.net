@@ -1272,6 +1272,31 @@ defmodule Website45sV3.Game.GameControllerTest do
       {name, GameController.get_game_state(pid)}
     end
 
+    test "anyone playing may pause it, and anyone playing may resume it" do
+      [{_, first}, {_, second}, {_, third} | _] = players = unique_players()
+      {pid, _rematch_id} = start_private_table(players)
+      game = GameController.get_game_state(pid).game_name
+
+      for {_name, id} <- players do
+        {:ok, view} = GameController.get_player_view(pid, id)
+        assert %{can_pause: true, can_redeal: false, turn_ends: :bot} = view
+      end
+
+      assert GameController.pause(game, first) == :ok
+      assert GameController.pause(game, third) == {:error, :already_paused}
+      {:ok, view} = GameController.get_player_view(pid, third)
+      assert %{paused: true, can_pause: true} = view
+      assert GameController.unpause(game, second) == :ok
+      refute GameController.get_game_state(pid).pause
+
+      # Not once they have left the table.
+      assert GameController.leave(game, third) == :ok
+      assert GameController.pause(game, third) == {:error, :not_allowed}
+      assert GameController.pause(game, second) == :ok
+      assert GameController.unpause(game, third) == {:error, :not_allowed}
+      assert GameController.unpause(game, first) == :ok
+    end
+
     test "counts the game it finished and waits for its players" do
       [{_, first} | _] = players = unique_players()
       {pid, _rematch_id} = start_private_table(players)

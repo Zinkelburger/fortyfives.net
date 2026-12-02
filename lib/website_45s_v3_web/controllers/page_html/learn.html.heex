@@ -56,7 +56,7 @@
 
       <section id="cards" data-rules-section="Card ranks">
         <h2>Card ranks</h2>
-        <p><strong>Any trump beats any off-suit card.</strong></p>
+        <p class="learn-callout">Any trump beats any off-suit card.</p>
 
         <p class="learn-list-head"><strong>Top three trumps</strong></p>
         <ol class="learn-list">
@@ -91,14 +91,14 @@
            Score. A play-along row ends the part it plays. --%>
       <section id="hand" data-rules-section="How a hand works">
         <h2>How a hand works</h2>
-        <p>Hands repeat until a team has <strong>120 points</strong>.</p>
+        <p>Hands repeat until a team has 120 points.</p>
 
         <section id="deal" data-rules-section="1. Deal">
           <.step_heading number={1} title="Deal" />
           <ul class="learn-list learn-points">
-            <li>Each player gets <strong>5 cards</strong>.</li>
-            <li><strong>3 cards</strong> go face down in the kitty.</li>
-            <li>The deal <strong>passes left</strong> after every hand.</li>
+            <li>Each player gets 5 cards.</li>
+            <li>3 cards go face down in the kitty.</li>
+            <li>The deal passes left after every hand.</li>
           </ul>
         </section>
 
@@ -106,21 +106,17 @@
           <.step_heading number={2} title="Bid" />
           <ul class="learn-list learn-points">
             <li>
-              Bidding starts with the player <strong>to the dealer's left</strong>
+              Bidding starts with the player to the dealer's left
               and goes around once, ending at the dealer.
             </li>
-            <li>Each player bids <strong>15, 20, 25, 30</strong>, or passes.</li>
-            <li>A bid has to be <strong>higher</strong> than the one before it.</li>
-            <li>The <strong>high bidder names trump</strong>.</li>
+            <li>Each player bids 15, 20, 25, 30, or passes.</li>
+            <li>A bid has to be higher than the one before it.</li>
+            <li>The high bidder names trump.</li>
           </ul>
-          <dl class="learn-terms">
-            <div>
-              <dt>Bagged</dt>
-              <dd>
-                If the other three pass, the dealer <strong>has to bid 15</strong> and name trump.
-              </dd>
-            </div>
-          </dl>
+          <p class="learn-callout">
+            <strong>Bagged:</strong>
+            If the other three pass, the dealer has to bid 15 and name trump.
+          </p>
           <.play_along
             scene={:bidding}
             state={@play_along.bidding}
@@ -132,10 +128,10 @@
           <.step_heading number={3} title="Keep" />
           <ol class="learn-list">
             <li>
-              The high bidder <strong>picks up the kitty</strong>, giving them 8 cards total.
+              The high bidder picks up the kitty, giving them 8 cards total.
             </li>
-            <li>Each player <strong>keeps 1 to 5 cards</strong> and discards the rest.</li>
-            <li>The dealer deals everyone <strong>back up to 5 cards</strong>.</li>
+            <li>Each player keeps 1 to 5 cards and discards the rest.</li>
+            <li>The dealer deals everyone back up to 5 cards.</li>
           </ol>
           <.play_along
             scene={:discarding}
@@ -146,16 +142,16 @@
 
         <section id="play" data-rules-section="4. Play">
           <.step_heading number={4} title="Play" />
-          <p>A hand is <strong>5 tricks</strong>.</p>
+          <p>A hand is 5 tricks.</p>
           <ol class="learn-list">
-            <li>The <strong>high bidder leads</strong> the first trick.</li>
-            <li>Each player plays <strong>one card</strong>, going left.</li>
-            <li>The <strong>best card takes</strong> the trick.</li>
-            <li>Whoever <strong>wins the trick leads</strong> the next.</li>
+            <li>The high bidder leads the first trick.</li>
+            <li>Each player plays one card, going left.</li>
+            <li>The best card takes the trick.</li>
+            <li>Whoever wins the trick leads the next.</li>
           </ol>
 
           <h4>What you can play</h4>
-          <p>The suit of the first card played in a trick is the <strong>suit led</strong>.</p>
+          <p>The suit of the first card played in a trick is the suit led.</p>
           <ul class="learn-list learn-points">
             <li>
               <strong>You hold the suit led:</strong>
@@ -174,8 +170,8 @@
 
           <h4>Who wins the trick</h4>
           <ol class="learn-list">
-            <li>The <strong>highest trump</strong>.</li>
-            <li>No trump in the trick: the <strong>highest card of the suit led</strong>.</li>
+            <li>The highest trump.</li>
+            <li>No trump in the trick: the highest card of the suit led.</li>
           </ol>
           <p>See <a href="#cards">Card ranks</a>.</p>
           <.play_along
@@ -186,8 +182,8 @@
 
           <h4 id="reneging">Reneging</h4>
           <p>
-            The <strong>top three trumps</strong>
-            do not have to follow a <strong>lower</strong>
+            The top three trumps
+            do not have to follow a lower
             trump.
           </p>
           <.top_trumps cards={@top_trumps} />
@@ -213,12 +209,12 @@
         <section id="score" data-rules-section="5. Score">
           <.step_heading number={5} title="Score" />
           <ul class="learn-list learn-points">
-            <li>Each trick: <strong>5 points</strong>.</li>
+            <li>Each trick: 5 points.</li>
             <li>
-              Highest trump played in the hand: <strong>5 more</strong>
+              Highest trump played in the hand: 5 more
               to the team that played it.
             </li>
-            <li><strong>30 points</strong> a hand in all.</li>
+            <li>30 points a hand in all.</li>
           </ul>
           <p class="learn-list-head"><strong>Who scores</strong></p>
           <ul class="learn-list learn-points">
@@ -240,17 +236,15 @@
               <strong>A bid of 30 needs all five tricks:</strong>
               25 for the tricks and 5 for the highest trump.
             </li>
-            <li>A score can go <strong>below zero</strong>.</li>
+            <li>A score can go below zero.</li>
           </ul>
 
           <h4 id="winning">Winning</h4>
-          <ul class="learn-list learn-points">
-            <li>The first team to <strong>120 points</strong> wins.</li>
-            <li>
-              <strong>Both teams reach 120 in the same hand:</strong>
-              the bidding team wins, even if the other team has more points.
-            </li>
-          </ul>
+          <p>The first team to 120 points wins.</p>
+          <p class="learn-callout">
+            <strong>Both teams reach 120 in the same hand:</strong>
+            the bidding team wins, even if the other team has more points.
+          </p>
           <.play_along
             scene={:scoring}
             state={@play_along.scoring}
@@ -336,26 +330,26 @@
           <li class="learn-step">
             <h3>Bid</h3>
             <p>
-              Pick a number and a suit, then <strong>Confirm Bid</strong>. Or <strong>Pass</strong>, then <strong>Confirm Pass</strong>. A bagged dealer can't pass.
+              Pick a number and a suit, then Confirm Bid. Or Pass, then Confirm Pass. A bagged dealer can't pass.
             </p>
           </li>
           <li class="learn-step">
             <h3>Keep</h3>
-            <p>Tap 1–5 cards, then <strong>Confirm Keep</strong>.</p>
+            <p>Tap 1–5 cards, then Confirm Keep.</p>
           </li>
           <li class="learn-step">
             <h3>Play</h3>
-            <p>Tap a card, then <strong>Play Card</strong>.</p>
+            <p>Tap a card, then Play Card.</p>
           </li>
           <li class="learn-step">
             <h3>Score</h3>
-            <p><strong>Scores</strong> shows every hand. Game is 120.</p>
+            <p>Scores shows every hand. Game is 120.</p>
           </li>
           <li class="learn-step">
             <h3>Rejoin</h3>
             <p>
-              A bot plays your seat while you're away. Tap <strong>Resume playing</strong>, or
-              <strong>Rejoin Game</strong>
+              A bot plays your seat while you're away. Tap Resume playing, or
+              Rejoin Game
               from the lobby. Alone with bots, the game pauses instead.
             </p>
           </li>

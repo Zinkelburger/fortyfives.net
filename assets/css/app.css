@@ -1747,8 +1747,28 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .learn-page .learn-list li {
-        margin-bottom: 8px;
+        margin-bottom: 12px;
         padding-left: 0.2em;
+}
+
+/* One rule per part that players get wrong, set off on its own. Bold
+   stays for labels; this box is the one thing a part asks you to see. */
+.learn-page .learn-callout {
+        margin: 0 0 18px;
+        padding: 10px 14px;
+        border-left: 3px solid #4d7491;
+        border-radius: 0 8px 8px 0;
+        background: var(--learn-panel);
+        color: #f0f7fc;
+}
+
+@media print {
+        .learn-page .learn-callout {
+                padding: 0 0 0 8px;
+                border-left-color: #999;
+                background: none;
+                color: inherit;
+        }
 }
 
 /* A bold label sitting right on top of the list it names. */

@@ -307,6 +307,8 @@ defmodule Website45sV3Web.GameLiveTest do
       {game_name, _pid} = start_game(user)
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       assert html =~ ~s(data-record="true")
+      # Only the table loads rrweb, from its own bundle.
+      assert html =~ ~s(data-recorder="/assets/recorder.js)
 
       # The browser's clock is a minute slow; the click was 1s before it sent.
       now = System.os_time(:millisecond)

@@ -13,7 +13,13 @@ defmodule Website45sV3Web.Router do
     # nonce-bearing policy. The conservative default stays here anyway: it is
     # what a browser would get if that plug were ever dropped or reordered out
     # of the pipeline, and it is the form Sobelow's Config.CSP check reads.
-    plug :put_secure_browser_headers, %{"content-security-policy" => "default-src 'self'"}
+    # COOP keeps other sites' windows out of ours; Google sign-in is a
+    # redirect, not a popup, so nothing here needs a cross-origin opener.
+    plug :put_secure_browser_headers, %{
+      "content-security-policy" => "default-src 'self'",
+      "cross-origin-opener-policy" => "same-origin"
+    }
+
     plug :put_content_security_policy
     # Loads `current_user` and the anonymous player id in one pass.
     plug :fetch_current_user

@@ -8,7 +8,6 @@ import "phoenix_html"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import topbar from "../vendor/topbar"
-import {record} from "../vendor/rrweb-record"
 import {CardSelection} from "./card_selection.mjs"
 import {createClientErrors} from "./client_errors.mjs"
 import {CardMotion, cardMotionPatches} from "./card_motion.mjs"
@@ -190,7 +189,24 @@ Hooks.ShareGame = {
   destroyed() { this.el.removeEventListener('click', this.share) },
 }
 
-Hooks.SessionRecorder = createSessionRecorder(record)
+// rrweb comes in its own script (js/recorder.js), loaded the first time a
+// table records; the table names its digested URL in data-recorder.
+let rrwebLoad = null
+function loadRrweb(el) {
+  if (window.rrwebRecord) return window.rrwebRecord
+  if (!rrwebLoad) {
+    rrwebLoad = new Promise((resolve, reject) => {
+      const script = document.createElement("script")
+      script.src = el.dataset.recorder
+      script.async = true
+      script.onload = () => resolve(window.rrwebRecord)
+      script.onerror = () => { rrwebLoad = null; script.remove(); reject(new Error("recorder")) }
+      document.head.appendChild(script)
+    })
+  }
+  return rrwebLoad
+}
+Hooks.SessionRecorder = createSessionRecorder(loadRrweb)
 
 // Analysis board: the value networks run here, not on the server.
 Hooks.AnalysisNet = createAnalysisNet()

@@ -24,7 +24,7 @@ function setup(t, enabled = true) {
     return () => { session.stopped = true }
   }
   const hook = {
-    ...createSessionRecorder(record),
+    ...createSessionRecorder(() => record),
     el: {dataset: {record: String(enabled)}},
     pushEvent: (event, payload) => sent.push({event, ...payload}),
   }
@@ -108,7 +108,7 @@ function logged(t, dataset) {
   t.after(() => descriptor ? Object.defineProperty(globalThis, "Element", descriptor) : delete globalThis.Element)
   const record = () => () => {}
   record.addCustomEvent = () => {}
-  const hook = {...createSessionRecorder(record), el: {dataset}, clicks: []}
+  const hook = {...createSessionRecorder(() => record), el: {dataset}, clicks: []}
   const card = Object.assign(Object.create(Element.prototype), {
     tagName: "BUTTON", id: "card-button-5_hearts", className: "card-button",
     dataset: {card: "5_hearts"}, textContent: "", getAttribute: () => null,
@@ -138,7 +138,7 @@ test("the next table's recording survives the old table's late destroy", t => {
     starts.push(session)
     return () => { session.stopped = true }
   }
-  const base = createSessionRecorder(record)
+  const base = createSessionRecorder(() => record)
   const page = () => ({...base, el: {dataset: {record: "true"}}, pushEvent: (event, payload) => sent.push({event, ...payload})})
   const old = page()
   const next = page()
@@ -153,4 +153,60 @@ test("the next table's recording survives the old table's late destroy", t => {
 
   next.destroyed()
   assert.equal(starts[1].stopped, true)
+})
+
+// rrweb arrives as its own script: the hook asks for it once and starts
+// when it lands, unless the view has gone away by then.
+function lazyPage(t, load) {
+  const {starts, sent} = setup(t, false)
+  const record = (options) => {
+    const session = {options, stopped: false}
+    starts.push(session)
+    options.emit({type: 2, timestamp: Date.now(), data: {}})
+    return () => { session.stopped = true }
+  }
+  let loads = 0
+  const base = createSessionRecorder(() => { loads++; return load(record) })
+  const page = () => ({...base, el: {dataset: {record: "true"}}, pushEvent: (event, payload) => sent.push({event, ...payload})})
+  return {page, starts, sent, loads: () => loads}
+}
+
+test("recording starts once the loaded rrweb arrives", async t => {
+  const {page, starts, sent, loads} = lazyPage(t, record => Promise.resolve(record))
+  const hook = page()
+  hook.mounted()
+  hook.reconnected()
+  assert.equal(starts.length, 0)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(loads(), 1)
+  assert.equal(starts.length, 1)
+  assert.equal(sent[0].seq, 0)
+  hook.destroyed()
+  assert.equal(starts[0].stopped, true)
+})
+
+test("a table that leaves before rrweb arrives never records", async t => {
+  const {page, starts, sent} = lazyPage(t, record => Promise.resolve(record))
+  const hook = page()
+  hook.mounted()
+  hook.destroyed()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(starts.length, 0)
+  assert.equal(sent.length, 0)
+})
+
+test("a failed load leaves the table unrecorded and retries on reconnect", async t => {
+  let fail = true
+  const {page, starts, loads} = lazyPage(t, record => fail ? Promise.reject(new Error("offline")) : Promise.resolve(record))
+  const hook = page()
+  hook.mounted()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(starts.length, 0)
+  fail = false
+  hook.disconnected()
+  hook.reconnected()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(loads(), 2)
+  assert.equal(starts.length, 1)
+  hook.destroyed()
 })

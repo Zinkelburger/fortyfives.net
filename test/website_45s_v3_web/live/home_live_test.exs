@@ -17,6 +17,8 @@ defmodule Website45sV3Web.HomeLiveTest do
 
     assert get_resp_header(conn, "content-security-policy") |> List.first() =~
              "object-src 'none'"
+
+    assert get_resp_header(conn, "cross-origin-opener-policy") == ["same-origin"]
   end
 
   test "account pages are kept out of search results", %{conn: conn} do

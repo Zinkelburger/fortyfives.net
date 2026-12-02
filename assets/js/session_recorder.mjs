@@ -7,32 +7,56 @@
 // the analysis reads: rrweb's own click events only carry node ids.
 import {describeClick} from "./click_label.mjs"
 
-export function createSessionRecorder(record) {
+//
+// `loadRecord(el)` gives rrweb's `record`, or a promise of it: app.js loads
+// rrweb as its own script the first time a table records, so no other page
+// downloads it.
+export function createSessionRecorder(loadRecord) {
   // rrweb records one page at a time. After Next game the new table's hook
   // can mount before the old one is destroyed: the old recording ends when
   // the new one starts, so its late destroy cannot stop the new one.
   let current = null
+  let record = null
 
   return {
     FLUSH_MS: 10000,
     MAX_BUFFER: 400,
 
     mounted() {
+      this.live = true
       this.start()
     },
 
     // LiveView retains the hook across a reconnect, but the new server view
     // has no replay identity. Start a new stream with metadata and a full DOM.
     disconnected() {
+      this.live = false
       this.stop(false)
     },
 
     reconnected() {
+      this.live = true
       this.start()
     },
 
     start() {
-      if (this.stopRecording || this.el.dataset.record !== "true") return
+      if (this.stopRecording || this.loading || this.el.dataset.record !== "true") return
+      if (!record) {
+        const loaded = loadRecord(this.el)
+        if (typeof loaded !== "function") {
+          // Start once rrweb is here, unless the view went away meanwhile.
+          // A failed load leaves this table unrecorded.
+          this.loading = true
+          Promise.resolve(loaded).then(fn => {
+            this.loading = false
+            if (typeof fn !== "function") return
+            record = fn
+            if (this.live) this.start()
+          }, () => { this.loading = false })
+          return
+        }
+        record = loaded
+      }
       if (current && current !== this) current.stop(true)
       current = this
       this.seq = 0
@@ -137,6 +161,7 @@ export function createSessionRecorder(record) {
     },
 
     destroyed() {
+      this.live = false
       if (this.stopRecording) this.stop(true)
     },
   }

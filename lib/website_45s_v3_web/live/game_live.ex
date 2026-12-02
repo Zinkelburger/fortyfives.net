@@ -861,6 +861,7 @@ defmodule Website45sV3Web.GameLive do
       class="game game-live"
       phx-hook="SessionRecorder"
       data-record={to_string(@record_replay)}
+      data-recorder={~p"/assets/recorder.js"}
       data-phase={Phase.label(@game_state.phase)}
       data-current-turn={to_string(@user_id == @game_state.current_player_id)}
       data-bagged={to_string(@game_state.bagged)}

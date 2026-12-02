@@ -1771,8 +1771,8 @@ input[type='checkbox'], input[type='radio'] {
         padding-left: 0.2em;
 }
 
-/* One rule per part that players get wrong, set off on its own. Bold
-   stays for labels; this box is the one thing a part asks you to see. */
+/* An exception to the rule above it (Bagged, both teams reaching 120),
+   set off on its own. Not for summaries or ordinary rules. */
 .learn-page .learn-callout {
         margin: 0 0 18px;
         padding: 10px 14px;

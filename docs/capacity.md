@@ -31,8 +31,9 @@ that changes what a move or a page costs, and update the numbers here.
 | How long a game stays paused | 30 minutes while under half the seat cap is in use, 15 (under 3/4), 5 after that | `GameController.pause_limit/0` (`@pause_steps`; the top figure is the `:pause_timeout` timing) | The paused game ends and its seats come back. A game already paused is looked at every 30 s (`:pause_check`): when the limit has dropped, what its pause has left is cut to the new limit, counted from then (20 minutes left become 15; 10 minutes left stay 10), and a limit that rises again does not give the time back. The table says "Due to demand, pauses are limited to 5 minutes." over Resume game, the clock by "Paused" shows what is left, and Help gives the figure in force. |
 | Bots | 3 × game cap + 100 | `BotSupervisor.max_bots/0` | "Too many bots are playing right now." |
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
-| Open files in the app container | 65,536 in the repo's compose file; **1,024 on the host until the next `release.sh deploy --push-compose`** | `deploy/contabo/docker-compose.yml` | Every open page of the site is a socket. At 1,024 the app cannot accept connections or open files at all, games or not. |
-| nginx connections | 4 workers × 1,024; a proxied socket uses two | the nginx image's own `nginx.conf` | About 2,000 open pages. |
+| Open files in the app container | 65,536 (live since v2.0.1.44; Docker's default was 1,024) | `deploy/contabo/docker-compose.yml`, `ulimits` | Every open page of the site is a socket. At the limit the app cannot accept connections or open files at all, games or not. At 1,024 that was about 1,000 open pages. |
+| nginx connections | 4 workers × 1,024; a proxied socket uses two. Each worker's open files are also 1,024. | the nginx image's own `nginx.conf` | About 2,000 open pages. New connections fail; open pages and games carry on. |
+| Open connections from one address | 100 | `deploy/contabo/nginx/conf.d/site.conf`, `limit_conn per_addr` (since 2026-12-02) | The 101st gets 429 and nginx logs a warning ("limiting connections by zone \"per_addr\""). The address is the Cloudflare visitor (`real_ip_header`, trusted only from Cloudflare's ranges), or the connecting address for anyone reaching the origin directly. Without it one script could hold all ~2,000 nginx connections. Connections still sending their request headers are not counted (nginx's 60 s `client_header_timeout` bounds those). |
 | Recording taken in a day | 150 MB stored, per UTC day | `Analytics`, `:replay_daily_bytes` | Nothing more is recorded until 00:00 UTC; games play on. One warning in the log ("Recording budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
 | Recording one network takes in a day | 30 MB stored, per UTC day | `RateLimiter`, `recordings: max_network_bytes` | That network's seats stop recording and keep playing; its new pages do not record. Counted in memory per node; a restart starts it again. |
 | One recording | 2 MB stored, 10 MB decoded, 1 MB a batch, 5 recordings a seat at a table | `Analytics` (`@max_replay_bytes` and the lines by it) | That seat stops recording and keeps playing. |
@@ -222,7 +223,10 @@ the limits above, not tested:
   the server is three quarters full.
 - The origin answers directly, not only through Cloudflare (left open for
   the uptime check), so Cloudflare's protections can be bypassed by anyone
-  who knows the address.
+  who knows the address. Since 2026-12-02 nginx holds at most 100 open
+  connections per address (checked on prod: of 110 websockets opened from
+  one address, 100 got 101 and 10 got 429), so a single machine can no
+  longer take all ~2,000; many addresses still could.
 - Recordings cannot fill the disk: they are capped at 2 GB by deleting the
   oldest, the journal at 4 GB, and 14 days of database backups (30 copies,
   13.4 GB on 2026-12-02 with a 514 MB database) would come to about 65 GB
@@ -270,12 +274,8 @@ the limits above, not tested:
 1. **Tell someone when the day's recording budget is spent.** It is one
    warning in the app's log; the daily health line and the host's alert
    email do not mention it.
-2. **nginx `limit_conn` per address** in `site.conf` (for example 30), so
-   one address cannot hold all 2,000 connections. `limit_conn_zone` goes at
-   the top of the file, keyed on `$binary_remote_addr` (already the visitor,
-   through `real_ip_header`).
-3. **A Cloudflare rate-limiting rule** on `/live/websocket` and `/play`, and
+2. **A Cloudflare rate-limiting rule** on `/live/websocket` and `/play`, and
    closing the origin to everything but Cloudflare's ranges once the uptime
    check has another way in.
-4. Turnstile is off (`TURNSTILE_ENABLED=false`); turning it on is the
+3. Turnstile is off (`TURNSTILE_ENABLED=false`); turning it on is the
    existing answer to a signup or login flood.

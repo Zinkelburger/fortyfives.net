@@ -22,6 +22,18 @@ defmodule Website45sV3Web.Router do
     plug :assign_canonical_path
   end
 
+  # For the analytics beacons: the session says which visitor, nothing else
+  # is needed and no cookie is set (see PageSignalController).
+  pipeline :beacon do
+    plug :fetch_session
+  end
+
+  scope "/site", Website45sV3Web do
+    pipe_through :beacon
+
+    post "/signal", PageSignalController, :create
+  end
+
   # Liveness/readiness probe for container healthchecks and uptime monitors.
   # Outside `:browser` on purpose: no session, CSRF or CSP work, and no cookie
   # churn from monitors that never send one back.

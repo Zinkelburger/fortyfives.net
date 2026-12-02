@@ -10,7 +10,14 @@ defmodule Website45sV3Web.SiteTracking do
 
   A page view says how the page was reached in `data.nav` (see `arrival/1`):
   the browser's Back shows as `"back"`, and as `data.redirects` when the
-  page it went back to sent the browser on to this one.
+  page it went back to sent the browser on to this one. A loaded page also
+  says how long it took to connect (`data.connect_ms`), and a page joining
+  again how long its connection was down.
+
+  Every event carries the browser's family and operating system
+  (`Website45sV3.Analytics.UserAgent`). What only the browser sees of a
+  page (hidden, left, never connected) comes in through
+  `Website45sV3Web.PageSignals`, which this hook also attaches.
 
   Mount it with `on_mount: [{Website45sV3Web.SiteTracking, :default}]`
   after the hook that assigns `:user_id`.
@@ -18,6 +25,7 @@ defmodule Website45sV3Web.SiteTracking do
   require Logger
 
   alias Website45sV3.Analytics.SiteEvent
+  alias Website45sV3.Analytics.UserAgent
   alias Website45sV3.Repo
 
   @crawler ~r/bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit/i
@@ -27,7 +35,10 @@ defmodule Website45sV3Web.SiteTracking do
   @page_loads ~w(navigate reload back forward back_forward prerender)
 
   def on_mount(:default, _params, session, socket) do
-    socket = Phoenix.Component.assign(socket, :site_tracking, context(socket, session))
+    socket =
+      socket
+      |> Phoenix.Component.assign(:site_tracking, socket_context(socket, session))
+      |> Website45sV3Web.PageSignals.attach()
 
     if socket.assigns.site_tracking && socket.router do
       {:cont, Phoenix.LiveView.attach_hook(socket, :site_tracking, :handle_params, &page_view/3)}
@@ -79,26 +90,53 @@ defmodule Website45sV3Web.SiteTracking do
 
   def record(_context, _name, _attrs), do: :ok
 
-  defp context(socket, session) do
-    user_agent = Phoenix.LiveView.get_connect_info(socket, :user_agent) || ""
+  @doc """
+  The tracking context of a browser that is not on a socket (a beacon, see
+  `Website45sV3Web.PageSignals`), for `record/3`: the visitor and player
+  ids of its session, its user agent, and `"_vw"`, `"_vh"` and `"_ref"` as a
+  page's connect params have them. `nil` for a browser that is not tracked:
+  no visitor id, a crawler, Meta's link scanner.
+  """
+  def visitor_context(visitor_id, player_id, user_agent, params) when is_binary(visitor_id) do
+    user_agent = user_agent || ""
+
+    context = %{
+      visitor_id: visitor_id,
+      player_id: player_id,
+      device: if(Regex.match?(@mobile, user_agent), do: "mobile", else: "desktop"),
+      browser: UserAgent.browser(user_agent),
+      os: UserAgent.os(user_agent),
+      viewport_w: positive_int(params["_vw"]),
+      viewport_h: positive_int(params["_vh"]),
+      referrer: referrer_host(params["_ref"])
+    }
+
+    if Regex.match?(@crawler, user_agent) or link_scanner?(context), do: nil, else: context
+  end
+
+  def visitor_context(_visitor_id, _player_id, _user_agent, _params), do: nil
+
+  @doc """
+  The route pattern (`/game/:id`) `path` has in `router`, as events store
+  paths, and the path's params. `nil` for a path that is no page.
+  """
+  def route(router, path) when is_binary(path) do
+    case Phoenix.Router.route_info(router, "GET", path, nil) do
+      %{route: route, path_params: params} -> {route, params}
+      _ -> nil
+    end
+  end
+
+  def route(_router, _path), do: nil
+
+  defp socket_context(socket, session) do
+    user_agent = Phoenix.LiveView.get_connect_info(socket, :user_agent)
 
     with true <- Phoenix.LiveView.connected?(socket),
-         visitor_id when is_binary(visitor_id) <- session["visitor_id"],
-         false <- Regex.match?(@crawler, user_agent) do
-      params = Phoenix.LiveView.get_connect_params(socket) || %{}
-
-      context = %{
-        visitor_id: visitor_id,
-        player_id: session["user_id"],
-        device: if(Regex.match?(@mobile, user_agent), do: "mobile", else: "desktop"),
-        viewport_w: positive_int(params["_vw"]),
-        viewport_h: positive_int(params["_vh"]),
-        referrer: referrer_host(params["_ref"]),
-        arrival: arrival(params),
-        last_route: nil
-      }
-
-      if link_scanner?(context), do: nil, else: context
+         params = Phoenix.LiveView.get_connect_params(socket) || %{},
+         %{} = context <-
+           visitor_context(session["visitor_id"], session["user_id"], user_agent, params) do
+      Map.merge(context, %{arrival: arrival(params), last_route: nil})
     else
       _ -> nil
     end
@@ -118,8 +156,12 @@ defmodule Website45sV3Web.SiteTracking do
   defp link_scanner?(_context), do: false
 
   defp page_view(_params, uri, socket) do
-    path = URI.parse(uri).path
-    route = route_pattern(socket.router, path)
+    route =
+      case route(socket.router, URI.parse(uri).path) do
+        {route, _params} -> route
+        nil -> nil
+      end
+
     context = socket.assigns.site_tracking
 
     # handle_params also runs for patches within a page (tabs, modals);
@@ -146,35 +188,49 @@ defmodule Website45sV3Web.SiteTracking do
   #   * `redirects` - on a loaded page, how many redirects led to it, if any.
   #     Back onto a game that is over reads `nav: "back", redirects: 1` on
   #     the lobby.
-  defp arrival(params) do
+  #   * `connect_ms` - on a loaded page, from the start of the navigation
+  #     to the page joining its live connection. A page that has none after
+  #     10 seconds also records a `"no_connect"`.
+  #   * `count`, `offline_ms`, `hidden` - on a reconnect: which one it is for
+  #     this page, how long the browser knew the connection to be down, and
+  #     `hidden: true` when the page was in the background for it (a phone
+  #     that slept, not a bad network; the sleep itself is not counted in
+  #     `offline_ms`, see `"page_shown"` for it).
+  @doc false
+  def arrival(params) do
     nav = params["_nav"]
 
     cond do
       positive_int(params["_mounts"]) ->
-        %{nav: "reconnect"}
+        reconnect(params)
 
       is_binary(params["_live_referer"]) ->
         %{nav: if(nav in ~w(back forward), do: nav, else: "link")}
 
       nav in @page_loads ->
-        page_load(nav, params["_redir"])
+        page_load(nav, params)
 
       true ->
         %{}
     end
   end
 
-  defp page_load(nav, redirects) when is_integer(redirects) and redirects in 1..20,
-    do: %{nav: nav, redirects: redirects}
-
-  defp page_load(nav, _redirects), do: %{nav: nav}
-
-  defp route_pattern(router, path) do
-    case Phoenix.Router.route_info(router, "GET", path, nil) do
-      %{route: route} -> route
-      _ -> nil
-    end
+  defp page_load(nav, params) do
+    %{nav: nav}
+    |> put_if(:redirects, params["_redir"], 1..20)
+    |> put_if(:connect_ms, params["_ms"], 0..600_000)
   end
+
+  defp reconnect(params) do
+    %{nav: "reconnect", count: params["_mounts"]}
+    |> put_if(:offline_ms, params["_gap"], 0..86_400_000)
+    |> Map.merge(if params["_hid"] == 1, do: %{hidden: true}, else: %{})
+  end
+
+  defp put_if(map, key, value, range) when is_integer(value),
+    do: if(value in range, do: Map.put(map, key, value), else: map)
+
+  defp put_if(map, _key, _value, _range), do: map
 
   # Our own pages are not a referrer; neither is an empty or garbled value.
   defp referrer_host(url) when is_binary(url) and url != "" do

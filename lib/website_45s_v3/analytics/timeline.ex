@@ -17,9 +17,11 @@ defmodule Website45sV3.Analytics.Timeline do
 
   @doc """
   `document` is a decoded game log; `clicks` are `{name, click_map, at_ms}`
-  tuples as returned by `on_game_clock/2`. Returns a list of strings.
+  tuples as returned by `on_game_clock/2`; `notes` are `{at_ms, text}`, lines
+  from elsewhere to put in their place (`Trail.game_notes/3`: a player's
+  page going to the background). Returns a list of strings.
   """
-  def lines(document, clicks \\ []) do
+  def lines(document, clicks \\ [], notes \\ []) do
     players = document["players"] || []
     names = Map.new(players, &{&1["seat"], player_label(&1)})
     bot_seats = for %{"bot" => true, "seat" => seat} <- players, into: MapSet.new(), do: seat
@@ -32,14 +34,14 @@ defmodule Website45sV3.Analytics.Timeline do
     click_lines =
       Enum.map(clicks, fn {name, click, at_ms} -> {at_ms, describe_click(name, click)} end)
 
-    (game_lines ++ click_lines)
+    (game_lines ++ click_lines ++ notes)
     |> Enum.reject(fn {_t, text} -> is_nil(text) end)
     |> Enum.sort_by(&elem(&1, 0))
     |> with_gaps()
     |> Enum.map(fn {t, gap, text} -> format_time(t) <> "  " <> gap <> text end)
   end
 
-  def text(document, clicks \\ []) do
+  def text(document, clicks \\ [], notes \\ []) do
     header = [
       "Game #{document["game"]} started #{document["started_at"]}, ended: #{document["ended"]}" <>
         if(document["winner"], do: ", winner: #{document["winner"]}", else: ""),
@@ -50,7 +52,7 @@ defmodule Website45sV3.Analytics.Timeline do
       ""
     ]
 
-    Enum.join(header ++ lines(document, clicks), "\n")
+    Enum.join(header ++ lines(document, clicks, notes), "\n")
   end
 
   @doc """

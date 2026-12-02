@@ -29,6 +29,7 @@ defmodule Website45sV3.Security.RateLimiter do
   @default_bots [window_ms: 10 * 60 * 1000, max_ip: 30]
   @default_username [window_ms: 24 * 60 * 60 * 1000, max_account: 5]
   @default_seats [window_ms: 10 * 60 * 1000, max_player: 100]
+  @default_signals [window_ms: 10 * 60 * 1000, max_visitor: 120]
 
   @defaults [
     login: @default_login,
@@ -37,7 +38,8 @@ defmodule Website45sV3.Security.RateLimiter do
     email: @default_email,
     bots: @default_bots,
     username: @default_username,
-    seats: @default_seats
+    seats: @default_seats,
+    signals: @default_signals
   ]
 
   @sweep_interval_ms 5 * 60 * 1000
@@ -197,6 +199,16 @@ defmodule Website45sV3.Security.RateLimiter do
   def check_seat_move(user_id) do
     config = limits(:seats)
     hit([{{:seat_move_player, account_key(user_id)}, config[:max_player]}], config[:window_ms])
+  end
+
+  @doc """
+  Records one analytics beacon from `visitor_id`, a browser's anonymous id
+  (`Website45sV3Web.PageSignalController`). A browser sends one as a page
+  unloads; the budget is a page every five seconds, kept up for ten minutes.
+  """
+  def check_signal(visitor_id) do
+    config = limits(:signals)
+    hit([{{:signal_visitor, opaque_key(visitor_id)}, config[:max_visitor]}], config[:window_ms])
   end
 
   @doc false

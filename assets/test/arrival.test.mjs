@@ -94,3 +94,83 @@ test('a browser without storage or navigation timing still gets its page', () =>
   win.fire('pageshow', {persisted: true})
   assert.deepEqual(arrival.params(), {_nav: null, _redir: 0})
 })
+
+test('a page load says how long after the navigation started it was ready to join', () => {
+  const win = fakeWindow({type: 'navigate'})
+  win.performance.now = () => 412.4
+  const arrival = createArrival(win)
+  assert.deepEqual(arrival.params(), {_nav: 'navigate', _redir: 0, _ms: 412})
+
+  win.fire('phx:navigate', {detail: {pop: true, direction: 'backward'}})
+  assert.deepEqual(arrival.params(), {_nav: 'back'})
+})
+
+// The socket under LiveView, and the document's visibility.
+function withSocket(t, visibility = 'visible') {
+  let now = 1_000_000
+  t.mock.method(Date, 'now', () => now)
+  const win = fakeWindow({type: 'navigate'})
+  const closes = []
+  let onVisibility = () => {}
+  win.document = {visibilityState: visibility, addEventListener: (_name, fn) => { onVisibility = fn }}
+  const arrival = createArrival(win)
+  let open = true
+  arrival.watch({onClose: fn => closes.push(fn), isConnected: () => open})
+  return {
+    arrival,
+    close() { open = false; closes.forEach(fn => fn()) },
+    // The socket is open again; `joined`: and the page has joined on it.
+    reopen(joined = true) { open = true; if (joined) win.fire('phx:page-loading-stop') },
+    loadingStop: () => win.fire('phx:page-loading-stop'),
+    advance(ms) { now += ms },
+    visibility(state) { win.document.visibilityState = state; onVisibility() },
+  }
+}
+
+test('a join after the connection dropped says how long it was down, once', t => {
+  const page = withSocket(t)
+  assert.deepEqual(page.arrival.params(), {_nav: 'navigate', _redir: 0})
+
+  page.close()
+  page.advance(1_500)
+  // Every failed attempt to reconnect closes the socket again.
+  page.close()
+  page.advance(2_800)
+  // Read for the attempt to connect, then again for the join.
+  assert.deepEqual(page.arrival.params(), {_nav: 'navigate', _redir: 0, _gap: 4_300})
+  page.loadingStop()
+  page.reopen(false)
+  assert.deepEqual(page.arrival.params(), {_nav: 'navigate', _redir: 0, _gap: 4_300})
+  page.reopen()
+  assert.deepEqual(page.arrival.params(), {_nav: 'navigate', _redir: 0})
+})
+
+test('a connection that dropped in the background says so', t => {
+  const hidden = withSocket(t, 'hidden')
+  hidden.close()
+  hidden.advance(60_000)
+  assert.equal(hidden.arrival.params()._hid, 1)
+
+  const later = withSocket(t)
+  later.close()
+  later.visibility('hidden')
+  later.visibility('visible')
+  assert.equal(later.arrival.params()._hid, 1)
+})
+
+test('a close found as the page wakes was a background one; a later close was not', t => {
+  const woke = withSocket(t, 'hidden')
+  woke.advance(600_000)
+  woke.visibility('visible')
+  woke.advance(900)
+  woke.close()
+  woke.advance(300)
+  assert.deepEqual(woke.arrival.params(), {_nav: 'navigate', _redir: 0, _gap: 300, _hid: 1})
+
+  const awake = withSocket(t, 'hidden')
+  awake.visibility('visible')
+  awake.advance(6_000)
+  awake.close()
+  assert.equal(awake.arrival.params()._hid, undefined)
+})
+

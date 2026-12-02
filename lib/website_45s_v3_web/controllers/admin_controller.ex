@@ -9,6 +9,7 @@ defmodule Website45sV3Web.AdminController do
   alias Website45sV3.Analytics
   alias Website45sV3.Analytics.Insights
   alias Website45sV3.Analytics.Timeline
+  alias Website45sV3.Analytics.Trail
   alias Website45sV3.Game.GameEvents
 
   def index(conn, _params) do
@@ -39,12 +40,16 @@ defmodule Website45sV3Web.AdminController do
     {document, timeline} =
       case GameEvents.decode(log.events) do
         {:ok, document} ->
+          started_at = parse_started_at(document)
+
           clicks =
             log.game_name
             |> Analytics.list_clicks()
-            |> Timeline.on_game_clock(parse_started_at(document))
+            |> Timeline.on_game_clock(started_at)
 
-          {document, Timeline.text(document, clicks)}
+          notes = Trail.game_notes(log.game_name, document["players"], started_at)
+
+          {document, Timeline.text(document, clicks, notes)}
 
         {:error, _} ->
           {nil, nil}

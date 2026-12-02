@@ -5,6 +5,8 @@
 // off with data-record="false". Each click is also described (what was
 // clicked, did it do anything) and sent alongside the batch, which is what
 // the analysis reads: rrweb's own click events only carry node ids.
+import {describeClick} from "./click_label.mjs"
+
 export function createSessionRecorder(record) {
   // rrweb records one page at a time. After Next game the new table's hook
   // can mount before the old one is destroyed: the old recording ends when
@@ -65,11 +67,7 @@ export function createSessionRecorder(record) {
     logClick(event) {
       const target = event.target instanceof Element ? event.target : null
       if (!target) return
-      const interactive = target.closest(
-        "button, a, input, select, label, [phx-click], [phx-hook], [role=button]"
-      )
-      const el = interactive || target
-      const phx = el.getAttribute("phx-click")
+      const {interactive, el, phx, text} = describeClick(target)
       const card = target.closest("[data-card-value], [data-card]")
       const phase = this.el.dataset.phase
       const auto = this.el.dataset.autoPlaying === "true"
@@ -81,13 +79,10 @@ export function createSessionRecorder(record) {
       const cardsLocked = auto || paused || !["Discard", "Playing"].includes(phase)
       const click = {
         // What was clicked, as a short selector-ish label.
-        el: el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") +
-          (el.className && typeof el.className === "string"
-            ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".")
-            : ""),
-        phx: phx || null,
+        el,
+        phx,
         card: card ? (card.dataset.cardValue || card.dataset.card) : null,
-        text: interactive ? (interactive.textContent || "").trim().slice(0, 40) : null,
+        text,
         // A click that does nothing: the classic "I thought that did something".
         dead: !interactive || (card !== null && cardsLocked),
         phase,

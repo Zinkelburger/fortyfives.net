@@ -16,12 +16,18 @@ defmodule Website45sV3.Analytics.SiteEvent do
   pairing in the 3 seconds before), `"next_game"` (`partners_changed`:
   the pairing was changed at this table since the game ended), and
   `"link_copied"`.
+  From the browser itself (see `Website45sV3Web.PageSignals`):
+  `"page_hidden"` and `"page_shown"` (the lobby or the table went to the
+  background and came back), `"tap"` (a tap in the lobby), `"page_exit"`
+  (how a page was left) and `"no_connect"` (a page that ran without a live
+  connection).
   """
   use Ecto.Schema
   import Ecto.Changeset
 
   @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused
-             partners_opened partners_changed next_game link_copied)
+             partners_opened partners_changed next_game link_copied
+             page_hidden page_shown tap page_exit no_connect)
 
   schema "site_events" do
     field :visitor_id, :string
@@ -33,6 +39,10 @@ defmodule Website45sV3.Analytics.SiteEvent do
     field :referrer, :string
     # "mobile" | "desktop"
     field :device, :string
+    # The browser's family and the operating system ("messenger", "ios";
+    # see Website45sV3.Analytics.UserAgent). Events from before 2026-12 have none.
+    field :browser, :string
+    field :os, :string
     field :viewport_w, :integer
     field :viewport_h, :integer
     field :data, :map, default: %{}
@@ -51,6 +61,8 @@ defmodule Website45sV3.Analytics.SiteEvent do
       :game_name,
       :referrer,
       :device,
+      :browser,
+      :os,
       :viewport_w,
       :viewport_h,
       :data
@@ -63,6 +75,8 @@ defmodule Website45sV3.Analytics.SiteEvent do
     |> validate_length(:path, max: 200)
     |> validate_length(:game_name, max: 64)
     |> validate_length(:referrer, max: 100)
+    |> validate_length(:browser, max: 20)
+    |> validate_length(:os, max: 20)
     |> validate_number(:viewport_w, greater_than: 0, less_than: 20_000)
     |> validate_number(:viewport_h, greater_than: 0, less_than: 20_000)
   end

@@ -25,6 +25,7 @@ import {HandReplay} from "./hand_replay.mjs"
 import {KeepDeal} from "./keep_deal.mjs"
 import {createSessionRecorder} from "./session_recorder.mjs"
 import {createArrival} from "./arrival.mjs"
+import {createPageSignals} from "./page_signals.mjs"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 
@@ -254,6 +255,9 @@ Hooks.StoreName = {
 // site analytics (Website45sV3Web.SiteTracking).
 // A function, so a page joined later in the visit sends the name saved since.
 const arrival = createArrival()
+// What only the browser sees of a page: hidden, left, never connected
+// (page_signals.mjs). The hook is in the app layout, on every page.
+Hooks.PageSignals = createPageSignals().hook
 let liveSocket = new LiveSocket("/live", Socket, {
   params: () => ({
     _csrf_token: csrfToken,
@@ -274,6 +278,8 @@ let liveSocket = new LiveSocket("/live", Socket, {
     },
   }
 })
+
+arrival.watch(liveSocket.socket)
 
 // A deploy moved the site to the other copy of the app (Website45sV3.Slot):
 // load the page again, or the handoff URL the server sent.

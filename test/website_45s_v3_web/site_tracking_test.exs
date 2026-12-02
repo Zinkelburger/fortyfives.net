@@ -78,6 +78,51 @@ defmodule Website45sV3Web.SiteTrackingTest do
            ]
   end
 
+  test "a loaded page says how long it took to connect, a reconnect how long it was down",
+       %{conn: conn} do
+    for params <- [
+          %{"_nav" => "navigate", "_ms" => 412, "_gap" => 9},
+          %{"_nav" => "navigate", "_ms" => -5},
+          %{"_nav" => "navigate", "_ms" => 412, "_live_referer" => "http://localhost/rules"}
+        ] do
+      {:ok, _view, _html} = conn |> put_connect_params(params) |> live(~p"/rules")
+    end
+
+    assert Enum.map(events(), & &1.data) == [
+             %{"nav" => "navigate", "connect_ms" => 412},
+             %{"nav" => "navigate"},
+             %{"nav" => "link"}
+           ]
+
+    # The test client always joins for the first time; a page joining again
+    # says so in "_mounts".
+    again = %{"_nav" => "navigate", "_mounts" => 2, "_ms" => 90_000, "_gap" => 4_300, "_hid" => 1}
+
+    assert Website45sV3Web.SiteTracking.arrival(again) ==
+             %{nav: "reconnect", count: 2, offline_ms: 4_300, hidden: true}
+
+    assert Website45sV3Web.SiteTracking.arrival(%{"_mounts" => 1, "_gap" => "long"}) ==
+             %{nav: "reconnect", count: 1}
+  end
+
+  test "every event carries the browser's family and operating system", %{conn: conn} do
+    conn =
+      put_req_header(
+        conn,
+        "user-agent",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 " <>
+          "(KHTML, like Gecko) Mobile/15E148 [FBAN/MessengerForiOS;FBAV/465.0.0.38.107]"
+      )
+
+    {:ok, view, _html} = live(conn, ~p"/play")
+    render_click(view, "join")
+
+    assert [
+             %SiteEvent{name: "page_view", browser: "messenger", os: "ios", device: "mobile"},
+             %SiteEvent{name: "queue_join", browser: "messenger", os: "ios"}
+           ] = events()
+  end
+
   test "how the page was reached stays with the first page of a visit to the lobby", %{conn: conn} do
     {:ok, view, _html} = conn |> put_connect_params(%{"_nav" => "back"}) |> live(~p"/play")
     render_click(view, "join")

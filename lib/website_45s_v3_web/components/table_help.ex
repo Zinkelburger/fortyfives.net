@@ -19,11 +19,11 @@ defmodule Website45sV3Web.TableHelp do
   # What to tap, in order, for each thing a player does at the table. The
   # marks on the table and the steps in the dialog are these same words.
   @steps %{
-    bid: [bid: "Bid", trump: "Trump", confirm: "Confirm"],
-    bagged: [trump: "Trump", confirm: "Confirm"],
-    pass: [pass: "Pass", confirm: "Confirm"],
-    keep: [cards: "Tap cards", confirm: "Keep"],
-    play: [cards: "Tap a card", confirm: "Play"]
+    bid: [bid: "Tap an amount", trump: "Tap a trump", confirm: "Tap Confirm"],
+    bagged: [trump: "Tap a trump", confirm: "Tap Confirm"],
+    pass: [pass: "Tap Pass", confirm: "Tap Confirm"],
+    keep: [cards: "Tap cards", confirm: "Tap Keep"],
+    play: [cards: "Tap a card", confirm: "Tap Play Card"]
   }
 
   @doc "The dialog's parts, as `{key, title}`."
@@ -36,7 +36,7 @@ defmodule Website45sV3Web.TableHelp do
   def tab_for(_phase), do: :score
 
   @doc """
-  The number and words of a step: `step(:bid, :trump)` is `{2, "Trump"}`.
+  The number and words of a step: `step(:bid, :trump)` is `{2, "Tap a trump"}`.
   `flow` is `:bid`, `:bagged` (the bid is 15 already), `:pass`, `:keep` or
   `:play`.
   """
@@ -113,13 +113,19 @@ defmodule Website45sV3Web.TableHelp do
           id={"help-tab-#{key}"}
           type="button"
           role="tab"
-          class={["help-tab", key in [:cards, :table] && "help-tab-ref"]}
+          class={[
+            "help-tab",
+            key in [:cards, :table] && "help-tab-ref",
+            key == @now && "help-tab-now"
+          ]}
           aria-selected={to_string(key == @tab)}
+          aria-current={key == @now && "step"}
           aria-controls="help-pane"
           phx-click="help_tab"
           phx-value-tab={key}
         >
-          {title}<span :if={key == @now} class="help-now">now</span>
+          <span :if={key == @now} class="help-now">Current</span>
+          <span class="help-tab-title">{title}</span>
         </button>
         <button
           :if={@can_watch}
@@ -130,10 +136,13 @@ defmodule Website45sV3Web.TableHelp do
         >Watch bots</button>
       </div>
       <div id="help-pane" class="help-pane" role="tabpanel" aria-labelledby={"help-tab-#{@tab}"}>
-        <h3>{@title}</h3>
-        <p :if={@rule}>{@rule.brief} {@rule.detail}</p>
+        <div class="help-head">
+          <h3>{@title}</h3>
+          <span :if={@tab == @now} class="help-now-pill">Current phase</span>
+        </div>
+        <p :if={@rule} class="help-rule">{@rule.brief} {@rule.detail}</p>
         <.pane tab={@tab} game={@game} />
-        <a href="/rules" target="_blank" rel="noopener">Full rules ↗</a>
+        <a class="help-more" href="/rules" target="_blank" rel="noopener">Full rules ↗</a>
       </div>
     </div>
     """
@@ -146,8 +155,8 @@ defmodule Website45sV3Web.TableHelp do
 
   defp pane(%{tab: :bid} = assigns) do
     ~H"""
-    <.steps flow={:bid} last="Confirm Bid" />
-    <p>Or Pass, then Confirm Pass.</p>
+    <.steps flow={:bid} last="Tap Confirm Bid" />
+    <p class="help-note">Or tap Pass, then Confirm Pass.</p>
     """
   end
 
@@ -161,8 +170,8 @@ defmodule Website45sV3Web.TableHelp do
     assigns = assign(assigns, :trump, assigns.game[:trump])
 
     ~H"""
-    <.steps flow={:play} last="Play Card" />
-    <p>A dimmed card can't be played on this trick.</p>
+    <.steps flow={:play} />
+    <p class="help-note">A dimmed card can't be played on this trick.</p>
     <div :if={@trump} class="help-ranks">
       <h4>Trump this hand, high to low</h4>
       <.rank_row suits={[@trump]} cards={RulesGuide.trump_order(@trump)} />
@@ -172,7 +181,7 @@ defmodule Website45sV3Web.TableHelp do
 
   defp pane(%{tab: :score} = assigns) do
     ~H"""
-    <p>Scores shows every hand.</p>
+    <p class="help-note">Scores shows every hand.</p>
     """
   end
 

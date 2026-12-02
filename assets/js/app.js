@@ -18,6 +18,8 @@ import {PauseClock} from "./pause_clock.mjs"
 import {ScoringCountdown} from "./scoring_countdown.mjs"
 import {ResumeAnywhere} from "./resume_anywhere.mjs"
 import {TurnAttention} from "./turn_attention.mjs"
+import {PhaseMotion, phasePatches} from "./phase_motion.mjs"
+import {Shuffle} from "./shuffle.mjs"
 import {CoachMemory} from "./coach_memory.mjs"
 import {Celebrate} from "./confetti.mjs"
 import {Turnstile} from "./turnstile_hook.mjs"
@@ -96,6 +98,8 @@ Hooks.CardMotion = CardMotion
 Hooks.Deal = Deal
 Hooks.TurnClock = TurnClock
 Hooks.TurnAttention = TurnAttention
+Hooks.PhaseMotion = PhaseMotion
+Hooks.Shuffle = Shuffle
 Hooks.CoachMemory = CoachMemory
 Hooks.Celebrate = Celebrate
 
@@ -276,12 +280,17 @@ let liveSocket = new LiveSocket("/live", Socket, {
   }),
   hooks: Hooks,
   // Card motion reads the table around every patch (card_motion.mjs); the
-  // deal looks for cards the hand's own patch brings (deal.mjs).
+  // deal looks for cards the hand's own patch brings (deal.mjs); parts of
+  // the table that come and go with the phase fade (phase_motion.mjs).
   dom: {
-    onPatchStart: container => cardMotionPatches.onPatchStart(container),
+    onPatchStart: container => {
+      cardMotionPatches.onPatchStart(container)
+      phasePatches.onPatchStart(container)
+    },
     onPatchEnd: container => {
       cardMotionPatches.onPatchEnd(container)
       dealPatches.onPatchEnd(container)
+      phasePatches.onPatchEnd(container)
     },
   }
 })

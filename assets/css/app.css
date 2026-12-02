@@ -4857,20 +4857,46 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
    Your turn, and a won hand (assets/js/turn_attention.mjs, confetti.mjs).
    --------------------------------------------------------------------- */
 /* On your turn the line is a bright bar and the hand's border lights up.
-   The bar is painted behind the line, so nothing moves or grows. A bot in
-   your seat keeps its gold line instead. */
+   The bar is painted behind the line, so nothing moves or grows; it eases
+   in and out, with no flash. A bot in your seat keeps its gold line
+   instead. */
 .game-live .turn-line { position: relative; isolation: isolate; }
-.game-live .turn-line::before { content: ""; position: absolute; inset: -3px -8px; z-index: -1; border-radius: 10px; background: var(--accent); opacity: 0; transition: opacity .15s ease-out; }
-.game-live .turn-line[data-your-turn="true"]::before { opacity: 1; }
+.game-live .turn-line::before { content: ""; position: absolute; inset: -3px -8px; z-index: -1; border-radius: 10px; background: var(--accent); opacity: 0; transition: opacity .16s cubic-bezier(.4, 0, 1, 1), background-color .3s ease-out; }
+.game-live .turn-line[data-your-turn="true"]::before { opacity: 1; transition: opacity .34s cubic-bezier(.16, 1, .3, 1), background-color .3s ease-out; }
+.game-live .turn-line .turn-text { transition: color .16s ease-in; }
+.game-live .turn-line[data-your-turn="true"] .turn-text { transition: color .28s cubic-bezier(.16, 1, .3, 1); }
 /* Short screens keep the gaps the bar would otherwise fill. */
 @media (max-height: 550px) { .game-live .turn-line::before { inset: -1px -6px; border-radius: 8px; } .turn-edge { inset: -1px -6px; border-radius: 8px; clip-path: inset(0 calc((1 - var(--part, 1)) * 100%) 0 0 round 8px); } }
 .game-live .turn-line[data-your-turn="true"] .turn-text { color: #071f31; }
-.game-live .hand-panel { transition: border-color .15s ease-out, box-shadow .15s ease-out; }
+.game-live .hand-panel { transition: border-color .2s ease-in, box-shadow .2s ease-in; }
+.game-live:has(#turn-line[data-your-turn="true"]) .hand-panel { transition: border-color .34s cubic-bezier(.16, 1, .3, 1), box-shadow .34s cubic-bezier(.16, 1, .3, 1); }
 .game-live:has(#turn-line[data-your-turn="true"]) .hand-panel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 @media (forced-colors: active) {
   .game-live .turn-line[data-your-turn="true"]::before { background: Highlight; forced-color-adjust: none; }
   .game-live .turn-line[data-your-turn="true"] .turn-text { color: HighlightText; forced-color-adjust: none; }
 }
+/* Between phases (assets/js/phase_motion.mjs): the copy of a part of the
+   table that just left fades over the page, over the table and under the
+   cards in flight. */
+.phase-ghosts { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; }
+.phase-ghosts * { pointer-events: none !important; }
+/* The hand's figures keep their width as they change. A total counting up
+   is drawn over its cell, whose own text stays the total. */
+.game-live .score-history td { font-variant-numeric: tabular-nums; }
+.game-live .score-history td[data-count] { position: relative; color: transparent; }
+.game-live .score-history td[data-count]::after { content: attr(data-count); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #f0f7fc; }
+
+/* The next dealer's shuffle under "Next hand in" (assets/js/shuffle.mjs):
+   a small pack of backs, riffled. Squared and still without motion. */
+.shuffle { position: relative; justify-self: center; width: 44px; height: 64px; margin: 6px auto 0; }
+.shuffle-card { position: absolute; inset: 0; width: 44px; height: 64px; border-radius: 4px; box-shadow: 0 1px 2px #0009; }
+.shuffle-card:nth-child(2) { transform: translateY(-1px); }
+.shuffle-card:nth-child(3) { transform: translateY(-2px); }
+.shuffle-card:nth-child(4) { transform: translateY(-3px); }
+.shuffle-card:nth-child(n+5) { transform: translateY(-4px); }
+@media (orientation: landscape) and (max-height: 600px) and (min-width: 500px) { .game .scoring-panel > .shuffle { grid-column: 1; } }
+@media (max-height: 550px) { .shuffle { display: none; } }
+
 /* Without confetti, the hand or game you won is picked out in gold. */
 @media (prefers-reduced-motion: reduce) {
   .game-live #scoring-panel[data-hand-result="won"]:not([data-game-result]) .score-history tbody tr:first-child .score-you.score-change,
@@ -4889,6 +4915,14 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .step-mark-down .help-arrow { rotate: 90deg; animation: step-nudge-down 1.6s cubic-bezier(.16, 1, .3, 1) 3; }
 .step-mark-up .help-arrow { rotate: -90deg; animation: step-nudge-up 1.6s cubic-bezier(.16, 1, .3, 1) 3; }
 .step-above { bottom: calc(100% + 6px); }
+/* The bid-amount mark points at the lowest bid to make (a key is a quarter
+   of the row and its 8px gap). Over 15 or 20 it starts at the key, arrow
+   first, so a phone's edge never cuts it; over 25 it ends at the key. */
+.bid-numbers > .step-at-3, .bid-numbers > .step-at-2 { right: auto; padding: 0 9px 0 5px; }
+.bid-numbers > .step-at-3 { left: 0; }
+.bid-numbers > .step-at-2 { left: calc((100% + 8px) / 4); }
+.bid-numbers > .step-at-3 .help-arrow, .bid-numbers > .step-at-2 .help-arrow { order: -1; }
+.bid-numbers > .step-at-1 { right: calc((100% + 8px) / 4); }
 .step-below { top: calc(100% + 5px); }
 .step-beside { top: 50%; margin-top: -14px; }
 /* On the top edge of the hand's button, the last thing in its panel, and
@@ -4911,39 +4945,56 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 }
 @media (forced-colors: active) { .step-mark { border: 1px solid CanvasText; } }
 
-/* The ? dialog: the parts of a hand down the left, the open one beside
-   them. It opens on the part being played, marked "now". */
-.help { grid-template-columns: 6rem minmax(0, 1fr); gap: 0 14px; align-items: start; min-height: 20rem; }
-.help-rail { display: grid; gap: 2px; }
-.help-tab { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-weight: 500; line-height: 1.2; text-align: left; cursor: pointer; touch-action: manipulation; }
-.help-tab:hover { background: #102c40; color: #f0f7fc; }
-.help-tab[aria-selected="true"] { background: #1b3d54; color: #f0f7fc; font-weight: 700; }
-.help-now { font-size: .6875rem; font-weight: 700; color: var(--accent); }
+/* The ? dialog: the parts of a hand down the left, in a darker well, and
+   the open one beside them. It opens on the part being played, marked
+   "Current" in the well and "Current phase" beside its heading. */
+.help { grid-template-columns: 6.25rem minmax(0, 1fr); gap: 0 16px; align-items: start; min-height: 20rem; }
+.help-rail { display: grid; gap: 2px; align-content: start; align-self: stretch; padding: 6px; border-radius: 12px; background: #061826; box-shadow: inset 0 1px 3px #0007; }
+.help-tab { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-weight: 500; line-height: 1.2; text-align: left; cursor: pointer; touch-action: manipulation; }
+.help-tab:hover { background: #0f2a3e; color: #f0f7fc; }
+.help-tab[aria-selected="true"] { background: #1d4560; color: #f0f7fc; font-weight: 700; }
+.help-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.help-tab-now { min-height: 50px; color: #f0f7fc; box-shadow: inset 0 0 0 1px #81cbf880; }
+.help-now { display: inline-flex; align-items: center; gap: 4px; font-size: .625rem; font-weight: 800; line-height: 1; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.help-now::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 /* The four parts of a hand come first; what is looked up sits under a rule. */
 .help-tab-ref { position: relative; margin-top: 13px; }
-.help-tab-ref::before { content: ""; position: absolute; left: 10px; right: 10px; top: -8px; border-top: 1px solid var(--line); }
+.help-tab-ref::before { content: ""; position: absolute; left: 10px; right: 10px; top: -8px; border-top: 1px solid #1d3646; }
 .help-tab-ref ~ .help-tab-ref { margin-top: 0; }
 .help-tab-ref ~ .help-tab-ref::before { content: none; }
 /* Watch bots is an action, not a part: under its own rule, in the accent. */
 .help-tab-ref ~ .help-watch { margin-top: 13px; color: var(--accent); }
 .help-tab-ref ~ .help-watch::before { content: ""; }
-.help-pane { display: grid; gap: 10px; align-content: start; align-self: stretch; min-width: 0; padding-left: 14px; border-left: 1px solid var(--line); }
-.help-pane h3 { margin: 0; padding-top: 9px; font-size: 1.125rem; font-weight: 700; line-height: 1.3; letter-spacing: normal; }
-.help-pane h4 { margin: 4px 0 -2px; font-size: .8125rem; font-weight: 700; line-height: 1.3; letter-spacing: normal; color: var(--muted); }
+.help-pane { display: flex; flex-direction: column; gap: 12px; align-self: stretch; min-width: 0; }
+.help-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-height: 44px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.help-pane h3 { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.25; letter-spacing: normal; }
+.help-now-pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--accent); color: #071f31; font-size: .75rem; font-weight: 800; line-height: 1; white-space: nowrap; }
+.help-now-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.help-pane h4 { margin: 0; font-size: .8125rem; font-weight: 700; line-height: 1.3; letter-spacing: normal; color: var(--muted); }
 .help-pane p { margin: 0; text-wrap: pretty; }
-.help-steps { display: grid; gap: 8px; margin: 2px 0; padding: 0; list-style: none; }
-.help-steps li { display: flex; align-items: center; gap: 8px; font-weight: 700; }
-.help-steps .step-num { width: 22px; height: 22px; background: var(--accent); color: #071f31; }
-.help-facts { display: grid; gap: 10px; margin: 0; }
-.help-facts > div { display: grid; gap: 1px; }
-.help-facts dt { margin: 0; font-weight: 700; }
+.help-rule { color: #d2e8f9; }
+.help-note { color: var(--muted); font-size: .875rem; }
+.help-steps { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; background: #0f2e44; overflow: hidden; }
+.help-steps li { display: flex; align-items: center; gap: 10px; min-height: 46px; margin: 0; padding: 6px 12px; font-weight: 700; color: #f0f7fc; }
+.help-steps li + li { border-top: 1px solid var(--line); }
+.help-steps .step-num { width: 24px; height: 24px; background: var(--accent); color: #071f31; }
+.help-facts { display: grid; margin: 0; }
+.help-facts > div { display: grid; gap: 2px; padding: 10px 0; }
+.help-facts > div:first-child { padding-top: 0; }
+.help-facts > div + div { border-top: 1px solid var(--line); }
+.help-facts dt { margin: 0; font-weight: 700; color: #f0f7fc; }
 .help-facts dd { margin: 0; color: #d2e8f9; }
 .help-ranks { display: grid; gap: 8px; }
+.help-note + .help-ranks { padding-top: 12px; border-top: 1px solid var(--line); }
+.help-rank + h4 { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
 .help-rank { display: flex; align-items: baseline; gap: 8px; }
 .help-rank-suit { flex: none; min-width: 2.3em; font-size: 1.0625rem; line-height: 1; white-space: nowrap; }
 .help-rank-cards { font-weight: 600; font-variant-numeric: tabular-nums; word-spacing: .2em; }
+.help-pane .help-more { display: flex; margin-top: auto; padding-top: 4px; border-top: 1px solid var(--line); }
 @media (max-width: 400px) {
-  .help { grid-template-columns: 4.75rem minmax(0, 1fr); gap: 0 10px; }
-  .help-pane { padding-left: 10px; }
-  .help-tab { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 0 8px; }
+  .help { grid-template-columns: 5.25rem minmax(0, 1fr); gap: 0 10px; }
+  .help-rail { padding: 4px; border-radius: 10px; }
+  .help-tab { padding: 0 8px; }
+  .help-tab-ref::before { left: 8px; right: 8px; }
+  .help-steps li { gap: 8px; padding: 6px 10px; }
 }

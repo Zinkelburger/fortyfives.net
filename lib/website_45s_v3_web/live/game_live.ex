@@ -876,6 +876,8 @@ defmodule Website45sV3Web.GameLive do
           aria-label="Help"
         >?</button>
         <span id="coach-memory" phx-hook="CoachMemory" hidden></span>
+        <%!-- Fades the parts of the table that come and go with the phase. --%>
+        <span id="phase-motion" phx-hook="PhaseMotion" hidden></span>
       </header>
 
       <div
@@ -886,7 +888,7 @@ defmodule Website45sV3Web.GameLive do
       >
         <%!-- While a hand is in play the turn line is the headline; the
              phase is plain from the table itself. --%>
-        <div class={["phase-heading", @in_hand && "sr-only"]}>
+        <div id="phase-heading" class={["phase-heading", @in_hand && "sr-only"]}>
           <h1 class="phase-title" aria-live="polite">{phase_title(@game_state.phase)}</h1>
         </div>
         {render_facts(assigns)}
@@ -1511,7 +1513,7 @@ defmodule Website45sV3Web.GameLive do
     assigns = assign(assigns, :seats, assigns |> seats() |> Enum.reject(&(&1.position == 0)))
 
     ~H"""
-    <div class="seat-row" aria-label="Players">
+    <div id="seat-row" class="seat-row" aria-label="Players">
       <div
         :for={seat <- @seats}
         id={"seat-chip-#{seat.position}"}
@@ -1653,7 +1655,7 @@ defmodule Website45sV3Web.GameLive do
       end)
 
     ~H"""
-    <div class="bidding-panel">
+    <div id="bidding-panel" class="bidding-panel">
       <div class="bid-keys">
         <button
           type="button"
@@ -1675,7 +1677,7 @@ defmodule Website45sV3Web.GameLive do
             id="step-bid"
             flow={:bid}
             step={:bid}
-            class="step-above"
+            class={["step-above", "step-at-#{lowest_bid_col(@bid_values, @current_bid)}"]}
           />
           <%= for bid <- @bid_values do %>
             <% available = Rules.bid_allowed?(bid, @current_bid) and @can_control %>
@@ -1721,6 +1723,13 @@ defmodule Website45sV3Web.GameLive do
       </div>
     </div>
     """
+  end
+
+  # The mark for a bid amount points at the lowest bid there is to make, never
+  # 30: its place as a count of keys from the right of the row.
+  defp lowest_bid_col(bid_values, current_bid) do
+    index = Enum.find_index(bid_values, &Rules.bid_allowed?(&1, current_bid)) || 0
+    length(bid_values) - 1 - index
   end
 
   # The step of a bid its marks point at, as `{flow, step}` for
@@ -2122,6 +2131,23 @@ defmodule Website45sV3Web.GameLive do
           data-paused={to_string(@paused)}
         >{@seconds}</span>s
       </p>
+      <%!-- The next dealer shuffles while the hand's results are up. --%>
+      <div
+        :if={@seconds && @game_state.phase == :scoring}
+        id="shuffle"
+        class="shuffle"
+        phx-hook="Shuffle"
+        aria-hidden="true"
+      >
+        <img
+          :for={_ <- 1..8}
+          class="shuffle-card"
+          src={~p"/images/cards/back-red.png"}
+          alt=""
+          width="44"
+          height="64"
+        />
+      </div>
       <div :if={@game_state.phase == :final_scoring and not @in_dialog} class="final-actions">
         <button
           :if={@table_open}

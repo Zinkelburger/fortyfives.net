@@ -2055,11 +2055,13 @@ defmodule Website45sV3Web.GameLiveTest do
       html = render(view)
       assert marks(html) == [["step-bid"]]
       assert html =~ ~r/id="step-bid"[^>]*>\s*<span class="step-num">\s*1/
-      assert has_element?(view, ".bid-numbers.step-target #step-bid", "Bid")
+      assert has_element?(view, ".bid-numbers.step-target #step-bid", "Tap an amount")
+      # It points at 15, the lowest bid, not at 30.
+      assert has_element?(view, "#step-bid.step-at-3")
 
       view |> element(~s(button[phx-value-bid-number="20"])) |> render_click()
       assert marks(render(view)) == [["step-trump"]]
-      assert has_element?(view, ".bid-suits.step-target #step-trump", "Trump")
+      assert has_element?(view, ".bid-suits.step-target #step-trump", "Tap a trump")
 
       view |> element(~s(button[phx-value-bid-suit="clubs"])) |> render_click()
       assert marks(render(view)) == [["step-confirm"]]
@@ -2074,6 +2076,15 @@ defmodule Website45sV3Web.GameLiveTest do
       view |> element("#confirm-bid-button") |> render_click()
       assert_push_event(view, "coach_done", %{kind: "bid"})
       assert marks(render(view)) == []
+    end
+
+    test "the bid mark points at the lowest bid there is to make", %{conn: conn} do
+      {view, _html, pid} = my_bid(conn, user = unique("help_user_"))
+      :sys.replace_state(pid, &%{&1 | winning_bid: put_elem(&1.winning_bid, 0, 20)})
+      push_state(view, pid, user)
+
+      send(view.pid, {:coach, :bid})
+      assert has_element?(view, "#step-bid.step-at-1")
     end
 
     test "a bagged dealer's steps start at trump", %{conn: conn} do
@@ -2142,7 +2153,14 @@ defmodule Website45sV3Web.GameLiveTest do
 
       view |> element("#open-rules") |> render_click()
       assert has_element?(view, "[role=dialog] h2", "Help")
-      assert has_element?(view, ~s(#help-tab-bid[aria-selected="true"]), "now")
+
+      assert has_element?(
+               view,
+               ~s(#help-tab-bid[aria-selected="true"][aria-current="step"]),
+               "Current"
+             )
+
+      assert has_element?(view, "#help-pane .help-now-pill", "Current phase")
       assert has_element?(view, "#help-pane h3", "Bid")
       assert has_element?(view, "#help-pane", "the dealer is bagged at 15")
       assert has_element?(view, "#help-pane .help-steps", "Confirm Bid")
@@ -2150,7 +2168,8 @@ defmodule Website45sV3Web.GameLiveTest do
 
       view |> element("#help-tab-play") |> render_click()
       assert has_element?(view, ~s(#help-tab-play[aria-selected="true"]))
-      refute has_element?(view, "#help-tab-play", "now")
+      refute has_element?(view, "#help-tab-play", "Current")
+      refute has_element?(view, "#help-pane .help-now-pill")
       assert has_element?(view, "#help-pane", "Five tricks")
       refute has_element?(view, "#help-pane", "Trump this hand")
 
@@ -2169,7 +2188,7 @@ defmodule Website45sV3Web.GameLiveTest do
       :sys.replace_state(pid, &%{&1 | trump: :spades})
       push_state(view, pid, user)
       view |> element("#open-rules") |> render_click()
-      assert has_element?(view, ~s(#help-tab-play[aria-selected="true"]), "now")
+      assert has_element?(view, ~s(#help-tab-play[aria-selected="true"]), "Current")
       assert has_element?(view, "#help-pane .help-rank", "5 J A♥ A K Q 2 3 4 6 7 8 9 10")
     end
 

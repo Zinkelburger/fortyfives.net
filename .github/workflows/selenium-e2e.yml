@@ -9,16 +9,23 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR makes the older run moot.
+# A newer push to the same branch makes the older run moot.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   e2e-test:
+    name: e2e (${{ matrix.suite }})
     runs-on: ubuntu-24.04
+    # Each suite gets its own runner and app: the tbot scenarios already run
+    # seven browsers at once, and mobile_check adds four more.
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [tbot, mobile]
     # tbot's TOTAL_RUNTIME_TIMEOUT is 900s on its own, plus wait_play and the
-    # image build; leave headroom so failures upload artifacts instead of
+    # image build (the mobile suite takes a few minutes); leave headroom so failures upload artifacts instead of
     # being cancelled.
     timeout-minutes: 30
 
@@ -70,7 +77,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run tbot scenarios
+      - name: Run the ${{ matrix.suite }} suite
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
           mkdir -p artifacts
@@ -89,12 +98,14 @@ jobs:
           done
 
           source venv/bin/activate
-          echo 'Running wait_play'
-          TBOT_ARTIFACT_DIR=artifacts python -u python/wait_play.py
-
-          python/run_e2e.sh
-          python -u python/mobile_check.py --url http://localhost:4000 --out artifacts/mobile
-          python -u python/auth_e2e.py --url http://localhost:4000
+          if [ "$SUITE" = tbot ]; then
+            echo 'Running wait_play'
+            TBOT_ARTIFACT_DIR=artifacts python -u python/wait_play.py
+            python/run_e2e.sh
+          else
+            python -u python/mobile_check.py --url http://localhost:4000 --out artifacts/mobile
+            python -u python/auth_e2e.py --url http://localhost:4000
+          fi
 
       - name: Dump app logs on failure
         if: failure()
@@ -104,7 +115,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: selenium-e2e-artifacts
+          name: selenium-e2e-artifacts-${{ matrix.suite }}
           path: |
             tbot_*.log
             auth_e2e_failure.png

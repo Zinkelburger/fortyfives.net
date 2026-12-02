@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 from selenium import webdriver
-from selenium.common.exceptions import StaleElementReferenceException
+from selenium.common.exceptions import ElementClickInterceptedException, StaleElementReferenceException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
@@ -86,6 +86,17 @@ class Solo:
     def tap(self, selector):
         self.until(lambda: self.present(selector) and self.d.find_element(By.CSS_SELECTOR, selector).is_enabled(), selector)
         self.d.find_element(By.CSS_SELECTOR, selector).click()
+
+    def tap_card(self, card):
+        # A card still sliding to its place in a hand just sorted can sit
+        # under its neighbour; the tap is made again until it lands.
+        def tap():
+            try:
+                card.click()
+            except ElementClickInterceptedException:
+                return False
+            return True
+        self.until(tap, "a card to take the tap")
 
     def table(self):
         return self.d.execute_script("return document.querySelector('#game-container')?.dataset || {}")
@@ -179,13 +190,14 @@ class Solo:
     def keep(self):
         cards = self.d.find_elements(By.CSS_SELECTOR, 'button[data-card]')
         for card in cards[:5]:
-            card.click()
+            self.tap_card(card)
         self.tap('#confirm-discard-button')
         self.until(lambda: self.table().get('confirmDiscardClicked') == 'true' or self.table().get('phase') != 'Discard', "the keep to go in")
 
     def play_card(self):
         version = self.d.find_element(By.ID, 'player-hand').get_attribute('data-selection-version')
-        self.tap('button[data-card]:not(:disabled)')
+        self.until(lambda: self.present('button[data-card]:not(:disabled)'), "a card that can be played")
+        self.tap_card(self.d.find_element(By.CSS_SELECTOR, 'button[data-card]:not(:disabled)'))
         self.tap('#play-card-button')
         self.until(lambda: self.d.find_element(By.ID, 'player-hand').get_attribute('data-selection-version') != version,
                    "the card to be played")

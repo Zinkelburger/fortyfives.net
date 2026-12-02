@@ -13,7 +13,7 @@ from pathlib import Path
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
-from selenium.common.exceptions import StaleElementReferenceException
+from selenium.common.exceptions import ElementClickInterceptedException, StaleElementReferenceException
 
 from tbot import get_driver, live_socket_connected
 
@@ -60,6 +60,27 @@ class MobileCheck:
           return document.getAnimations().every(a => a.playState !== 'running' ||
             a.effect?.target?.id === 'turn-edge' || a.effect?.getComputedTiming().endTime === Infinity);
         '''))
+
+    def tap_card(self, d, card):
+        # The hand slides when it is sorted again (trump named, the kitty
+        # picked up), and on a phone its cards overlap. The driver works out
+        # where to tap once, so a card tapped while it slides is tapped where
+        # it was, which its neighbour may cover by the time it is at rest.
+        # The hand's own cards come to rest first (other things on the page,
+        # like a countdown, may keep moving), and a tap that still met
+        # another card is made again.
+        def tap():
+            if not d.execute_script('''
+              return [...document.querySelectorAll('#player-hand button[data-card]')]
+                .every(b => b.getAnimations().every(a => a.playState !== 'running'));
+            '''):
+                return False
+            try:
+                card.click()
+            except ElementClickInterceptedException:
+                return False
+            return True
+        self.wait(tap)
 
     def layout(self, d, label, w, h, vertical=True):
         self.viewport(d, w, h)
@@ -179,22 +200,22 @@ class MobileCheck:
         self.matrix(d, 'discard-eight')
         buttons = d.find_elements(By.CSS_SELECTOR, 'button[data-card]')
         for button in buttons:
-            button.click()
+            self.tap_card(d, button)
             assert button.get_attribute('aria-pressed') == 'true'
-            button.click()
+            self.tap_card(d, button)
         for button in buttons[:5]:
-            button.click()
+            self.tap_card(d, button)
         keep = self.selected(d)
-        buttons[7].click()
+        self.tap_card(d, buttons[7])
         assert self.selected(d) == keep
         assert 'Deselect' in d.find_element(By.ID, 'selection-summary').text
         for button in buttons[:5]:
-            button.click()
+            self.tap_card(d, button)
         buttons[7].send_keys(Keys.SPACE)
         assert len(self.selected(d)) == 1
         buttons[7].send_keys(Keys.SPACE)
         for button in buttons[:3]:
-            button.click()
+            self.tap_card(d, button)
         assert d.find_element(By.ID, 'confirm-discard-button').text == 'Keep 3 · Discard 5'
         self.layout(d, 'discard-selected', 320, 480)
         self.viewport(d)
@@ -231,7 +252,7 @@ class MobileCheck:
         self.click(d, '#close-score-overlay')
         self.wait(lambda: not d.find_elements(By.ID, 'game-dialog'))
         for button in d.find_elements(By.CSS_SELECTOR, 'button[data-card][aria-pressed="true"]'):
-            button.click()
+            self.tap_card(d, button)
         print('PASS selection, keep limit, keyboard, rotation, dialogs', flush=True)
 
     def play(self):
@@ -268,7 +289,7 @@ class MobileCheck:
                         self.matrix(d, 'discard-five')
                     cards = d.find_elements(By.CSS_SELECTOR, 'button[data-card]')
                     for card in cards[:5]:
-                        card.click()
+                        self.tap_card(d, card)
                     self.wait(lambda: len(self.selected(d)) == 5)
                     self.click(d, '#confirm-discard-button')
                     self.wait(lambda: self.state(d).get('confirmDiscardClicked') == 'true' or self.state(d).get('phase') != 'Discard')
@@ -333,7 +354,7 @@ class MobileCheck:
                     if not self.selected(current):
                         available = current.find_elements(By.CSS_SELECTOR, 'button[data-card]:not(:disabled)')
                         if available:
-                            available[0].click()
+                            self.tap_card(current, available[0])
                         return False
                     action = current.find_element(By.ID, 'play-card-button')
                     if not action.is_enabled():

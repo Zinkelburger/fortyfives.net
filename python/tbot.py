@@ -24,7 +24,12 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 from card import Suit, Card, less_than, is_ace_of_hearts
 from selenium import webdriver
-from selenium.common.exceptions import StaleElementReferenceException, TimeoutException, WebDriverException
+from selenium.common.exceptions import (
+    ElementClickInterceptedException,
+    StaleElementReferenceException,
+    TimeoutException,
+    WebDriverException,
+)
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
@@ -516,6 +521,8 @@ class PhxWeb:
         def select_current_button(driver):
             # LiveView can patch the hand between lookup and click. Recheck
             # selection before retrying so an applied click is never toggled off.
+            # A card still sliding to its place in a hand just sorted can sit
+            # under its neighbour, which takes the click instead: try again.
             if card_value in self.selected_cards():
                 return True
             try:
@@ -523,7 +530,7 @@ class PhxWeb:
                 if button:
                     button.click()
                     return True
-            except StaleElementReferenceException:
+            except (StaleElementReferenceException, ElementClickInterceptedException):
                 pass
             return False
 

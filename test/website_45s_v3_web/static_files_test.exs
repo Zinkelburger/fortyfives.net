@@ -9,6 +9,7 @@ defmodule Website45sV3Web.StaticFilesTest do
   import Phoenix.Template, only: [render_to_string: 4]
 
   @static_dir Path.expand("../../priv/static", __DIR__)
+  @home_screen_icon Path.join(@static_dir, "images/home-screen-icon.png")
 
   # Built or fingerprinted by `mix assets.deploy` / `mix phx.digest`.
   defp build_output?(name) do
@@ -39,11 +40,19 @@ defmodule Website45sV3Web.StaticFilesTest do
       test "GET /#{name} is the icon", %{conn: conn} do
         conn = get(conn, "/" <> unquote(name))
 
-        assert response(conn, 200) ==
-                 File.read!(Path.join(@static_dir, "images/apple-touch-icon.png"))
+        assert response(conn, 200) == File.read!(@home_screen_icon)
 
         assert get_resp_header(conn, "content-type") == ["image/png"]
       end
+    end
+
+    # iOS paints transparent parts black. Byte 25 of a PNG is its colour
+    # type: 2 is RGB with no alpha channel.
+    test "is 180 px square with no transparency" do
+      <<_::binary-16, width::32, height::32, _depth, colour_type, _::binary>> =
+        File.read!(@home_screen_icon)
+
+      assert {width, height, colour_type} == {180, 180, 2}
     end
 
     test "HEAD works too", %{conn: conn} do
@@ -94,7 +103,7 @@ defmodule Website45sV3Web.StaticFilesTest do
       test "on #{path} all exist", %{conn: conn} do
         refs = conn |> get(unquote(path)) |> html_response(200) |> static_refs()
 
-        assert "/images/apple-touch-icon.png" in refs
+        assert "/images/home-screen-icon.png" in refs
         assert "/favicon.ico" in refs
 
         for ref <- refs do

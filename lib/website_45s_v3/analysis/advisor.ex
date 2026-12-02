@@ -2,16 +2,21 @@ defmodule Website45sV3.Analysis.Advisor do
   @moduledoc """
   The bots and the analysis behind the board.
 
-  `options/2` values every legal choice for a seat with the trained network
-  for the variant, from what that seat may know: expected points for the
-  hand, as the seat's result against the table (in partners, its team's
-  score change minus the opponents'; in cutthroat, its own change minus the
-  average of the others'). `move/3` picks a bot move: `:strong` is the
-  network's best choice, `:site` the site's own bot.
+  The trained network for the variant values every legal choice for a seat,
+  from what that seat may know: expected points for the hand, as the seat's
+  result against the table (in partners, its team's score change minus the
+  opponents'; in cutthroat, its own change minus the average of the
+  others').
+
+  The board does not run the networks on the server. `plan/2` works out the
+  inputs for every choice, `query/1` is what the browser evaluates
+  (assets/js/analysis_net.mjs, with the weight file from `weights_path/1`),
+  and `options_from/2` reads its answer back. `options/2` does the same on
+  the server, for tests and tools. `move/3` picks a bot move from the
+  options, or the site's own bot's move when there are none.
   """
   alias Website45sV3.Analysis.CtPolicy
   alias Website45sV3.Analysis.Engine
-  alias Website45sV3.Analysis.Gate
   alias Website45sV3.Analysis.Heuristic
   alias Website45sV3.Analysis.Net
   alias Website45sV3.Analysis.TeamPolicy
@@ -21,6 +26,9 @@ defmodule Website45sV3.Analysis.Advisor do
 
   @typedoc "An action with its value in points."
   @type option :: %{action: Engine.action(), points: float()}
+
+  @typedoc "The network inputs for every legal choice of one seat (see `Net.values/2`)."
+  @type plan :: %{variant: String.t(), groups: [map()]}
 
   @doc "Whether a trained network exists for the variant."
   def available?(variant), do: policy(variant) != nil
@@ -32,65 +40,121 @@ defmodule Website45sV3.Analysis.Advisor do
     end
   end
 
-  @doc """
-  Every legal choice for `seat`, best first, or `[]` when the seat has no
-  decision or no network is available. The evaluation waits its turn at
-  `Website45sV3.Analysis.Gate`, which keeps the board's CPU use bounded.
-  """
-  def options(%Engine{} = state, seat) do
-    with policy when policy != nil <- policy(state.variant),
-         decision when decision != nil <- Engine.decision(state, seat) do
-      Gate.run(fn -> values(state, policy, seat, decision) end)
-      |> Enum.map(fn {action, q} -> %{action: action, points: q * @scale} end)
-      |> Enum.sort_by(& &1.points, :desc)
-    else
-      _ -> []
+  @doc "Where the browser fetches the variant's weights, or nil when it has none."
+  def weights_path(variant) do
+    case Net.weights_file(variant.id) do
+      %{name: name} -> "/analysis/weights/" <> name
+      nil -> nil
     end
   end
 
-  defp values(state, policy, seat, {:bid, legal}) do
+  @doc """
+  The network inputs for every legal choice of `seat`, keyed by action, or
+  nil when the seat has no decision or no network is available.
+  """
+  @spec plan(Engine.t(), non_neg_integer()) :: plan() | nil
+  def plan(%Engine{} = state, seat) do
+    with policy when policy != nil <- policy(state.variant),
+         decision when decision != nil <- Engine.decision(state, seat) do
+      %{variant: state.variant.id, groups: groups(state, policy, seat, decision)}
+    else
+      _ -> nil
+    end
+  end
+
+  defp groups(state, policy, seat, {:bid, legal}) do
     view = Engine.bid_view(state, seat)
     legal = MapSet.new(legal)
 
-    policy
-    |> bid_values(state, view)
-    |> Enum.filter(fn {bid, _} -> MapSet.member?(legal, bid) end)
-    |> Enum.map(fn {bid, q} -> {{:bid, seat, bid}, q} end)
+    plan =
+      if policy.kind == :team,
+        do: TeamPolicy.bid_plan(policy, team_view(view)),
+        else: CtPolicy.bid_plan(policy, view)
+
+    keyed(plan, fn bid -> if MapSet.member?(legal, bid), do: {:bid, seat, bid} end)
   end
 
-  defp values(state, policy, seat, {:keep, _cards, _min}) do
+  defp groups(state, policy, seat, {:keep, _cards, _min}) do
     view = Engine.keep_view(state, seat)
 
-    policy
-    |> keep_values(state, view)
-    |> Enum.map(fn {kept, q} -> {{:keep, seat, kept}, q} end)
+    plan =
+      if policy.kind == :team,
+        do: TeamPolicy.keep_plan(policy, team_view(view)),
+        else: CtPolicy.keep_plan(policy, view)
+
+    keyed(plan, &{:keep, seat, &1})
   end
 
-  defp values(state, policy, seat, {:play, legal}) do
+  defp groups(state, policy, seat, {:play, _legal}) do
     view = Engine.play_view(state, seat)
 
-    case legal do
-      [only] -> [{{:play, seat, only}, card_values(policy, state, view) |> value_of(only)}]
-      _ -> Enum.map(card_values(policy, state, view), fn {c, q} -> {{:play, seat, c}, q} end)
+    plan =
+      if policy.kind == :team,
+        do: TeamPolicy.card_plan(policy, team_view(view)),
+        else: CtPolicy.card_plan(policy, view)
+
+    keyed(plan, &{:play, seat, &1})
+  end
+
+  # Keys each candidate by its action, dropping those `to_action` returns nil
+  # for, and groups left with no candidate.
+  defp keyed(plan, to_action) do
+    for group <- plan,
+        cands = for({key, inputs} <- group.cands, a = to_action.(key), do: {a, inputs}),
+        cands != [],
+        do: %{group | cands: cands}
+  end
+
+  @doc "What the browser evaluates for a plan: per group, its net, base inputs and candidates' inputs."
+  def query(%{groups: groups}) do
+    Enum.map(groups, fn g ->
+      %{net: Atom.to_string(g.net), base: g.base, cands: Enum.map(g.cands, &elem(&1, 1))}
+    end)
+  end
+
+  @doc """
+  The options from the browser's values for a plan's query (a list of
+  numbers per group), best first; `:error` when they do not fit the plan.
+  """
+  @spec options_from(plan(), term()) :: {:ok, [option()]} | :error
+  def options_from(%{groups: groups}, values)
+      when is_list(values) and length(values) == length(groups) do
+    groups
+    |> Enum.zip(values)
+    |> Enum.reduce_while([], fn
+      {%{cands: cands}, vals}, acc when is_list(vals) and length(vals) == length(cands) ->
+        if Enum.all?(vals, &is_number/1),
+          do: {:cont, [Enum.zip_with(cands, vals, fn {a, _}, q -> {a, q * 1.0} end) | acc]},
+          else: {:halt, :error}
+
+      _, _acc ->
+        {:halt, :error}
+    end)
+    |> case do
+      :error -> :error
+      valued -> {:ok, valued |> Enum.reverse() |> Enum.concat() |> ranked()}
     end
   end
 
-  defp value_of(values, card) do
-    Enum.find_value(values, 0.0, fn {c, q} -> if c == card, do: q end)
+  def options_from(_plan, _values), do: :error
+
+  @doc """
+  Every legal choice for `seat`, best first, valued on the server; `[]` when
+  the seat has no decision or no network is available. The board asks the
+  browser instead; this is for tests and tools.
+  """
+  def options(%Engine{} = state, seat) do
+    case plan(state, seat) do
+      nil -> []
+      plan -> state.variant |> policy() |> Net.values(plan.groups) |> ranked()
+    end
   end
 
-  defp bid_values(%{kind: :team} = p, _state, view), do: TeamPolicy.bid_values(p, team_view(view))
-  defp bid_values(p, _state, view), do: CtPolicy.bid_values(p, view)
-
-  defp keep_values(%{kind: :team} = p, _state, view),
-    do: TeamPolicy.keep_values(p, team_view(view))
-
-  defp keep_values(p, _state, view), do: CtPolicy.keep_values(p, view)
-
-  defp card_values(%{kind: :team} = p, _state, view),
-    do: TeamPolicy.card_values(p, team_view(view))
-
-  defp card_values(p, _state, view), do: CtPolicy.card_values(p, view)
+  defp ranked(valued) do
+    valued
+    |> Enum.map(fn {action, q} -> %{action: action, points: q * @scale} end)
+    |> Enum.sort_by(& &1.points, :desc)
+  end
 
   # The partnership network reads team totals.
   defp team_view(view) do
@@ -105,15 +169,18 @@ defmodule Website45sV3.Analysis.Advisor do
     %{view | score: {elem(view.score, 0), elem(view.score, 1)}}
   end
 
-  @doc "A bot's move for `seat`. Falls back to the site bot when no network exists."
-  def move(%Engine{} = state, seat, strength) do
-    case {strength, options(state, seat)} do
-      {:strong, [%{action: action} | _]} -> action
-      _ -> heuristic_move(state, seat)
+  @doc """
+  A bot's move for `seat`: the best of `options` (the network's values for
+  the seat, for a strong bot), else the site bot's move.
+  """
+  def move(%Engine{} = state, seat, options \\ []) do
+    case options do
+      [%{action: action} | _] -> action
+      _ -> site_move(state, seat)
     end
   end
 
-  defp heuristic_move(state, seat) do
+  defp site_move(state, seat) do
     case Engine.decision(state, seat) do
       {:bid, _} -> {:bid, seat, Heuristic.bid(Engine.bid_view(state, seat))}
       {:keep, _, _} -> {:keep, seat, Heuristic.keep(Engine.keep_view(state, seat))}

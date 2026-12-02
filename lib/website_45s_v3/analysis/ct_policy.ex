@@ -61,15 +61,21 @@ defmodule Website45sV3.Analysis.CtPolicy do
   defp pos(v), do: rel(v.seat, rem(v.dealer + 1, v.n), v.n)
 
   @doc "Value of every legal bid: `[{{value, suit_or_nil}, q}]`, pass first (omitted when bagged)."
-  def bid_values(p, v) do
-    pass = if v.bagged, do: [], else: [{{0, nil}, Net.eval(p.nets.pass, feat_pass(v))}]
+  def bid_values(p, v), do: Net.values(p, bid_plan(p, v))
+
+  @doc "The network inputs for `bid_values/2`: a plan for `Net.values/2`."
+  def bid_plan(_p, v) do
+    pass =
+      if v.bagged,
+        do: [],
+        else: [%{net: :pass, base: [], cands: [{{0, nil}, feat_pass(v)}]}]
 
     bids =
       for b <- if(v.bagged, do: [15], else: [15, 20, 25, 30]), s <- 0..3, b > v.high do
-        {{b, s}, Net.eval(p.nets.bid, feat_bid(v, b, s))}
+        {{b, s}, feat_bid(v, b, s)}
       end
 
-    pass ++ bids
+    pass ++ [%{net: :bid, base: [], cands: bids}]
   end
 
   defp prior(v, pos),
@@ -113,8 +119,10 @@ defmodule Website45sV3.Analysis.CtPolicy do
   end
 
   @doc "Value of every keep with `min_keep`..5 cards: `[{kept_ids, q}]`, kept in `cards` order."
-  def keep_values(p, v) do
-    net = p.nets.keep
+  def keep_values(p, v), do: Net.values(p, keep_plan(p, v))
+
+  @doc "The network inputs for `keep_values/2`."
+  def keep_plan(_p, v) do
     t = v.trump
     n = v.n
 
@@ -127,19 +135,16 @@ defmodule Website45sV3.Analysis.CtPolicy do
       @k_np + n - 2
     ]
 
-    TeamPolicy.keeps(net, Net.base(net, state), v.cards, t, v.min_keep, 0, @k_thrown)
+    [%{net: :keep, base: state, cands: TeamPolicy.keeps(v.cards, t, v.min_keep, 0, @k_thrown)}]
   end
 
   @doc "Value of every legal card: `[{card_id, q}]`, ascending card id."
-  def card_values(p, v) do
-    net = p.nets.play
-    b = Net.base(net, feat_play(v))
+  def card_values(p, v), do: Net.values(p, card_plan(p, v))
 
-    v.legal
-    |> Enum.sort()
-    |> Enum.map(fn c ->
-      {c, Net.tail(net, Net.add_rows(b, net, [@y_act + Slots.slot(v.trump, c)]))}
-    end)
+  @doc "The network inputs for `card_values/2`."
+  def card_plan(_p, v) do
+    cands = v.legal |> Enum.sort() |> Enum.map(&{&1, [@y_act + Slots.slot(v.trump, &1)]})
+    [%{net: :play, base: feat_play(v), cands: cands}]
   end
 
   defp feat_play(v) do

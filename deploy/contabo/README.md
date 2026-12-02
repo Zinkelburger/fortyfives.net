@@ -176,7 +176,11 @@ The analysis board's six nets are not in the image. They sit in the
 `fortyfives_app_data` volume at `/data/analysis` (`ANALYSIS_WEIGHTS_DIR`),
 owned by the image's `app` user, mode 600, so a release leaves them alone.
 The app reads each file the first time its variant is used and keeps it
-until the slot stops.
+until the slot stops. It also serves each file to the board's visitors, whose
+browsers run the nets, at `/analysis/weights/<variant>-<hash>.bin`, where the
+hash is of the file read then. The name changes with new weights, so
+Cloudflare's and the browsers' year-long copies of old files are never used
+again.
 
 They come from the private Frank-45s-Opus repo:
 `approaches/dmc/nohold_policy.bin` → `team4.bin`,

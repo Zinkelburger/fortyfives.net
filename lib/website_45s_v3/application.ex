@@ -35,8 +35,6 @@ defmodule Website45sV3.Application do
       Website45sV3.Game.QueueStarter,
       Website45sV3.Game.PrivateQueueManager,
       Website45sV3.Game.BotSupervisor,
-      # Bounds how many analysis-board evaluations run at once
-      Website45sV3.Analysis.Gate,
       # Start the Endpoint (http/https)
       Website45sV3Web.Endpoint
       # Start a worker by calling: Website45sV3.Worker.start_link(arg)

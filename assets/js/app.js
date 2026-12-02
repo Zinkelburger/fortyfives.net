@@ -23,6 +23,7 @@ import {Turnstile} from "./turnstile_hook.mjs"
 import {RulesNav} from "./rules_nav.mjs"
 import {HandReplay} from "./hand_replay.mjs"
 import {KeepDeal} from "./keep_deal.mjs"
+import {createAnalysisNet} from "./analysis_net.mjs"
 import {createSessionRecorder} from "./session_recorder.mjs"
 import {createArrival} from "./arrival.mjs"
 import {createPageSignals} from "./page_signals.mjs"
@@ -182,6 +183,9 @@ Hooks.ShareGame = {
 }
 
 Hooks.SessionRecorder = createSessionRecorder(record)
+
+// Analysis board: the value networks run here, not on the server.
+Hooks.AnalysisNet = createAnalysisNet()
 
 // Analysis board: arrow keys step through the game, Home/End jump to its ends.
 Hooks.AnalysisKeys = {

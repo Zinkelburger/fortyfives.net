@@ -69,15 +69,21 @@ defmodule Website45sV3.Analysis.TeamPolicy do
   defp high_rel(v), do: if(team(v.high_seat) == team(v.seat), do: 1, else: 2)
 
   @doc "Value of every legal bid: `[{{value, suit_or_nil}, q}]`, pass first (omitted when bagged)."
-  def bid_values(p, v) do
-    pass = if v.bagged, do: [], else: [{{0, nil}, Net.eval(p.nets.pass, feat_pass(p, v))}]
+  def bid_values(p, v), do: Net.values(p, bid_plan(p, v))
+
+  @doc "The network inputs for `bid_values/2`: a plan for `Net.values/2`."
+  def bid_plan(p, v) do
+    pass =
+      if v.bagged,
+        do: [],
+        else: [%{net: :pass, base: [], cands: [{{0, nil}, feat_pass(p, v)}]}]
 
     bids =
       for b <- if(v.bagged, do: [15], else: [15, 20, 25, 30]), s <- 0..3, b > v.high do
-        {{b, s}, Net.eval(p.nets.bid, feat_bid(p, v, b, s))}
+        {{b, s}, feat_bid(p, v, b, s)}
       end
 
-    pass ++ bids
+    pass ++ [%{net: :bid, base: [], cands: bids}]
   end
 
   defp feat_bid(p, v, b, t) do
@@ -120,8 +126,10 @@ defmodule Website45sV3.Analysis.TeamPolicy do
   end
 
   @doc "Value of every keep (1..5 cards): `[{kept_ids, q}]`, kept in `cards` order."
-  def keep_values(p, v) do
-    net = p.nets.keep
+  def keep_values(p, v), do: Net.values(p, keep_plan(p, v))
+
+  @doc "The network inputs for `keep_values/2`."
+  def keep_plan(p, v) do
     t = v.trump
 
     state =
@@ -133,46 +141,43 @@ defmodule Website45sV3.Analysis.TeamPolicy do
       ] ++
         score_feats(p, v, @k_sc)
 
-    keeps(net, Net.base(net, state), v.cards, t, 1, 0, @k_thrown)
+    [%{net: :keep, base: state, cands: keeps(v.cards, t, 1, 0, @k_thrown)}]
   end
 
   @doc false
-  # Every subset of `cards` with min..5 cards, in C++ order (bitmask over positions, ascending).
-  def keeps(net, base, cards, t, min, kept_off, thrown_off) do
+  # Every subset of `cards` with min..5 cards, in C++ order (bitmask over positions,
+  # ascending), each with its inputs: a kept or a thrown row per card.
+  def keeps(cards, t, min, kept_off, thrown_off) do
     rows = Enum.map(cards, &{&1, kept_off + Slots.slot(t, &1), thrown_off + Slots.slot(t, &1)})
-    # Depth first from the last card, thrown before kept: ascending bitmask order, and each
-    # partial sum of W1 rows is shared by every subset below it.
-    subsets(Enum.reverse(rows), base, net, 0, [], min, length(rows))
+    # Depth first from the last card, thrown before kept: ascending bitmask order.
+    subsets(Enum.reverse(rows), 0, [], [], min, length(rows))
   end
 
-  defp subsets([], acc, net, _count, kept, _min, _left), do: [{kept, Net.tail(net, acc)}]
+  defp subsets([], _count, kept, inputs, _min, _left), do: [{kept, Enum.reverse(inputs)}]
 
-  defp subsets([{card, k, th} | rest], acc, net, count, kept, min, left) do
+  defp subsets([{card, k, th} | rest], count, kept, inputs, min, left) do
     left = left - 1
 
     thrown =
       if count + left >= min,
-        do: subsets(rest, Net.add_rows(acc, net, [th]), net, count, kept, min, left),
+        do: subsets(rest, count, kept, [th | inputs], min, left),
         else: []
 
     keep =
       if count < 5,
-        do: subsets(rest, Net.add_rows(acc, net, [k]), net, count + 1, [card | kept], min, left),
+        do: subsets(rest, count + 1, [card | kept], [k | inputs], min, left),
         else: []
 
     thrown ++ keep
   end
 
   @doc "Value of every legal card: `[{card_id, q}]`, ascending card id."
-  def card_values(p, v) do
-    net = p.nets.play
-    b = Net.base(net, feat_play(p, v))
+  def card_values(p, v), do: Net.values(p, card_plan(p, v))
 
-    v.legal
-    |> Enum.sort()
-    |> Enum.map(fn c ->
-      {c, Net.tail(net, Net.add_rows(b, net, [@y_act + Slots.slot(v.trump, c)]))}
-    end)
+  @doc "The network inputs for `card_values/2`."
+  def card_plan(p, v) do
+    cands = v.legal |> Enum.sort() |> Enum.map(&{&1, [@y_act + Slots.slot(v.trump, &1)]})
+    [%{net: :play, base: feat_play(p, v), cands: cands}]
   end
 
   defp feat_play(p, v) do

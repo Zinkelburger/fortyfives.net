@@ -9,6 +9,7 @@ defmodule Website45sV3Web.AnalysisLiveTest do
   alias Website45sV3.Analysis.Codec.Settings
   alias Website45sV3.Analysis.Engine
   alias Website45sV3.Analysis.Engine.Setup
+  alias Website45sV3.Analysis.Net
   alias Website45sV3.Analysis.Variant
 
   defp start(view, params) do
@@ -64,7 +65,7 @@ defmodule Website45sV3Web.AnalysisLiveTest do
 
   test "bid buttons carry a points pill, the best in gold", %{conn: conn} do
     {:ok, view, _} = live(conn, game_url("team4"))
-    render_async(view)
+    answer_evals(view)
 
     # The pill line is there with or without weights, so buttons keep one size.
     assert has_element?(view, ".bid-numbers .bid-hinted .pill")
@@ -81,6 +82,80 @@ defmodule Website45sV3Web.AnalysisLiveTest do
       render_click(view, "set_bid_suit", %{"bid-suit" => "spades"})
       assert has_element?(view, ".selection-summary .pill")
     end
+  end
+
+  describe "the browser values the positions" do
+    @describetag weights: "team4"
+
+    test "hints wait for its answer and show its numbers", %{conn: conn} do
+      {:ok, view, _} = live(conn, game_url("team4"))
+      assert_push_event(view, "analysis:eval", %{id: id, weights: url, plans: [plan]})
+      assert url == Advisor.weights_path(Variant.get!("team4"))
+      assert [%{net: "pass", base: [], cands: [_]}, %{net: "bid", cands: bids}] = plan
+      assert length(bids) == 16
+      assert render(view) =~ "Thinking…"
+
+      # A pass worth 1.0 and every bid less: pass is the best choice.
+      values = [[1 / 30], Enum.map(bids, fn _ -> 0.0 end)]
+      render_hook(view, "analysis:values", %{"id" => id, "values" => [values]})
+      assert has_element?(view, "#pass-bid-button .pill-best")
+      assert view |> element("#pass-bid-button .pill") |> render() =~ "1"
+    end
+
+    test "an answer that does not fit, or an error, leaves no hints", %{conn: conn} do
+      {:ok, view, _} = live(conn, game_url("team4"))
+      assert_push_event(view, "analysis:eval", %{id: id, plans: [_plan]})
+      render_hook(view, "analysis:values", %{"id" => id, "values" => [[[1.0]]]})
+      assert render(view) =~ "No hints for"
+
+      render_click(view, "set_bid_pass", %{})
+      render_click(view, "confirm_bid", %{})
+      # Later positions ask again (the hint, the review of the pass); an
+      # error answer is no hints too.
+      assert_push_event(view, "analysis:eval", %{id: id2})
+      assert id2 > id
+      answer_errors(view, id2)
+      refute render(view) =~ "Thinking…"
+    end
+
+    test "a strong bot plays the browser's best choice", %{conn: conn} do
+      # Dealer 0: Bot 1 bids first.
+      view = strong_game(conn)
+      assert_push_event(view, "analysis:eval", %{id: id, plans: [[_pass, %{cands: bids}]]})
+
+      # Values rising through the bids: 30 in the last suit is best.
+      values = [[0.0], Enum.map(Enum.with_index(bids), fn {_, i} -> i / 10 end)]
+      render_hook(view, "analysis:values", %{"id" => id, "values" => [values]})
+
+      assert [{:bid, 1, {30, 3}} | _] = game_actions(view)
+    end
+
+    test "a strong bot whose answer is an error plays the site bot's move", %{conn: conn} do
+      view = strong_game(conn)
+      assert_push_event(view, "analysis:eval", %{id: id})
+      render_hook(view, "analysis:values", %{"id" => id, "error" => "no WebAssembly"})
+
+      {:ok, state} = Engine.replay(strong_setup(), [])
+      assert [first | _] = game_actions(view)
+      assert first == Advisor.move(state, 1, [])
+    end
+  end
+
+  def strong_setup, do: %Setup{variant: Variant.get!("team4"), seed: 31, dealer: 0}
+
+  def strong_game(conn) do
+    settings = %Settings{opponents: :strong, partner: :strong}
+    {:ok, view, _} = live(conn, "/analysis?g=" <> Codec.encode(strong_setup(), settings, []))
+    view
+  end
+
+  # The moves in the game link the view patched to last.
+  def game_actions(view) do
+    Process.sleep(20)
+    path = last_patch(view)
+    %{"g" => code} = URI.decode_query(URI.parse(path).query)
+    {:ok, _setup, _settings, actions} = Codec.decode(code)
+    actions
   end
 
   test "a game link reopens the same position and steps back", %{conn: conn} do
@@ -243,6 +318,40 @@ defmodule Website45sV3Web.AnalysisLiveTest do
     |> Regex.scan(html)
     |> Enum.filter(fn [tag, _] -> selector == :any or not String.contains?(tag, " disabled") end)
     |> Enum.map(fn [_, card] -> card end)
+  end
+
+  # Answers the board's questions to the browser ("analysis:eval") with the
+  # server's own evaluation of the same inputs, as the AnalysisNet hook would.
+  def answer_evals(view, timeout \\ 200) do
+    assert_push_event(view, "analysis:eval", %{id: id, weights: url, plans: plans}, timeout)
+    values = Enum.map(plans, &evaluate(url, &1))
+    render_hook(view, "analysis:values", %{"id" => id, "values" => values})
+    answer_evals(view, 50)
+  rescue
+    ExUnit.AssertionError -> view
+  end
+
+  defp answer_errors(view, id) do
+    render_hook(view, "analysis:values", %{"id" => id, "error" => "weights 404"})
+    assert_push_event(view, "analysis:eval", %{id: next}, 100)
+    answer_errors(view, next)
+  rescue
+    ExUnit.AssertionError -> view
+  end
+
+  defp evaluate("/analysis/weights/" <> name, plan) do
+    [variant, _] = String.split(name, "-", parts: 2)
+    policy = Net.policy(variant)
+
+    for %{net: net, base: base, cands: cands} <- plan do
+      net = Map.fetch!(policy.nets, String.to_existing_atom(net))
+      shared = Net.base(net, base)
+
+      Enum.map(
+        cands,
+        &Net.tail(net, Net.add_rows(shared, net, &1))
+      )
+    end
   end
 
   # The newest path the view patched to.

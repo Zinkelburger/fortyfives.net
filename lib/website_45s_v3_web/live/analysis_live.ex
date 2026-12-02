@@ -7,6 +7,12 @@ defmodule Website45sV3Web.AnalysisLive do
 
   The whole game lives in the URL (`?g=`, see `Website45sV3.Analysis.Codec`),
   so a reload resumes it and a link shares it. Nothing is stored on the server.
+
+  The networks run in the browser: the board sends the inputs for a position
+  ("analysis:eval", from `Advisor.plan/2`) and the AnalysisNet hook answers
+  with the values ("analysis:values"). Hints, the review and the strong bots
+  all wait on that answer; a strong bot whose answer does not come plays the
+  site bot's move instead.
   """
   use Website45sV3Web, :live_view
 
@@ -21,6 +27,12 @@ defmodule Website45sV3Web.AnalysisLive do
   alias Website45sV3.Analysis.Variant
 
   @me 0
+
+  # How long a strong bot waits for the browser after its own pause
+  # (config :website_45s_v3, :analysis_bot_wait_ms).
+  @bot_wait_ms 10_000
+  # Questions to the browser not yet answered, kept at most.
+  @max_evals 50
 
   @impl true
   def mount(_params, _session, socket) do
@@ -46,6 +58,11 @@ defmodule Website45sV3Web.AnalysisLive do
        dialog: nil,
        editor: nil,
        bot_token: nil,
+       bot_options: nil,
+       bot_due: false,
+       evals: %{},
+       eval_seq: 0,
+       weights_url: nil,
        finished: false,
        form: default_form()
      )}
@@ -70,7 +87,8 @@ defmodule Website45sV3Web.AnalysisLive do
              setup: setup,
              settings: settings,
              actions: actions,
-             mainline: nil
+             mainline: nil,
+             weights_url: Advisor.weights_path(setup.variant)
            )
            |> assign(judgments: %{}, judged_upto: 0, options: nil, options_key: nil)
            |> assign(finished: finished?(setup, actions))
@@ -209,7 +227,7 @@ defmodule Website45sV3Web.AnalysisLive do
     hints?(assigns) and seat != nil and (seat == @me or assigns.reveal or assigns.control_all)
   end
 
-  ## Hints (async: valuing every keep can take a moment)
+  ## Hints and review: the browser values the positions
 
   defp request_options(socket) do
     a = socket.assigns
@@ -224,14 +242,15 @@ defmodule Website45sV3Web.AnalysisLive do
         socket
 
       true ->
-        state = a.state
+        case Advisor.plan(a.state, seat) do
+          nil ->
+            assign(socket, options_key: key, options: [])
 
-        # The hint for a position that was stepped past is not worth its
-        # place in the line (see `Website45sV3.Analysis.Gate`).
-        socket
-        |> assign(options_key: key, options: :loading)
-        |> cancel_async(:options)
-        |> start_async(:options, fn -> {key, Advisor.options(state, seat)} end)
+          plan ->
+            socket
+            |> assign(options_key: key, options: :loading)
+            |> ask({:options, key, plan}, [plan])
+        end
     end
   end
 
@@ -243,56 +262,123 @@ defmodule Website45sV3Web.AnalysisLive do
     if hints?(a) and a.judged_upto < len do
       %{setup: setup, actions: actions, judged_upto: from} = a
       judgments = Map.reject(a.judgments, fn {i, _} -> i >= from end)
-      control_all = a.control_all
+      items = review_items(setup, actions, from, a.control_all)
+      socket = assign(socket, judgments: judgments, judged_upto: len)
 
-      socket
-      |> assign(judgments: judgments, judged_upto: len)
-      |> start_async(:review, fn -> {actions, judge_line(setup, actions, from, control_all)} end)
+      if items == [],
+        do: socket,
+        else: ask(socket, {:review, actions, items}, Enum.map(items, &elem(&1, 2)))
     else
       socket
     end
   end
 
-  defp judge_line(setup, actions, from, control_all) do
+  # `{index, action, plan}` for each decision of yours from `from` on.
+  defp review_items(setup, actions, from, control_all) do
     {:ok, state} = Engine.replay(setup, Enum.take(actions, from))
 
     actions
     |> Enum.drop(from)
     |> Enum.with_index(from)
-    |> Enum.reduce({state, %{}}, fn {action, i}, {state, acc} ->
-      acc = judge_action(state, action, i, acc, control_all)
+    |> Enum.reduce({state, []}, fn {action, i}, {state, acc} ->
+      plan =
+        case action do
+          {_kind, seat, _} when seat == @me or control_all -> Advisor.plan(state, seat)
+          _ -> nil
+        end
+
+      acc = if plan, do: [{i, action, plan} | acc], else: acc
       {:ok, next} = Engine.apply_action(state, action)
       {next, acc}
     end)
     |> elem(1)
+    |> Enum.reverse()
   end
 
-  defp judge_action(state, {_kind, seat, _} = action, i, acc, control_all)
-       when seat == @me or control_all do
-    case Advisor.judge(Advisor.options(state, seat), action) do
-      nil -> acc
-      judged -> Map.put(acc, i, judged)
-    end
+  # Asks the browser to value `plans`; the answer comes to "analysis:values"
+  # with the same id and is handled by `answer/3` for `purpose`.
+  defp ask(socket, purpose, plans) do
+    a = socket.assigns
+    id = a.eval_seq + 1
+
+    evals =
+      a.evals
+      |> Map.reject(fn {_id, p} -> superseded?(p, purpose) end)
+      |> Map.put(id, purpose)
+      |> cap_evals()
+
+    socket
+    |> assign(eval_seq: id, evals: evals)
+    |> push_event("analysis:eval", %{
+      id: id,
+      weights: a.weights_url,
+      plans: Enum.map(plans, &Advisor.query/1)
+    })
   end
 
-  defp judge_action(_state, _action, _i, acc, _control_all), do: acc
+  # A newer hint or bot question replaces an older one; reviews each cover
+  # their own moves.
+  defp superseded?({kind, _, _}, {kind, _, _}) when kind == :options, do: true
+  defp superseded?({:bot, _, _, _}, {:bot, _, _, _}), do: true
+  defp superseded?(_old, _new), do: false
 
-  @impl true
-  def handle_async(:options, {:ok, {key, options}}, socket) do
+  defp cap_evals(evals) when map_size(evals) <= @max_evals, do: evals
+
+  defp cap_evals(evals),
+    do: evals |> Enum.sort() |> Enum.take(-@max_evals) |> Map.new()
+
+  defp answer(socket, {:options, key, plan}, values) do
+    options =
+      case Advisor.options_from(plan, first(values)) do
+        {:ok, options} -> options
+        :error -> []
+      end
+
     if key == socket.assigns.options_key,
-      do: {:noreply, assign(socket, options: options)},
-      else: {:noreply, socket}
+      do: assign(socket, options: options),
+      else: socket
   end
 
-  def handle_async(:review, {:ok, {actions, judged}}, socket) do
-    if List.starts_with?(socket.assigns.actions, Enum.take(actions, socket.assigns.judged_upto)) do
-      {:noreply, assign(socket, judgments: Map.merge(socket.assigns.judgments, judged))}
-    else
-      {:noreply, socket}
+  defp answer(socket, {:review, actions, items}, values) when is_list(values) do
+    judged =
+      items
+      |> Enum.zip(values)
+      |> Enum.reduce(%{}, fn {{i, action, plan}, vals}, acc ->
+        with {:ok, options} <- Advisor.options_from(plan, vals),
+             %{} = j <- Advisor.judge(options, action) do
+          Map.put(acc, i, j)
+        else
+          _ -> acc
+        end
+      end)
+
+    a = socket.assigns
+
+    if List.starts_with?(a.actions, Enum.take(actions, a.judged_upto)),
+      do: assign(socket, judgments: Map.merge(a.judgments, judged)),
+      else: socket
+  end
+
+  defp answer(socket, {:review, _actions, _items}, nil), do: socket
+
+  defp answer(socket, {:bot, token, seat, plan}, values) do
+    options =
+      case Advisor.options_from(plan, first(values)) do
+        {:ok, options} -> options
+        :error -> []
+      end
+
+    a = socket.assigns
+
+    cond do
+      token != a.bot_token -> socket
+      a.bot_due -> bot_play(socket, seat, options)
+      true -> assign(socket, bot_options: options)
     end
   end
 
-  def handle_async(_name, {:exit, _reason}, socket), do: {:noreply, socket}
+  defp first([values | _]), do: values
+  defp first(_), do: nil
 
   ## Bots
 
@@ -303,9 +389,31 @@ defmodule Website45sV3Web.AnalysisLive do
          [seat | _] <- Enum.reject(Engine.to_act(a.state), &human?(a, &1)) do
       token = make_ref()
       Process.send_after(self(), {:bot, token, seat}, bot_delay(a.state))
-      assign(socket, bot_token: token)
+      socket = assign(socket, bot_token: token, bot_options: nil, bot_due: false)
+
+      # A strong bot asks the browser now, to have its move when its pause is over.
+      case strength(a, seat) == :strong && Advisor.plan(a.state, seat) do
+        %{} = plan -> ask(socket, {:bot, token, seat, plan}, [plan])
+        _ -> assign(socket, bot_options: [])
+      end
     else
-      _ -> assign(socket, bot_token: nil)
+      _ -> assign(socket, bot_token: nil, bot_options: nil, bot_due: false)
+    end
+  end
+
+  defp strength(a, seat) do
+    if a.setup.variant.teams and seat == 2, do: a.settings.partner, else: a.settings.opponents
+  end
+
+  # Plays the bot's move: the best of `options`, or the site bot's.
+  defp bot_play(socket, seat, options) do
+    a = socket.assigns
+
+    with true <- live?(a) and seat in Engine.to_act(a.state),
+         action when action != nil <- Advisor.move(a.state, seat, options) do
+      play(socket, action)
+    else
+      _ -> socket
     end
   end
 
@@ -324,20 +432,23 @@ defmodule Website45sV3Web.AnalysisLive do
 
   @impl true
   def handle_info({:bot, token, seat}, %{assigns: %{bot_token: token}} = socket) do
-    a = socket.assigns
+    case socket.assigns.bot_options do
+      nil ->
+        wait = Application.get_env(:website_45s_v3, :analysis_bot_wait_ms, @bot_wait_ms)
+        Process.send_after(self(), {:bot_late, token, seat}, wait)
+        {:noreply, assign(socket, bot_due: true)}
 
-    if live?(a) and seat in Engine.to_act(a.state) do
-      strength =
-        if a.setup.variant.teams and seat == 2, do: a.settings.partner, else: a.settings.opponents
-
-      case Advisor.move(a.state, seat, strength) do
-        nil -> {:noreply, socket}
-        action -> {:noreply, play(socket, action)}
-      end
-    else
-      {:noreply, socket}
+      options ->
+        {:noreply, bot_play(socket, seat, options)}
     end
   end
+
+  # The browser never answered: the site bot moves instead.
+  def handle_info(
+        {:bot_late, token, seat},
+        %{assigns: %{bot_token: token, bot_due: true}} = socket
+      ),
+      do: {:noreply, bot_play(socket, seat, [])}
 
   def handle_info(_msg, socket), do: {:noreply, socket}
 
@@ -703,6 +814,17 @@ defmodule Website45sV3Web.AnalysisLive do
     }
 
     {:noreply, assign(socket, form: form, settings: settings, dialog: :editor, editor: editor)}
+  end
+
+  def handle_event("analysis:values", %{"id" => id} = params, socket) when is_integer(id) do
+    case Map.pop(socket.assigns.evals, id) do
+      {nil, _} ->
+        {:noreply, socket}
+
+      {purpose, evals} ->
+        values = if is_list(params["values"]), do: params["values"]
+        {:noreply, socket |> assign(evals: evals) |> answer(purpose, values)}
+    end
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}

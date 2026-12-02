@@ -105,6 +105,7 @@ defmodule Website45sV3Web.AnalysisComponents do
   def board(assigns) do
     ~H"""
     <div id="analysis" class={["board", @hints && "board-hints"]} phx-hook="AnalysisKeys">
+      <div id="analysis-net" phx-hook="AnalysisNet" data-weights={@weights_url} hidden></div>
       <div
         id="game-container"
         class="game board-game"

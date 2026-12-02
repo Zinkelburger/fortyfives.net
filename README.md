@@ -201,6 +201,11 @@ links reload and share; nothing is stored. Live tables keep the site bot.
   board no longer plays). A variant without a
   file plays with the site bot and no hints, and the tests that need it are
   skipped.
+- The nets run in the browser, not on the server (since 2 Dec 2026): the
+  board sends each position's network inputs (`Advisor.plan/2`) and
+  `assets/js/analysis_net.mjs` sends back the values. The browser fetches a
+  variant's file from `/analysis/weights/<variant>-<hash>.bin`, so the weights
+  are public.
 - `test/fixtures/analysis/` — hands and decisions recorded from the research
   engine, which the tests replay exactly. Regenerate them with
   `tools/elixir_vectors.sh` in that repo after new weights are copied in.

@@ -72,6 +72,37 @@ defmodule Website45sV3.Analysis.Net do
   end
 
   @doc """
+  The weight file for a variant as the browser fetches it:
+  `%{name: "<variant>-<hash>.bin", path: path}`, where the hash names the
+  file's contents so it can be cached for good. Read once, like `policy/1`;
+  nil when the variant has no weights.
+  """
+  def weights_file(variant) when variant in @variants do
+    key = {__MODULE__, :file, variant}
+
+    case :persistent_term.get(key, :unloaded) do
+      :unloaded ->
+        file = read_weights_file(variant)
+        :persistent_term.put(key, file)
+        file
+
+      file ->
+        file
+    end
+  end
+
+  def weights_file(_), do: nil
+
+  defp read_weights_file(variant) do
+    path = Path.join(weights_dir(), variant <> ".bin")
+
+    if File.regular?(path) do
+      hash = :crypto.hash(:sha256, File.read!(path)) |> Base.encode16(case: :lower)
+      %{name: "#{variant}-#{binary_part(hash, 0, 16)}.bin", path: path}
+    end
+  end
+
+  @doc """
   Where the weight files live: `ANALYSIS_WEIGHTS_DIR` (config `:analysis_weights_dir`),
   else `priv/analysis`. The files come from the private Frank-45s-Opus repo and are
   not in git.
@@ -150,6 +181,20 @@ defmodule Website45sV3.Analysis.Net do
 
   @doc "Output for a list of active inputs."
   def eval(net, active), do: tail(net, base(net, active))
+
+  @doc """
+  Values a plan: a list of groups `%{net: name, base: [input], cands: [{key, [input]}]}`,
+  each candidate active on the group's base inputs plus its own. Returns
+  `[{key, value}]` in plan order. The browser does the same sums in the same
+  order (assets/js/analysis_net.mjs), so this is the reference for it.
+  """
+  def values(policy, plan) do
+    Enum.flat_map(plan, fn %{net: name, base: base, cands: cands} ->
+      net = Map.fetch!(policy.nets, name)
+      shared = base(net, base)
+      Enum.map(cands, fn {key, extra} -> {key, tail(net, add_rows(shared, net, extra))} end)
+    end)
+  end
 
   defp vadd([a | as], <<w::little-float-32, ws::binary>>), do: [a + w | vadd(as, ws)]
   defp vadd([], <<>>), do: []

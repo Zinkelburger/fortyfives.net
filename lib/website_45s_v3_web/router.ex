@@ -42,6 +42,13 @@ defmodule Website45sV3Web.Router do
     get "/healthz/auth", HealthController, :auth
   end
 
+  # The analysis board's network weights, for the browser to evaluate. No
+  # session or cookie, so Cloudflare and the browser can keep the file: its
+  # name changes with its contents.
+  scope "/analysis", Website45sV3Web do
+    get "/weights/:file", AnalysisWeightsController, :show
+  end
+
   defp put_content_security_policy(conn, _opts) do
     nonce = Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
 

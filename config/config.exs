@@ -19,7 +19,9 @@ config :website_45s_v3,
     registration: [window_ms: 60 * 60 * 1000, max_ip: 5],
     email: [window_ms: 60 * 60 * 1000, max_ip: 20, max_address: 5],
     bots: [window_ms: 10 * 60 * 1000, max_ip: 30],
-    seats: [window_ms: 10 * 60 * 1000, max_player: 100]
+    seats: [window_ms: 10 * 60 * 1000, max_player: 100],
+    site_events: [window_ms: 24 * 60 * 60 * 1000, max_network: 10_000],
+    recordings: [window_ms: 24 * 60 * 60 * 1000, max_network_bytes: 30_000_000]
   ]
 
 # Gameplay analytics retention (see Website45sV3.Analytics). Recording can

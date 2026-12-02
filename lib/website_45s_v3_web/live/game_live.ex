@@ -18,6 +18,7 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Game.Rules
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
+  alias Website45sV3.Turnstile
   alias Website45sV3Web.Presence
   alias Website45sV3Web.SiteTracking
   alias Website45sV3Web.TableHelp
@@ -107,6 +108,8 @@ defmodule Website45sV3Web.GameLive do
   end
 
   defp seat(socket, game_id, user_id, game_state) do
+    replay_network = replay_network(socket, user_id)
+
     socket
     |> assign(
       game_id: game_id,
@@ -128,8 +131,13 @@ defmodule Website45sV3Web.GameLive do
       coach_ready: false,
       coach_timer: nil,
       # Session replay (see Website45sV3.Analytics). Only a connected socket
-      # can receive chunks; the replay row is opened on the first one.
-      record_replay: connected?(socket) and Analytics.record_replays?(),
+      # can receive chunks; the replay row is opened on the first one. A
+      # network that has used its recording budget for the day does not
+      # record (`RateLimiter.check_recording/2`).
+      record_replay:
+        connected?(socket) and Analytics.record_replays?() and
+          not RateLimiter.recording_spent?(replay_network),
+      replay_network: replay_network,
       replay: nil
     )
     |> assign_game_state(game_state)
@@ -726,6 +734,17 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
+  # Charged for what this page records: its address, or, when that cannot
+  # be known, its player (as the lobby does for its own limits).
+  defp replay_network(socket, user_id) do
+    if connected?(socket) do
+      Turnstile.client_ip(
+        get_connect_info(socket, :x_headers),
+        get_connect_info(socket, :peer_data)
+      ) || "session:#{user_id}"
+    end
+  end
+
   # Rejections that mean no later batch can succeed either.
   @replay_stoppers [
     :replay_too_large,
@@ -733,7 +752,8 @@ defmodule Website45sV3Web.GameLive do
     :replay_gone,
     :invalid_events,
     :too_many_replays,
-    :replay_budget_spent
+    :replay_budget_spent,
+    :network_budget_spent
   ]
 
   # Analytics must never take the table down: whatever goes wrong while
@@ -743,7 +763,10 @@ defmodule Website45sV3Web.GameLive do
     clicks = Analytics.clicks_from_client(params["clicks"], params["now"])
 
     with {:ok, replay} <- ensure_replay(socket, params),
-         {:ok, replay} <- Analytics.append_chunk(replay, seq, data, clicks) do
+         {:ok, replay} <-
+           Analytics.append_chunk(replay, seq, data, clicks,
+             network: socket.assigns.replay_network
+           ) do
       assign(socket, replay: replay)
     else
       {:error, reason} when reason in @replay_stoppers ->
@@ -779,14 +802,17 @@ defmodule Website45sV3Web.GameLive do
     do: {:error, :missing_initial_chunk}
 
   defp ensure_replay(socket, params) do
-    Analytics.start_replay(%{
-      game_name: socket.assigns.game_id,
-      player_id: socket.assigns.user_id,
-      display_name: socket.assigns.display_name,
-      device: params["device"],
-      viewport_w: params["w"],
-      viewport_h: params["h"]
-    })
+    Analytics.start_replay(
+      %{
+        game_name: socket.assigns.game_id,
+        player_id: socket.assigns.user_id,
+        display_name: socket.assigns.display_name,
+        device: params["device"],
+        viewport_w: params["w"],
+        viewport_h: params["h"]
+      },
+      network: socket.assigns.replay_network
+    )
   end
 
   # A bagged dealer's bid is 15 whatever the keys say.

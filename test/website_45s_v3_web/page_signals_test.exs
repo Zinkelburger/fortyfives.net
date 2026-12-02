@@ -231,6 +231,55 @@ defmodule Website45sV3Web.PageSignalsTest do
       assert [%SiteEvent{path: "/play"}] = events(~w(no_connect))
     end
 
+    test "one network's beacons stop at its budget for the day", %{conn: conn} do
+      limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, limits) end)
+
+      Application.put_env(
+        :website_45s_v3,
+        :security_rate_limits,
+        Keyword.put(limits, :site_events, max_network: 2)
+      )
+
+      params = %{"name" => "no_connect", "path" => "/play", "waited_ms" => "10000"}
+
+      # New cookies do not help: every browser here is on 127.0.0.1.
+      for _ <- 1..3, do: build_conn() |> visitor() |> beacon(params) |> response(204)
+      assert length(events(~w(no_connect))) == 2
+
+      conn
+      |> visitor()
+      |> Map.put(:remote_ip, {203, 0, 113, 9})
+      |> beacon(params)
+
+      assert length(events(~w(no_connect))) == 3
+    end
+
+    test "nothing more is kept once the site's events for the day are used up", %{conn: conn} do
+      import ExUnit.CaptureLog
+
+      previous = Application.get_env(:website_45s_v3, Website45sV3.Analytics, [])
+      on_exit(fn -> Application.put_env(:website_45s_v3, Website45sV3.Analytics, previous) end)
+
+      Application.put_env(
+        :website_45s_v3,
+        Website45sV3.Analytics,
+        Keyword.put(previous, :site_event_daily_rows, 0)
+      )
+
+      log =
+        capture_log(fn ->
+          conn
+          |> visitor()
+          |> beacon(%{"name" => "no_connect", "path" => "/play", "waited_ms" => "10000"})
+          |> response(204)
+        end)
+
+      assert events(~w(no_connect)) == []
+      # Said once a day; another test may already have said it today.
+      assert log == "" or log =~ "Site event budget for"
+    end
+
     test "what is not a signal of one of the site's pages is dropped", %{conn: conn} do
       conn = visitor(conn)
 

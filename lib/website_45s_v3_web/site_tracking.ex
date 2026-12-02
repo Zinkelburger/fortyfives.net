@@ -19,14 +19,23 @@ defmodule Website45sV3Web.SiteTracking do
   page (hidden, left, never connected) comes in through
   `Website45sV3Web.PageSignals`, which this hook also attaches.
 
+  The browser decides how many of these it sends, so what is stored is
+  limited: per network per UTC day (`RateLimiter.check_site_event/1`; the
+  context holds the client's address for that, and it is never stored) and
+  for the whole site per UTC day (`Analytics.take_site_event_slot/0`).
+  Past either, events are dropped and the pages carry on.
+
   Mount it with `on_mount: [{Website45sV3Web.SiteTracking, :default}]`
   after the hook that assigns `:user_id`.
   """
   require Logger
 
+  alias Website45sV3.Analytics
   alias Website45sV3.Analytics.SiteEvent
   alias Website45sV3.Analytics.UserAgent
   alias Website45sV3.Repo
+  alias Website45sV3.Security.RateLimiter
+  alias Website45sV3.Turnstile
 
   @crawler ~r/bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit/i
   @mobile ~r/Mobi|Android|iPhone|iPad/
@@ -91,6 +100,15 @@ defmodule Website45sV3Web.SiteTracking do
   def record(_context, _name, _attrs), do: :ok
 
   @doc """
+  Puts the client's address on a context from `visitor_context/4`, for the
+  per-network limit. Only the limiter sees it; it is never stored.
+  """
+  def put_client(%{} = context, client_ip) when is_binary(client_ip),
+    do: Map.put(context, :client, client_ip)
+
+  def put_client(context, _client_ip), do: context
+
+  @doc """
   The tracking context of a browser that is not on a socket (a beacon, see
   `Website45sV3Web.PageSignals`), for `record/3`: the visitor and player
   ids of its session, its user agent, and `"_vw"`, `"_vh"` and `"_ref"` as a
@@ -136,7 +154,14 @@ defmodule Website45sV3Web.SiteTracking do
          params = Phoenix.LiveView.get_connect_params(socket) || %{},
          %{} = context <-
            visitor_context(session["visitor_id"], session["user_id"], user_agent, params) do
-      Map.merge(context, %{arrival: arrival(params), last_route: nil})
+      context
+      |> Map.merge(%{arrival: arrival(params), last_route: nil})
+      |> put_client(
+        Turnstile.client_ip(
+          Phoenix.LiveView.get_connect_info(socket, :x_headers),
+          Phoenix.LiveView.get_connect_info(socket, :peer_data)
+        )
+      )
     else
       _ -> nil
     end
@@ -252,11 +277,21 @@ defmodule Website45sV3Web.SiteTracking do
   defp positive_int(_n), do: nil
 
   # Analytics must never take a page down: a failed write is logged and
-  # dropped.
+  # dropped. A client whose address is unknown is limited by its visitor id.
   defp insert(attrs) do
-    case %SiteEvent{} |> SiteEvent.changeset(attrs) |> Repo.insert() do
-      {:ok, _event} -> :ok
-      {:error, changeset} -> Logger.debug("site event dropped: #{inspect(changeset.errors)}")
+    {client, attrs} = Map.pop(attrs, :client)
+    client = client || (is_binary(attrs[:visitor_id]) && "visitor:" <> attrs.visitor_id)
+
+    with :ok <- RateLimiter.check_site_event(client),
+         :ok <- Analytics.take_site_event_slot(),
+         {:ok, _event} <- %SiteEvent{} |> SiteEvent.changeset(attrs) |> Repo.insert() do
+      :ok
+    else
+      {:error, %Ecto.Changeset{} = changeset} ->
+        Logger.debug("site event dropped: #{inspect(changeset.errors)}")
+
+      {:error, _limited} ->
+        :ok
     end
   rescue
     error in [DBConnection.ConnectionError, DBConnection.OwnershipError, Exqlite.Error] ->

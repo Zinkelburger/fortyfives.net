@@ -12,6 +12,7 @@ defmodule Website45sV3Web.PageSignalController do
   use Website45sV3Web, :controller
 
   alias Website45sV3.Security.RateLimiter
+  alias Website45sV3.Turnstile
   alias Website45sV3Web.PageSignals
   alias Website45sV3Web.SiteTracking
 
@@ -25,12 +26,13 @@ defmodule Website45sV3Web.PageSignalController do
   end
 
   defp context(conn, params) do
-    SiteTracking.visitor_context(
-      get_session(conn, :visitor_id),
+    get_session(conn, :visitor_id)
+    |> SiteTracking.visitor_context(
       get_session(conn, :user_id),
       conn |> get_req_header("user-agent") |> List.first(),
       %{"_vw" => integer(params["vw"]), "_vh" => integer(params["vh"]), "_ref" => params["ref"]}
     )
+    |> SiteTracking.put_client(Turnstile.client_ip(conn))
   end
 
   defp integer(value) when is_binary(value) do

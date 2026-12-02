@@ -246,4 +246,26 @@ defmodule Website45sV3.Security.RateLimiterTest do
       assert Enum.count(results, &(&1 == :ok)) == 5
     end
   end
+
+  describe "daily analytics budgets" do
+    test "site events are counted per network, an IPv6 /64 as one" do
+      put_limits(site_events: [max_network: 2])
+
+      assert :ok = RateLimiter.check_site_event("2001:db8::1")
+      assert :ok = RateLimiter.check_site_event("2001:db8::2")
+      assert {:error, :rate_limited} = RateLimiter.check_site_event("2001:db8::3")
+      assert :ok = RateLimiter.check_site_event("203.0.113.9")
+    end
+
+    test "recordings are charged in bytes" do
+      put_limits(recordings: [max_network_bytes: 1_000])
+
+      refute RateLimiter.recording_spent?("203.0.113.9")
+      assert :ok = RateLimiter.check_recording("203.0.113.9", 600)
+      refute RateLimiter.recording_spent?("203.0.113.9")
+      assert {:error, :rate_limited} = RateLimiter.check_recording("203.0.113.9", 600)
+      assert RateLimiter.recording_spent?("203.0.113.9")
+      refute RateLimiter.recording_spent?("203.0.113.10")
+    end
+  end
 end

@@ -25,8 +25,8 @@ defmodule Website45sV3.Analytics.Pruner do
 
   @impl true
   def init(opts) do
-    # This process owns the day's recording count.
-    Analytics.init_replay_intake()
+    # This process owns the day's recording and site event counts.
+    Analytics.init_intake()
 
     state = %{interval_ms: Keyword.get(opts, :interval_ms, @default_interval_ms)}
 

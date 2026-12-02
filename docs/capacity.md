@@ -34,8 +34,11 @@ that changes what a move or a page costs, and update the numbers here.
 | Open files in the app container | 65,536 in the repo's compose file; **1,024 on the host until the next `release.sh deploy --push-compose`** | `deploy/contabo/docker-compose.yml` | Every open page of the site is a socket. At 1,024 the app cannot accept connections or open files at all, games or not. |
 | nginx connections | 4 workers × 1,024; a proxied socket uses two | the nginx image's own `nginx.conf` | About 2,000 open pages. |
 | Recording taken in a day | 150 MB stored, per UTC day | `Analytics`, `:replay_daily_bytes` | Nothing more is recorded until 00:00 UTC; games play on. One warning in the log ("Recording budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
+| Recording one network takes in a day | 30 MB stored, per UTC day | `RateLimiter`, `recordings: max_network_bytes` | That network's seats stop recording and keep playing; its new pages do not record. Counted in memory per node; a restart starts it again. |
 | One recording | 2 MB stored, 10 MB decoded, 1 MB a batch, 5 recordings a seat at a table | `Analytics` (`@max_replay_bytes` and the lines by it) | That seat stops recording and keeps playing. |
 | All recordings | 2 GB stored, 60 days | `Analytics`, `:replay_max_bytes`, `:replay_days` | The oldest are deleted, when a recording starts and once a day. |
+| Site events in a day | 50,000, per UTC day | `Analytics`, `:site_event_daily_rows` | No more site events are kept until 00:00 UTC; pages and games carry on. One warning in the log ("Site event budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
+| Site events one network sends in a day | 10,000, per UTC day | `RateLimiter`, `site_events: max_network` | That network's events are dropped until 00:00 UTC. In memory per node. |
 | One websocket frame | 10 MB | `WebSockAdapter`'s default; the endpoint sets none | The socket is closed (1009). |
 | SQLite writes | about 200 synced commits a second on the host's disk | WAL, `synchronous: :full`, pool of 3 | Recording batches queue; a seat whose batch fails stops recording and keeps playing (`GameLive.store_replay_chunk/4`). |
 
@@ -63,6 +66,8 @@ IPv6 is grouped by /64.
 | Registrations | 5 an hour per network |
 | Emails | 20 an hour per network, 5 per address, 5 per account |
 | Seat moves | 100 per 10 minutes per player |
+| Site events | 10,000 a UTC day per network |
+| Recording | 30 MB stored a UTC day per network |
 
 These limit how fast one network can ask. How many seats one network holds
 at once is `NetworkSeats`' limit, in the table above.
@@ -234,6 +239,18 @@ the limits above, not tested:
   about 10 days before the first real one is deleted, and the log has
   said so since the first day. The database backups also hold deleted
   recordings for 14 days.
+- Since 2026-12-02 one network takes in at most 30 MB of recording a UTC
+  day (twice the whole site's busiest day so far; the busiest player's day
+  was 8 MB), so spending the site's 150 MB takes five networks. Before,
+  one network with 10 private tables an hour could store about 100 MB an
+  hour and stop recording for everyone in about 90 minutes.
+- Site events (page views, taps, beacons and the rest) were limited per
+  visitor only, and a visitor is a session cookie, so a script taking a
+  new cookie every 120 beacons could add rows without end and fill the
+  disk the database is on. Since 2026-12-02 one network keeps at most
+  10,000 a UTC day and the site 50,000 (the busiest day so far was 922;
+  the busiest visitor's day 379). A full day is about 10 MB; 365 days of
+  them, the retention, would be about 3.7 GB.
 - The day's budget is also what sheds recording under real load: 150 MB
   is about 1,000 recordings of average size, so on a day far busier than
   any so far recording stops and takes its share of the CPU (over a

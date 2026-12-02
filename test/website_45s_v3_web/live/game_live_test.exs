@@ -366,6 +366,39 @@ defmodule Website45sV3Web.GameLiveTest do
       assert Process.alive?(view.pid)
     end
 
+    test "a network past its recording budget for the day records no more", %{conn: conn} do
+      alias Website45sV3.Security.RateLimiter
+
+      limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
+
+      on_exit(fn ->
+        Application.put_env(:website_45s_v3, :security_rate_limits, limits)
+        RateLimiter.reset()
+      end)
+
+      RateLimiter.reset()
+
+      Application.put_env(
+        :website_45s_v3,
+        :security_rate_limits,
+        Keyword.put(limits, :recordings, max_network_bytes: 1)
+      )
+
+      user = unique("glt_user_")
+      {game_name, _pid} = start_game(user)
+      player = anon_conn(conn, user)
+      {:ok, view, html} = live(player, ~p"/game/#{game_name}")
+      assert html =~ ~s(data-record="true")
+
+      render_hook(view, "replay_chunk", replay_batch(0))
+      assert render(view) =~ ~s(data-record="false")
+      assert [%{chunk_count: 0}] = Analytics.list_replays(game_name: game_name)
+
+      # The next page from that network does not record at all.
+      {:ok, _view, html} = live(player, ~p"/game/#{game_name}")
+      assert html =~ ~s(data-record="false")
+    end
+
     test "a database failure ends the recording instead of crashing the table",
          %{conn: conn} do
       user = unique("glt_user_")

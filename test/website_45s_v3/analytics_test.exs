@@ -137,6 +137,41 @@ defmodule Website45sV3.AnalyticsTest do
       assert length(String.split(log, "Recording budget for")) <= 2
     end
 
+    test "one network's recording stops at its budget for the day, and another's goes on" do
+      alias Website45sV3.Security.RateLimiter
+
+      limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
+
+      on_exit(fn ->
+        Application.put_env(:website_45s_v3, :security_rate_limits, limits)
+        RateLimiter.reset()
+      end)
+
+      RateLimiter.reset()
+      net = [network: "203.0.113.9"]
+
+      {:ok, replay} = Analytics.append_chunk(start_replay!(), 0, @batch, [], net)
+
+      # Room for exactly one more batch of this size from that network.
+      Application.put_env(
+        :website_45s_v3,
+        :security_rate_limits,
+        Keyword.put(limits, :recordings, max_network_bytes: 2 * replay.bytes)
+      )
+
+      {:ok, replay} = Analytics.append_chunk(replay, 1, @batch, [], net)
+      assert {:error, :network_budget_spent} = Analytics.append_chunk(replay, 2, @batch, [], net)
+      assert Analytics.get_replay!(replay.id).chunk_count == 2
+
+      assert {:error, :network_budget_spent} =
+               Analytics.start_replay(%{game_name: "G2", player_id: "p9"}, net)
+
+      # Another network is not held to it.
+      other = [network: "198.51.100.7"]
+      {:ok, theirs} = Analytics.start_replay(%{game_name: "G2", player_id: "p2"}, other)
+      assert {:ok, _} = Analytics.append_chunk(theirs, 0, @batch, [], other)
+    end
+
     test "click rows count toward the stored size" do
       replay = start_replay!()
       {:ok, without} = Analytics.append_chunk(replay, 0, @batch)

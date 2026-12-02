@@ -22,6 +22,12 @@ defmodule Website45sV3.Analytics do
       summary row is kept forever (default 365)
     * `:site_event_days` - delete site events (page views, queue actions)
       older than this (default 365)
+    * `:site_event_daily_rows` - stop recording site events for the rest of
+      the UTC day once this many have been stored in it (default 50,000)
+
+  One network's share of each day is limited as well
+  (`Website45sV3.Security.RateLimiter.check_recording/2` and
+  `check_site_event/1`), so that one network alone cannot use up a day.
 
   `Website45sV3.Analytics.Pruner` applies these once a day.
   """
@@ -36,6 +42,7 @@ defmodule Website45sV3.Analytics do
   alias Website45sV3.Analytics.SiteEvent
   alias Website45sV3.Game.GameLog
   alias Website45sV3.Repo
+  alias Website45sV3.Security.RateLimiter
 
   # Caps on what one browser may send, to keep a misbehaving (or hostile)
   # client from filling the disk or the admin's memory: one batch, one whole
@@ -73,10 +80,14 @@ defmodule Website45sV3.Analytics do
     # Ten times the busiest day so far (15 MB, 2026-11-30).
     replay_daily_bytes: 150_000_000,
     game_events_days: 365,
-    site_event_days: 365
+    site_event_days: 365,
+    # About fifty times the busiest day so far (922, 2026-11-19). At about
+    # 200 bytes a row with its indexes, a full day is 10 MB.
+    site_event_daily_rows: 50_000
   ]
 
-  # Bytes of recording stored so far, by UTC day (see `replay_intake_today/0`).
+  # Bytes of recording and site events stored so far, by UTC day (see
+  # `replay_intake_today/0` and `take_site_event_slot/0`).
   @intake __MODULE__.Intake
 
   def config(key) do
@@ -103,16 +114,24 @@ defmodule Website45sV3.Analytics do
   # node, and starts from what the database holds for today.
 
   @doc """
-  Creates the day's intake count. Called by `Website45sV3.Analytics.Pruner`,
-  which owns the table.
+  Creates the day's intake counts (recording bytes and site events).
+  Called by `Website45sV3.Analytics.Pruner`, which owns the table.
   """
-  def init_replay_intake do
+  def init_intake do
     if :ets.whereis(@intake) == :undefined do
       :ets.new(@intake, [:named_table, :public, write_concurrency: true])
       :ets.insert(@intake, {{:bytes, Date.utc_today()}, stored_today()})
+      :ets.insert(@intake, {{:site_events, Date.utc_today()}, site_events_today()})
     end
 
     :ok
+  end
+
+  defp site_events_today do
+    midnight = DateTime.new!(Date.utc_today(), ~T[00:00:00], "Etc/UTC")
+    Repo.aggregate(from(e in SiteEvent, where: e.inserted_at >= ^midnight), :count)
+  rescue
+    _error -> 0
   end
 
   defp stored_today do
@@ -169,6 +188,45 @@ defmodule Website45sV3.Analytics do
     ArgumentError -> false
   end
 
+  ## The day's site events
+  #
+  # Site events come from the browser, and every per-visitor limit can be
+  # dodged with a new session cookie. The per-network limit
+  # (`RateLimiter.check_site_event/1`) stops one network; this stops many
+  # from growing the table without end. Past it nothing more is recorded
+  # until midnight UTC; the pages and games carry on.
+
+  @doc """
+  Takes one of the day's `:site_event_daily_rows` slots for a site event
+  about to be stored: `:ok`, or `{:error, :site_event_budget_spent}` once
+  the day's are gone (logged once a day).
+  """
+  def take_site_event_slot do
+    today = Date.utc_today()
+    key = {:site_events, today}
+    count = :ets.update_counter(@intake, key, 1, {key, 0})
+    limit = config(:site_event_daily_rows)
+
+    cond do
+      count <= limit ->
+        :ok
+
+      warn_once?({:warned_site_events, today}) ->
+        Logger.warning(
+          "Site event budget for #{today} spent (limit #{limit}): " <>
+            "no more site events are recorded until 00:00 UTC"
+        )
+
+        {:error, :site_event_budget_spent}
+
+      true ->
+        {:error, :site_event_budget_spent}
+    end
+  rescue
+    # No table: a script running without the application.
+    ArgumentError -> :ok
+  end
+
   ## Recording
 
   @doc """
@@ -177,12 +235,15 @@ defmodule Website45sV3.Analytics do
   Refused with `{:error, :too_many_replays}` once the seat has opened
   `#{@max_replays_per_seat}` recordings at that table, so reconnecting in a
   loop cannot mint fresh per-recording budgets, and with
-  `{:error, :replay_budget_spent}` once the day's recording budget is spent.
+  `{:error, :replay_budget_spent}` once the day's recording budget is spent,
+  or `{:error, :network_budget_spent}` once the day's budget of the
+  `network:` option (the client's address; see `append_chunk/5`) is.
   When total replay storage is already over the cap, the oldest recordings
   are deleted first rather than waiting for the daily pruner.
   """
-  def start_replay(attrs) do
+  def start_replay(attrs, opts \\ []) do
     changeset = Replay.changeset(%Replay{}, attrs)
+    network = opts[:network]
 
     cond do
       not changeset.valid? ->
@@ -190,6 +251,9 @@ defmodule Website45sV3.Analytics do
 
       replay_budget_spent?() ->
         replay_budget_refusal()
+
+      network && RateLimiter.recording_spent?(network) ->
+        {:error, :network_budget_spent}
 
       seat_replay_count(changeset) >= @max_replays_per_seat ->
         {:error, :too_many_replays}
@@ -269,11 +333,16 @@ defmodule Website45sV3.Analytics do
   Batches beyond the size caps, replayed sequence numbers, batches for a
   replay that has since been pruned and batches after the day's recording
   budget is spent are refused with `{:error, reason}`.
+
+  With `network:` (the client's address, or an opaque key for a client
+  whose address is unknown), the stored bytes are also charged to that
+  network's budget for the day, and a batch past it is refused with
+  `{:error, :network_budget_spent}`.
   Never raises for a well-formed call; the game view relies on that.
   """
-  def append_chunk(replay, seq, json, clicks \\ [])
+  def append_chunk(replay, seq, json, clicks \\ [], opts \\ [])
 
-  def append_chunk(%Replay{} = replay, seq, json, clicks)
+  def append_chunk(%Replay{} = replay, seq, json, clicks, opts)
       when is_integer(seq) and seq >= 0 and is_binary(json) and is_list(clicks) do
     cond do
       byte_size(json) > @max_chunk_bytes ->
@@ -289,21 +358,26 @@ defmodule Website45sV3.Analytics do
         {:error, :invalid_events}
 
       true ->
-        store_chunk(replay, seq, json, clicks)
+        store_chunk(replay, seq, json, clicks, opts[:network])
     end
   end
 
-  def append_chunk(_replay, _seq, _json, _clicks), do: {:error, :invalid}
+  def append_chunk(_replay, _seq, _json, _clicks, _opts), do: {:error, :invalid}
 
-  defp store_chunk(replay, seq, json, clicks) do
+  defp store_chunk(replay, seq, json, clicks, network) do
     data = :zlib.gzip(json)
     stored = byte_size(data) + clicks_bytes(clicks)
 
-    if replay.bytes + stored > @max_replay_bytes do
-      {:error, :replay_too_large}
-    else
-      Repo.transaction(fn -> insert_chunk(replay, seq, json, data, stored, clicks) end)
-      |> counted(stored)
+    cond do
+      replay.bytes + stored > @max_replay_bytes ->
+        {:error, :replay_too_large}
+
+      network && RateLimiter.check_recording(network, stored) != :ok ->
+        {:error, :network_budget_spent}
+
+      true ->
+        Repo.transaction(fn -> insert_chunk(replay, seq, json, data, stored, clicks) end)
+        |> counted(stored)
     end
   end
 

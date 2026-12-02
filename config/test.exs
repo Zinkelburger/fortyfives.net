@@ -65,4 +65,8 @@ config :website_45s_v3, :pause_double_tap_ms, 0
 
 # The suite adds far more bots from loopback than one visitor could; the
 # per-network bot budget has its own tests in rate_limiter_test.exs.
-config :website_45s_v3, :security_rate_limits, bots: [max_ip: 100_000]
+# The same for site events: every LiveView test is one loopback network. The
+# per-network budgets have their own tests.
+config :website_45s_v3, :security_rate_limits,
+  bots: [max_ip: 100_000],
+  site_events: [max_network: 1_000_000]

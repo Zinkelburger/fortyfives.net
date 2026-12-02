@@ -31,6 +31,13 @@ defmodule Website45sV3.Security.RateLimiter do
   @default_seats [window_ms: 10 * 60 * 1000, max_player: 100]
   @default_signals [window_ms: 10 * 60 * 1000, max_visitor: 120]
   @default_page_signals [window_ms: 10 * 60 * 1000, max_visitor: 600]
+  # Daily budgets. A window of a day starts at 00:00 UTC (the windows are
+  # counted from the Unix epoch). The busiest day so far (2026-12-02) was
+  # 922 site events and 15 MB of recording for the whole site; the busiest
+  # visitor's day 379 events, the busiest player's 8 MB.
+  @day_ms 24 * 60 * 60 * 1000
+  @default_site_events [window_ms: @day_ms, max_network: 10_000]
+  @default_recordings [window_ms: @day_ms, max_network_bytes: 30_000_000]
 
   @defaults [
     login: @default_login,
@@ -41,7 +48,9 @@ defmodule Website45sV3.Security.RateLimiter do
     username: @default_username,
     seats: @default_seats,
     signals: @default_signals,
-    page_signals: @default_page_signals
+    page_signals: @default_page_signals,
+    site_events: @default_site_events,
+    recordings: @default_recordings
   ]
 
   @sweep_interval_ms 5 * 60 * 1000
@@ -229,6 +238,50 @@ defmodule Website45sV3.Security.RateLimiter do
     )
   end
 
+  ## Analytics a network may store in a day
+
+  @doc """
+  Records one site event (`Website45sV3Web.SiteTracking`) from `client`, a
+  client address or an opaque key, and refuses it once the network's budget
+  for the UTC day is spent. Every per-visitor limit can be dodged by getting
+  a new session cookie; this one cannot, so no one network can fill the
+  table or use up the site's daily cap (`Website45sV3.Analytics`) alone.
+  """
+  def check_site_event(client) do
+    config = limits(:site_events)
+    hit([{{:site_events_network, network_key(client)}, config[:max_network]}], config[:window_ms])
+  end
+
+  @doc """
+  Charges `bytes` of stored recording to `client`'s network and refuses
+  once the network's budget for the UTC day is spent, so no one network
+  can use up the site's daily recording budget alone.
+  """
+  def check_recording(client, bytes) when is_integer(bytes) and bytes >= 0 do
+    config = limits(:recordings)
+
+    hit(
+      [{{:recording_network, network_key(client)}, config[:max_network_bytes]}],
+      config[:window_ms],
+      bytes
+    )
+  end
+
+  @doc """
+  Whether `client`'s network has spent its recording budget for the UTC
+  day, without charging anything. A page from such a network does not
+  record at all.
+  """
+  def recording_spent?(client) do
+    config = limits(:recordings)
+
+    exhausted?(
+      {:recording_network, network_key(client)},
+      config[:max_network_bytes],
+      config[:window_ms]
+    )
+  end
+
   @doc false
   def reset do
     GenServer.call(__MODULE__, :reset)
@@ -275,13 +328,13 @@ defmodule Website45sV3.Security.RateLimiter do
 
   ## Internals
 
-  # Consumes one slot against every key and refuses when any of them is over
-  # budget. A key we could not build (an IP we could not determine, a blank
+  # Consumes `amount` (one slot, or bytes) against every key and refuses when
+  # any of them is over budget. A key we could not build (an IP we could not determine, a blank
   # identifier) is dropped, so the remaining dimensions still apply — an
   # unknown client sending password resets is still capped per destination
   # address. Only when *nothing* is left to charge does this fail closed.
   # Callers that would rather admit unknown clients check for nil themselves.
-  defp hit(keys, window_ms) when is_integer(window_ms) and window_ms > 0 do
+  defp hit(keys, window_ms, amount \\ 1) when is_integer(window_ms) and window_ms > 0 do
     case valid_keys(keys) do
       [] ->
         {:error, :rate_limited}
@@ -297,7 +350,7 @@ defmodule Website45sV3.Security.RateLimiter do
               :ets.update_counter(
                 @table,
                 {key, bucket},
-                {2, 1},
+                {2, amount},
                 {{key, bucket}, 0, expires_at}
               )
 

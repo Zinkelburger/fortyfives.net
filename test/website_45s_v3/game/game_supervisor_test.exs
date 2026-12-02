@@ -3,6 +3,7 @@ defmodule Website45sV3.Game.GameSupervisorTest do
   use ExUnit.Case, async: false
 
   alias Website45sV3.Game.ActiveGames
+  alias Website45sV3.Game.BotSupervisor
   alias Website45sV3.Game.GameSupervisor
 
   test "start_game refuses new games at the concurrent-game cap" do
@@ -40,6 +41,6 @@ defmodule Website45sV3.Game.GameSupervisorTest do
   end
 
   test "the bot pool has room for three bots at every game" do
-    assert Website45sV3.Game.BotSupervisor.max_bots() >= 3 * GameSupervisor.max_games()
+    assert BotSupervisor.max_bots() >= 3 * GameSupervisor.max_games()
   end
 end

@@ -1988,11 +1988,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert GameController.unpause(game_name, user) == :ok
 
       # Every seat the server has is taken.
-      Application.put_env(
-        :website_45s_v3,
-        :max_seated_players,
-        Website45sV3.Game.ActiveGames.seated_count()
-      )
+      Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
 
       on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
 

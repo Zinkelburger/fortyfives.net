@@ -302,13 +302,17 @@ defmodule Website45sV3.Analytics do
     if replay.bytes + stored > @max_replay_bytes do
       {:error, :replay_too_large}
     else
-      with {:ok, replay} <-
-             Repo.transaction(fn -> insert_chunk(replay, seq, json, data, stored, clicks) end) do
-        count_replay_intake(stored)
-        {:ok, replay}
-      end
+      Repo.transaction(fn -> insert_chunk(replay, seq, json, data, stored, clicks) end)
+      |> counted(stored)
     end
   end
+
+  defp counted({:ok, _replay} = stored, bytes) do
+    count_replay_intake(bytes)
+    stored
+  end
+
+  defp counted(error, _bytes), do: error
 
   defp rrweb_events?(json) do
     case Jason.decode(json) do

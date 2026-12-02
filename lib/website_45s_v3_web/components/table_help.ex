@@ -198,7 +198,7 @@ defmodule Website45sV3Web.TableHelp do
         solo: solo,
         pausable: solo or assigns.game[:can_pause] == true,
         turn: duration(turn_ms(solo)),
-        pause: duration(GameController.timing(:pause_timeout)),
+        pause: duration(GameController.pause_limit()),
         link: assigns.game[:table_id] != nil
       )
 

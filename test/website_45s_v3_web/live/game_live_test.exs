@@ -1975,6 +1975,38 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ ~r/id="player-hand"[^>]*data-locked="true"/
     end
 
+    test "a pause cut short by a busy server says so over Resume game", %{conn: conn} do
+      user = unique("pause_user_")
+      {game_name, pid} = start_solo_game(user)
+      drive_to_discard(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      # A quiet server: the full pause, nothing said.
+      assert GameController.pause(game_name, user) == :ok
+      assert has_element?(view, "#resume-game-button")
+      assert view |> element("#pause-note") |> render() =~ ~r/>\s*<\/p>/
+      assert GameController.unpause(game_name, user) == :ok
+
+      # Every seat the server has is taken.
+      Application.put_env(
+        :website_45s_v3,
+        :max_seated_players,
+        Website45sV3.Game.ActiveGames.seated_count()
+      )
+
+      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
+
+      assert GameController.pause(game_name, user) == :ok
+
+      assert has_element?(
+               view,
+               "#pause-note",
+               "Due to demand, pauses are limited to 5 minutes."
+             )
+
+      assert view |> element("#pause-clock") |> render() =~ ~r/[45]:\d\d/
+    end
+
     test "a pause on the hand's results holds their countdown; the win is celebrated once",
          %{conn: conn} do
       user = unique("pause_user_")

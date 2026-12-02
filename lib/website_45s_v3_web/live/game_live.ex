@@ -163,7 +163,8 @@ defmodule Website45sV3Web.GameLive do
       can_pause: game_state[:can_pause] == true,
       can_redeal: game_state[:can_redeal] == true,
       idle_paused: game_state[:idle_paused] == true,
-      pause_ms_left: pause_ms_left(game_state)
+      pause_ms_left: pause_ms_left(game_state),
+      pause_limit: game_state[:pause_limit]
     )
     |> forget_stale_bid()
     |> sync_coach()
@@ -195,6 +196,13 @@ defmodule Website45sV3Web.GameLive do
     do: max(deadline - System.system_time(:millisecond), 0)
 
   defp turn_ms_left(_state), do: nil
+
+  # Said over Resume game when the server being busy has cut the pause
+  # short (`GameController.pause_limit/0`).
+  defp pause_note(%{pause_limit: ms}) when is_integer(ms),
+    do: "Due to demand, pauses are limited to #{div(ms, 60_000)} minutes."
+
+  defp pause_note(_assigns), do: ""
 
   # Time left before a paused game ends, for the clock beside "Paused".
   defp pause_ms_left(%{paused: true, pause_deadline: deadline}) when is_integer(deadline),
@@ -1914,7 +1922,7 @@ defmodule Website45sV3Web.GameLive do
           >Resume playing</button>
         </div>
       <% @paused and @can_pause -> %>
-        <p class="selection-summary"></p>
+        <p id="pause-note" class="selection-summary">{pause_note(assigns)}</p>
         <div class="hand-actions">
           <button
             type="button"

@@ -4732,7 +4732,9 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .review-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 4px; }
 .review-accuracy { font-size: 1.5rem; line-height: 1.2; color: #f0f7fc; font-variant-numeric: tabular-nums; }
 .review-unit { margin-right: auto; font-size: .8125rem; color: var(--muted); }
-.review-count { font-weight: 700; color: var(--judge); font-variant-numeric: tabular-nums; }
+.review-count { min-height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font-weight: 700; color: var(--judge); font-variant-numeric: tabular-nums; cursor: pointer; }
+.review-count:hover:not(:disabled) { background: #16374e; }
+.review-count:disabled { opacity: .45; cursor: default; }
 .review-count .move-glyph { margin-right: 3px; }
 
 .eval-graph { display: block; width: 100%; height: auto; }
@@ -4740,11 +4742,14 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .graph-sep { stroke: #1f4057; stroke-width: 1; stroke-dasharray: 2 3; }
 .graph-label { fill: var(--muted); font-size: 9px; font-family: inherit; }
 .graph-area { fill: #81cbf82b; }
+.graph-area.graph-up { fill: #d2e8f933; }
+.graph-area.graph-down { fill: #02101a99; }
 .graph-line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
 .graph-cursor { stroke: var(--won); stroke-width: 1.2; }
+.graph-cursor-off { stroke-dasharray: 3 3; }
 .graph-dot { fill: var(--judge); stroke: var(--panel); stroke-width: 1; }
 .graph-hit { fill: transparent; cursor: pointer; }
-.graph-hit:hover { fill: #81cbf833; }
+.graph-hit:hover { fill: #81cbf81f; }
 
 /* Moves: a column per seat, a row per bid round, keep and trick. */
 .rail-moves { padding: 0; }
@@ -4762,7 +4767,45 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .move-cell .move-glyph { font-size: .75rem; }
 .move-count { color: var(--muted); }
 .move-grid tbody:last-child tr:last-child td { padding-bottom: 6px; }
+.move-cell.judge-inaccuracy, .move-cell.judge-mistake, .move-cell.judge-blunder { color: var(--judge); }
+.move-cell, .move-inline, .fork-move { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 @media (pointer: coarse) { .move-cell { min-height: 40px; } }
+
+/* Under a row of the game: the best move after a slip, and the variations. */
+.move-interrupt td { padding: 2px 0 4px !important; background: #08202f; border-block: 1px solid var(--line) !important; }
+.move-comment { margin: 4px 12px 2px; padding-left: 8px; border-left: 2px solid var(--judge); font-size: .8125rem; color: var(--judge); }
+.move-comment .pts { margin-left: 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.move-best { padding: 1px 4px; border: 0; border-radius: 4px; background: #16374e; color: #f0f7fc; font-weight: 700; cursor: pointer; }
+.move-best:hover { background: #1d4a6c; }
+.move-lines { margin: 2px 8px 2px 18px; }
+.move-line { position: relative; padding: 1px 0 1px 10px; line-height: 1.9; font-size: .8125rem; }
+/* A line to the left of each variation, and a tick to its first move. */
+.move-line::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid #81cbf833; }
+.move-line:last-child::before { bottom: auto; height: 1em; }
+.move-line::after { content: ""; position: absolute; left: 0; top: 1em; width: 7px; border-top: 2px solid #81cbf833; }
+.move-index { margin: 0 3px 0 4px; color: var(--muted); font-size: .75rem; }
+.move-index:first-child { margin-left: 0; }
+.move-inline { display: inline; padding: 1px 3px; border: 0; border-radius: 4px; background: transparent; color: #d2e8f9; font-size: inherit; line-height: inherit; cursor: pointer; white-space: nowrap; }
+.move-inline:hover { background: #16374e; }
+.move-inline.move-current { background: #1d4a6c; box-shadow: inset 0 0 0 1px var(--accent); }
+.move-inline.judge-inaccuracy, .move-inline.judge-mistake, .move-inline.judge-blunder { color: var(--judge); }
+.move-seat { margin-right: 3px; font-size: .6875rem; font-weight: 400; color: #7f9fb4; }
+.move-hand-mark { color: var(--muted); font-weight: 700; }
+.move-paren { font-size: .75rem; opacity: .85; }
+.move-paren::before { content: "("; color: var(--muted); }
+.move-paren::after { content: ")"; color: var(--muted); }
+
+/* The moves that go on from the board's position; → follows the marked one. */
+.move-fork { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; border-top: 1px solid var(--line); }
+.fork-move { flex: 1 1 40%; min-height: 36px; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: #81cbf81a; color: #d2e8f9; font-size: .875rem; cursor: pointer; }
+.fork-move:hover { background: #81cbf833; }
+.fork-move.fork-selected { border-color: var(--accent); background: #81cbf833; }
+
+.move-menu { position: fixed; z-index: 30; display: grid; min-width: 190px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: #0f2f45; box-shadow: 0 10px 28px #0009; }
+.move-menu-title { margin: 0; padding: 6px 10px 6px; border-bottom: 1px solid var(--line); font-size: .8125rem; font-weight: 700; color: var(--muted); }
+.move-menu button { min-height: 40px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #d2e8f9; text-align: left; cursor: pointer; }
+.move-menu button:hover, .move-menu button:focus-visible { background: #1b3d54; }
+.move-menu .move-menu-delete { color: #ff9a9a; }
 
 .hands-list { display: grid; gap: 4px; margin: 0; }
 .hands-list > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; align-items: baseline; }

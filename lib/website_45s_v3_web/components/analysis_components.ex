@@ -16,6 +16,7 @@ defmodule Website45sV3Web.AnalysisComponents do
   alias Website45sV3.Analysis.Advisor
   alias Website45sV3.Analysis.Cards
   alias Website45sV3.Analysis.Engine
+  alias Website45sV3.Analysis.Tree
   alias Website45sV3.Analysis.Variant
   alias Website45sV3.Game.Card
   alias Website45sV3Web.RulesComponents
@@ -104,7 +105,12 @@ defmodule Website45sV3Web.AnalysisComponents do
 
   def board(assigns) do
     ~H"""
-    <div id="analysis" class={["board", @hints && "board-hints"]} phx-hook="AnalysisKeys">
+    <div
+      id="analysis"
+      class={["board", @hints && "board-hints"]}
+      phx-hook="AnalysisKeys"
+      data-switch-lines={to_string(@switch_lines)}
+    >
       <div id="analysis-net" phx-hook="AnalysisNet" data-weights={@weights_url} hidden></div>
       <div
         id="game-container"
@@ -435,15 +441,12 @@ defmodule Website45sV3Web.AnalysisComponents do
   def points_meaning(%{teams: true}), do: "points this hand, you minus them"
   def points_meaning(_), do: "points this hand, you minus the others' average"
 
-  # Your most recent judged decision before this position.
-  defp last_judgment(%{judgments: judgments, cursor: cursor}) do
-    judgments
-    |> Enum.filter(fn {i, _} -> i < cursor end)
-    |> Enum.max_by(&elem(&1, 0), fn -> nil end)
-    |> case do
-      nil -> nil
-      {_, j} -> j
-    end
+  # Your most recent judged decision on the way to this position.
+  defp last_judgment(%{judgments: judgments, line: line, cursor: cursor}) do
+    line
+    |> Enum.take(cursor)
+    |> Enum.reverse()
+    |> Enum.find_value(&judgments[&1])
   end
 
   def action_label({:bid, _, bid}, _state), do: bid_label(bid)
@@ -992,20 +995,40 @@ defmodule Website45sV3Web.AnalysisComponents do
   ## the menu.
 
   def rail(assigns) do
-    mine =
-      assigns.judgments
-      |> Enum.filter(fn {i, _} -> match?({_, 0, _}, Enum.at(assigns.actions, i)) end)
-      |> Enum.sort()
+    tree = assigns.tree
+    main = Tree.mainline(tree)
+    here = Website45sV3Web.AnalysisLive.current(assigns)
 
-    assigns = assign(assigns, mine: mine)
+    mine =
+      for id <- main,
+          j = assigns.judgments[id],
+          match?({_, 0, _}, Tree.action(tree, id)),
+          do: {id, j}
+
+    assigns =
+      assign(assigns,
+        mine: mine,
+        main: main,
+        here: here,
+        on_main: Tree.mainline?(tree, here)
+      )
 
     ~H"""
     <aside class="board-rail" aria-label="Analysis">
       <.choices {assigns} />
-      <.review :if={@finished and @mine != []} mine={@mine} actions={@actions} cursor={@cursor} />
+      <.review
+        :if={@finished and @mine != []}
+        mine={@mine}
+        main={@main}
+        tree={@tree}
+        here={@here}
+        on_main={@on_main}
+      />
       <.move_list {assigns} />
+      <.fork {assigns} />
       <.hands_card :if={@reveal} state={@state} />
       <.nav_bar {assigns} />
+      <.move_menu :if={@menu} menu={@menu} tree={@tree} setup={@setup} />
     </aside>
     """
   end
@@ -1014,7 +1037,7 @@ defmodule Website45sV3Web.AnalysisComponents do
     ~H"""
     <div class="rail-nav-wrap">
       <button
-        :if={@mainline}
+        :if={not @on_main}
         type="button"
         class="rail-mainline"
         phx-click="back_to_game"
@@ -1142,10 +1165,13 @@ defmodule Website45sV3Web.AnalysisComponents do
   defp choices_empty_text(a), do: "#{seat_name(a.state.variant, a.focus)} to move"
 
   attr :mine, :list, required: true
-  attr :actions, :list, required: true
-  attr :cursor, :integer, required: true
+  attr :main, :list, required: true
+  attr :tree, :any, required: true
+  attr :here, :integer, required: true
+  attr :on_main, :boolean, required: true
 
-  # After the game: your accuracy, the count of each kind of slip, and the graph.
+  # After the game: your accuracy, the count of each kind of slip (a tap goes
+  # to the next one), and the graph.
   defp review(assigns) do
     judged = Enum.map(assigns.mine, &elem(&1, 1))
     counts = Enum.frequencies_by(judged, & &1.class)
@@ -1153,17 +1179,21 @@ defmodule Website45sV3Web.AnalysisComponents do
 
     ~H"""
     <section class="rail-sec rail-review" aria-label="Your play">
-      <p class="review-line">
+      <div class="review-line">
         <strong class="review-accuracy">{@accuracy}%</strong>
         <span class="review-unit">accuracy</span>
-        <span
+        <button
           :for={class <- [:inaccuracy, :mistake, :blunder]}
+          type="button"
           class={["review-count", "judge-#{class}"]}
           title={class_name(class)}
           aria-label={"#{Map.get(@counts, class, 0)} #{class_name(class)}"}
-        ><span class="move-glyph">{glyph(class)}</span>{Map.get(@counts, class, 0)}</span>
-      </p>
-      <.graph mine={@mine} actions={@actions} cursor={@cursor} />
+          disabled={Map.get(@counts, class, 0) == 0}
+          phx-click="next_judged"
+          phx-value-class={class}
+        ><span class="move-glyph">{glyph(class)}</span>{Map.get(@counts, class, 0)}</button>
+      </div>
+      <.graph mine={@mine} main={@main} tree={@tree} here={@here} on_main={@on_main} />
     </section>
     """
   end
@@ -1174,25 +1204,36 @@ defmodule Website45sV3Web.AnalysisComponents do
   ## The graph: your expected points after each decision, mistakes marked
 
   attr :mine, :list, required: true
-  attr :actions, :list, required: true
-  attr :cursor, :integer, required: true
+  attr :main, :list, required: true
+  attr :tree, :any, required: true
+  attr :here, :integer, required: true
+  attr :on_main, :boolean, required: true
 
   defp graph(assigns) do
-    hands = hand_numbers(assigns.actions)
-    points = assigns.mine
-    n = length(points)
-    w = 320
-    h = 120
+    %{mine: mine, main: main, tree: tree, here: here} = assigns
+    hands = hand_numbers(tree, main)
+    place = main |> Enum.with_index() |> Map.new()
+    n = length(mine)
+    w = 360
+    h = 132
     mid = h / 2
     scale = (h / 2 - 8) / 30
-    x = fn k -> if n <= 1, do: w / 2, else: 8 + k * (w - 16) / (n - 1) end
+    x = fn k -> if n <= 1, do: w / 2, else: 10 + k * (w - 20) / (n - 1) end
     y = fn p -> mid - max(min(p, 30), -30) * scale end
 
     pts =
-      points
+      mine
       |> Enum.with_index()
-      |> Enum.map(fn {{i, j}, k} ->
-        %{i: i, x: x.(k), y: y.(j.chosen.points), j: j, hand: Enum.at(hands, i)}
+      |> Enum.map(fn {{id, j}, k} ->
+        %{
+          id: id,
+          before: Tree.parent(tree, id),
+          at: Map.get(place, Tree.parent(tree, id), -1),
+          x: x.(k),
+          y: y.(j.chosen.points),
+          j: j,
+          hand: hands[id]
+        }
       end)
 
     seps =
@@ -1208,7 +1249,14 @@ defmodule Website45sV3Web.AnalysisComponents do
         do: "",
         else: "#{fmt(hd(pts).x)},#{mid} #{line} #{fmt(List.last(pts).x)},#{mid}"
 
-    current = pts |> Enum.filter(&(&1.i < assigns.cursor)) |> List.last()
+    # The board's place in the game as played (off it, where its line left);
+    # a point is the decision it marks, so it is current from the position
+    # before it.
+    from =
+      Enum.find(Enum.reverse([Tree.root() | Tree.path(tree, here)]), &Map.has_key?(place, &1))
+
+    at = Map.get(place, from, -1)
+    current = pts |> Enum.filter(&(&1.at <= at)) |> List.last()
 
     assigns =
       assign(assigns,
@@ -1230,9 +1278,15 @@ defmodule Website45sV3Web.AnalysisComponents do
       role="img"
       aria-label="Expected points after each of your decisions"
     >
+      <defs>
+        <clipPath id="graph-above"><rect x="0" y="0" width={@w} height={@mid} /></clipPath>
+        <clipPath id="graph-below"><rect x="0" y={@mid} width={@w} height={@mid} /></clipPath>
+      </defs>
+      <polygon points={@area} class="graph-area graph-up" clip-path="url(#graph-above)" />
+      <polygon points={@area} class="graph-area graph-down" clip-path="url(#graph-below)" />
       <line x1="0" x2={@w} y1={@mid} y2={@mid} class="graph-zero" />
-      <text x="2" y="9" class="graph-label">+30</text>
-      <text x="2" y={@h - 2} class="graph-label">−30</text>
+      <text x="3" y="10" class="graph-label">+30</text>
+      <text x="3" y={@h - 3} class="graph-label">−30</text>
       <g :for={sep <- @seps}>
         <line x1={fmt(sep.x)} x2={fmt(sep.x)} y1="0" y2={@h} class="graph-sep" />
         <text
@@ -1244,7 +1298,6 @@ defmodule Website45sV3Web.AnalysisComponents do
           H{sep.hand}
         </text>
       </g>
-      <polygon points={@area} class="graph-area" />
       <polyline points={@line} class="graph-line" />
       <line
         :if={@current}
@@ -1252,7 +1305,7 @@ defmodule Website45sV3Web.AnalysisComponents do
         x2={fmt(@current.x)}
         y1="0"
         y2={@h}
-        class="graph-cursor"
+        class={["graph-cursor", not @on_main && "graph-cursor-off"]}
       />
       <g :for={p <- @pts}>
         <circle
@@ -1262,16 +1315,17 @@ defmodule Website45sV3Web.AnalysisComponents do
           r="4"
           class={"graph-dot judge-#{p.j.class}"}
         />
-        <circle
-          cx={fmt(p.x)}
-          cy={fmt(p.y)}
-          r="9"
+        <rect
+          x={fmt(p.x - 6)}
+          y="0"
+          width="12"
+          height={@h}
           class="graph-hit"
-          phx-click="nav"
-          phx-value-to={p.i}
+          phx-click="node"
+          phx-value-id={p.before}
         >
           <title>Hand {p.hand}: {class_name(p.j.class)} {points(p.j.chosen.points)}</title>
-        </circle>
+        </rect>
       </g>
     </svg>
     """
@@ -1279,25 +1333,29 @@ defmodule Website45sV3Web.AnalysisComponents do
 
   defp fmt(x), do: :erlang.float_to_binary(x / 1, decimals: 1)
 
-  # The hand each action belongs to.
-  defp hand_numbers(actions) do
+  # The hand each move of the line belongs to, by id.
+  defp hand_numbers(tree, line) do
     {nums, _} =
-      Enum.map_reduce(actions, 1, fn a, h -> if a == :next_hand, do: {h, h + 1}, else: {h, h} end)
+      Enum.map_reduce(line, 1, fn id, h ->
+        if Tree.action(tree, id) == :next_hand, do: {{id, h}, h + 1}, else: {{id, h}, h}
+      end)
 
-    nums
+    Map.new(nums)
   end
 
-  ## The move list: one column per seat, one row for the bids, one for the
-  ## keeps and one per trick, a block per hand
+  ## The move list: the game as played in one column per seat, one row for
+  ## the bids, one for the keeps and one per trick, a block per hand. Under a
+  ## row, what was played instead of its moves: the variations, inline, and
+  ## for your slips the move that was best.
 
   defp move_list(assigns) do
     v = assigns.setup.variant
-    hands = group_moves(assigns.setup, assigns.actions)
+    hands = group_moves(assigns.setup, assigns.tree, assigns.main, assigns.judgments)
     assigns = assign(assigns, hands: hands, v: v, seats: Enum.to_list(0..(v.n - 1)))
 
     ~H"""
     <section class="rail-sec rail-moves" aria-label="Moves">
-      <div class="move-list" id="move-list" phx-hook="ScrollCurrent">
+      <div class="move-list" id="move-list" phx-hook="MoveTree">
         <table class={["move-grid", "move-grid-#{@v.n}"]}>
           <thead>
             <tr>
@@ -1309,34 +1367,56 @@ defmodule Website45sV3Web.AnalysisComponents do
             <tr :if={length(@hands) > 1 or hand.no > 1} class="move-hand">
               <th colspan={@v.n + 1} scope="rowgroup">Hand {hand.no}</th>
             </tr>
-            <tr :for={{label, cells} <- hand.rows}>
-              <th scope="row" class="move-row-label">{label}</th>
-              <td :for={p <- @seats}>
-                <button
-                  :if={m = cells[p]}
-                  type="button"
-                  class={[
-                    "move-cell",
-                    m.i == @cursor && "move-current",
-                    m.winner && "move-winner",
-                    @judgments[m.i] && "judge-#{@judgments[m.i].class}"
-                  ]}
-                  phx-click="nav"
-                  phx-value-to={m.i}
-                  aria-label={"#{seat_name(@v, m.seat)}: #{m.label}"}
-                >
-                  <%= if m.hidden do %>
-                    <span class="move-count">{m.label}</span>
-                  <% else %>
-                    <.act action={m.action} trump={m.trump} />
-                  <% end %>
-                  <span
-                    :if={@judgments[m.i] && glyph(@judgments[m.i].class)}
-                    class="move-glyph"
-                  >{glyph(@judgments[m.i].class)}</span>
-                </button>
-              </td>
-            </tr>
+            <%= for row <- hand.rows do %>
+              <tr>
+                <th scope="row" class="move-row-label">{row.label}</th>
+                <td :for={p <- @seats}>
+                  <button
+                    :if={m = row.cells[p]}
+                    type="button"
+                    class={[
+                      "move-cell",
+                      m.id == @here && "move-current",
+                      m.winner && "move-winner",
+                      @judgments[m.id] && "judge-#{@judgments[m.id].class}"
+                    ]}
+                    data-node={m.id}
+                    phx-click="node"
+                    phx-value-id={m.id}
+                    aria-label={"#{seat_name(@v, m.seat)}: #{m.label}"}
+                  >
+                    <%= if m.hidden do %>
+                      <span class="move-count">{m.label}</span>
+                    <% else %>
+                      <.act action={m.action} trump={m.trump} />
+                    <% end %>
+                    <span
+                      :if={@judgments[m.id] && glyph(@judgments[m.id].class)}
+                      class="move-glyph"
+                    >{glyph(@judgments[m.id].class)}</span>
+                  </button>
+                </td>
+              </tr>
+              <tr :for={b <- row.interrupts} class="move-interrupt">
+                <td colspan={@v.n + 1}>
+                  <p :if={b.comment} class={["move-comment", "judge-#{b.comment.class}"]}>
+                    {class_name(b.comment.class)}.
+                    <button
+                      type="button"
+                      class="move-best"
+                      phx-click="try_best"
+                      phx-value-id={b.id}
+                    ><.act action={b.comment.best.action} trump={b.trump} /></button>
+                    was best <span class="pts">{loss_text(b.comment)}</span>
+                  </p>
+                  <div :if={b.lines != []} class="move-lines">
+                    <div :for={items <- b.lines} class="move-line">
+                      <.inline_moves items={items} here={@here} judgments={@judgments} />
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            <% end %>
           </tbody>
         </table>
         <p :if={@hands == []} class="rail-empty">No moves yet</p>
@@ -1345,35 +1425,161 @@ defmodule Website45sV3Web.AnalysisComponents do
     """
   end
 
-  defp group_moves(setup, actions) do
+  attr :items, :list, required: true
+  attr :here, :integer, required: true
+  attr :judgments, :map, required: true
+
+  # A variation in a line of text: trick numbers, a seat letter before each
+  # move, and its own variations in brackets.
+  defp inline_moves(assigns) do
+    ~H"""
+    <%= for item <- @items do %>
+      <%= case item do %>
+        <% {:vars, items} -> %>
+          <span class="move-paren"><.inline_moves items={items} here={@here} judgments={@judgments} /></span>
+        <% m -> %>
+          <span :if={m.index} class="move-index">{m.index}</span>
+          <button
+            type="button"
+            class={[
+              "move-inline",
+              m.id == @here && "move-current",
+              @judgments[m.id] && "judge-#{@judgments[m.id].class}"
+            ]}
+            data-node={m.id}
+            phx-click="node"
+            phx-value-id={m.id}
+          >
+            <%= cond do %>
+              <% m.action == :next_hand -> %>
+                <span class="move-hand-mark">Hand {m.hand}</span>
+              <% m.hidden -> %>
+                <span class="move-seat">{m.tag}</span><span class="move-count">{m.label}</span>
+              <% true -> %>
+                <span class="move-seat">{m.tag}</span><.act action={m.action} trump={m.trump} />
+            <% end %>
+            <span
+              :if={@judgments[m.id] && glyph(@judgments[m.id].class)}
+              class="move-glyph"
+            >{glyph(@judgments[m.id].class)}</span>
+          </button>
+      <% end %>
+    <% end %>
+    """
+  end
+
+  defp group_moves(setup, tree, main, judgments) do
     state = Engine.new(setup)
 
     {hands, _state, current} =
-      actions
-      |> Enum.with_index()
-      |> Enum.reduce({[], state, new_hand(state)}, fn {action, i}, {hands, state, cur} ->
+      Enum.reduce(main, {[], state, new_hand(state)}, fn id, {hands, state, cur} ->
+        action = Tree.action(tree, id)
         {:ok, next} = Engine.apply_action(state, action)
 
-        if action == :next_hand,
-          do: {[cur | hands], next, new_hand(next)},
-          else: {hands, next, add_action(cur, action, i, state, next)}
+        if action == :next_hand do
+          {[cur | hands], next, new_hand(next)}
+        else
+          cur = add_action(cur, action, id, state, next)
+          {hands, next, add_interrupt(cur, tree, id, state, judgments)}
+        end
       end)
 
     Enum.reverse([current | hands]) |> Enum.reject(&(&1.rows == []))
   end
 
-  defp add_action(cur, {:bid, seat, bid}, i, _state, _next),
-    do: add_move(cur, "Bid", move(i, seat, {:bid, seat, bid}, bid_label(bid), nil))
+  # What goes under the row of mainline move `id`: the other moves from the
+  # same position as lines, and the best move when yours was a slip.
+  defp add_interrupt(%{rows: rows} = hand, tree, id, state, judgments) do
+    [_main | alts] = Tree.children(tree, Tree.parent(tree, id))
+    j = judgments[id]
+    comment = if j && j.class in [:inaccuracy, :mistake, :blunder] && j.best, do: j
 
-  defp add_action(cur, {:keep, seat, kept} = action, i, state, _next) do
-    m = move(i, seat, action, action_label(action, state), state.trump)
+    if alts == [] and comment == nil do
+      hand
+    else
+      lines = Enum.map(alts, &line_items(tree, &1, state, true))
+      b = %{id: id, comment: comment, lines: lines, trump: state.trump}
+      rows = List.update_at(rows, -1, &%{&1 | interrupts: &1.interrupts ++ [b]})
+      %{hand | rows: rows}
+    end
+  end
+
+  # The moves of a line from `id` (played at `state`), with the variations
+  # of its moves in brackets after them.
+  defp line_items(tree, id, state, first) do
+    action = Tree.action(tree, id)
+    {:ok, next} = Engine.apply_action(state, action)
+    item = inline_item(id, action, state, first)
+
+    case Tree.children(tree, id) do
+      [] ->
+        [item]
+
+      [main | alts] ->
+        [main_item | main_rest] = line_items(tree, main, next, false)
+        vars = Enum.map(alts, &{:vars, line_items(tree, &1, next, true)})
+        [item, main_item | vars] ++ main_rest
+    end
+  end
+
+  defp inline_item(id, :next_hand, state, _first),
+    do: %{id: id, action: :next_hand, hand: state.hand_no + 1, index: nil, hidden: false}
+
+  defp inline_item(id, {_, seat, _} = action, state, first) do
+    v = state.variant
+    hidden = match?({:keep, s, _} when s != 0, action)
+
+    %{
+      id: id,
+      action: action,
+      seat: seat,
+      tag: seat_tag(v, seat),
+      trump: state.trump,
+      hidden: hidden,
+      label: if(hidden, do: "#{length(elem(action, 2))}", else: action_label(action, state)),
+      index: inline_index(state, first)
+    }
+  end
+
+  # The mark before a move that starts a line, the bidding, the keeps or a
+  # trick: "Bid", "Keep", "3." (or "3…" partway through trick 3).
+  defp inline_index(%{phase: :bidding} = s, first),
+    do: if(first or s.bid_turn == 0, do: "Bid")
+
+  defp inline_index(%{phase: :discard} = s, first),
+    do: if(first or map_size(s.kept) == 0, do: "Keep")
+
+  defp inline_index(%{phase: :playing} = s, first) do
+    n = s.variant.n
+    played = length(s.hist)
+    trick = div(played, n) + 1
+
+    cond do
+      rem(played, n) == 0 -> "#{trick}."
+      first -> "#{trick}…"
+      true -> nil
+    end
+  end
+
+  defp inline_index(_s, _first), do: nil
+
+  # One letter for a seat in a line of moves.
+  def seat_tag(%Variant{teams: true}, seat), do: Enum.at(~w(Y L P R), seat)
+  def seat_tag(_v, 0), do: "Y"
+  def seat_tag(_v, seat), do: "B#{seat}"
+
+  defp add_action(cur, {:bid, seat, bid}, id, _state, _next),
+    do: add_move(cur, "Bid", move(id, seat, {:bid, seat, bid}, bid_label(bid), nil))
+
+  defp add_action(cur, {:keep, seat, kept} = action, id, state, _next) do
+    m = move(id, seat, action, action_label(action, state), state.trump)
     m = if seat == 0, do: m, else: %{m | hidden: true, label: "#{length(kept)}"}
     add_move(cur, "Keep", m)
   end
 
-  defp add_action(cur, {:play, seat, card}, i, state, next) do
+  defp add_action(cur, {:play, seat, card}, id, state, next) do
     row = "#{div(length(state.hist), state.variant.n) + 1}"
-    cur = add_move(cur, row, move(i, seat, {:play, seat, card}, card_text(card), state.trump))
+    cur = add_move(cur, row, move(id, seat, {:play, seat, card}, card_text(card), state.trump))
 
     case next do
       %{trick: [], last_trick: {_, winner}} -> mark_winner(cur, row, winner)
@@ -1381,9 +1587,9 @@ defmodule Website45sV3Web.AnalysisComponents do
     end
   end
 
-  defp move(i, seat, action, label, trump),
+  defp move(id, seat, action, label, trump),
     do: %{
-      i: i,
+      id: id,
       seat: seat,
       action: action,
       label: label,
@@ -1398,11 +1604,11 @@ defmodule Website45sV3Web.AnalysisComponents do
   defp add_move(%{rows: rows} = hand, label, move) do
     rows =
       case List.last(rows) do
-        {^label, cells} when not is_map_key(cells, move.seat) ->
-          List.replace_at(rows, -1, {label, Map.put(cells, move.seat, move)})
+        %{label: ^label, cells: cells} = row when not is_map_key(cells, move.seat) ->
+          List.replace_at(rows, -1, %{row | cells: Map.put(cells, move.seat, move)})
 
         _ ->
-          rows ++ [{label, %{move.seat => move}}]
+          rows ++ [%{label: label, cells: %{move.seat => move}, interrupts: []}]
       end
 
     %{hand | rows: rows}
@@ -1411,14 +1617,119 @@ defmodule Website45sV3Web.AnalysisComponents do
   defp mark_winner(hand, label, winner) do
     rows =
       Enum.map(hand.rows, fn
-        {^label, cells} ->
-          {label, Map.new(cells, fn {p, m} -> {p, %{m | winner: p == winner}} end)}
+        %{label: ^label, cells: cells} = row ->
+          %{row | cells: Map.new(cells, fn {p, m} -> {p, %{m | winner: p == winner}} end)}
 
         row ->
           row
       end)
 
     %{hand | rows: rows}
+  end
+
+  ## Choosing among the lines that go on from the board's position
+
+  defp fork(assigns) do
+    kids = Tree.children(assigns.tree, assigns.here)
+    next = Enum.at(assigns.line, assigns.cursor)
+
+    items =
+      for id <- kids do
+        action = Tree.action(assigns.tree, id)
+        hidden = match?({:keep, s, _} when s != 0, action)
+        %{id: id, action: action, hidden: hidden, selected: id == next}
+      end
+
+    assigns = assign(assigns, items: items)
+
+    ~H"""
+    <div :if={length(@items) > 1} class="move-fork" role="group" aria-label="Lines from here">
+      <button
+        :for={f <- @items}
+        type="button"
+        class={["fork-move", f.selected && "fork-selected"]}
+        aria-pressed={to_string(f.selected)}
+        phx-click="node"
+        phx-value-id={f.id}
+      >
+        <%= cond do %>
+          <% f.action == :next_hand -> %>
+            Next hand
+          <% f.hidden -> %>
+            <span class="move-seat">{seat_tag(@setup.variant, elem(f.action, 1))}</span>keep {length(
+              elem(f.action, 2)
+            )}
+          <% true -> %>
+            <span class="move-seat">{seat_tag(@setup.variant, elem(f.action, 1))}</span><.act
+              action={f.action}
+              trump={@state.trump}
+            />
+        <% end %>
+      </button>
+    </div>
+    """
+  end
+
+  ## The move menu: right-click or long-press on a move
+
+  attr :menu, :map, required: true
+  attr :tree, :any, required: true
+  attr :setup, :any, required: true
+
+  defp move_menu(assigns) do
+    %{tree: tree, menu: %{id: id}} = assigns
+    parent = Tree.parent(tree, id)
+    first = hd(Tree.children(tree, parent)) == id
+    on_main = Tree.mainline?(tree, id)
+    # "Promote" moves the line up at the nearest place it is not first.
+    promotable = not on_main
+
+    assigns =
+      assign(assigns,
+        on_main: on_main,
+        promotable: promotable and not (first and Tree.mainline?(tree, parent)),
+        label: menu_label(tree, id, assigns.setup)
+      )
+
+    ~H"""
+    <div
+      id="move-menu"
+      class="move-menu"
+      role="menu"
+      style={"left: #{@menu.x}px; top: #{@menu.y}px"}
+      phx-hook="KeepInView"
+      phx-click-away="menu_close"
+    >
+      <p class="move-menu-title">{@label}</p>
+      <button :if={@promotable} type="button" role="menuitem" phx-click="menu_promote">
+        Promote variation
+      </button>
+      <button :if={not @on_main} type="button" role="menuitem" phx-click="menu_mainline">
+        Make mainline
+      </button>
+      <button type="button" role="menuitem" class="move-menu-delete" phx-click="menu_delete">
+        Delete from here
+      </button>
+    </div>
+    """
+  end
+
+  defp menu_label(tree, id, setup) do
+    actions = Tree.actions(tree, id)
+    {:ok, state} = Engine.replay(setup, Enum.drop(actions, -1))
+
+    case List.last(actions) do
+      :next_hand ->
+        "Hand #{state.hand_no + 1}"
+
+      {_, seat, _} = action ->
+        hidden = match?({:keep, s, _} when s != 0, action)
+
+        label =
+          if hidden, do: "keep #{length(elem(action, 2))}", else: action_label(action, state)
+
+        "#{seat_name(setup.variant, seat)} #{label}"
+    end
   end
 
   attr :state, :map, required: true
@@ -1529,6 +1840,7 @@ defmodule Website45sV3Web.AnalysisComponents do
         <button type="button" class="blue-button pass-button" phx-click="edit_deal">Edit deal</button>
         <button type="button" class="blue-button pass-button" id="copy-link" phx-hook="CopyPageLink">Copy link</button>
       </div>
+      <p :if={@link_cut} class="menu-variant">The link holds this line only.</p>
       <div :if={@settings.mode == :analysis} class="menu-group">
         <label class="rail-toggle">
           <input type="checkbox" checked={@reveal} phx-click="toggle" phx-value-what="reveal" />

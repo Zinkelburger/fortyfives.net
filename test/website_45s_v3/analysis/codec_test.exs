@@ -6,6 +6,7 @@ defmodule Website45sV3.Analysis.CodecTest do
   alias Website45sV3.Analysis.Codec.Settings
   alias Website45sV3.Analysis.Engine
   alias Website45sV3.Analysis.Engine.Setup
+  alias Website45sV3.Analysis.Tree
   alias Website45sV3.Analysis.Variant
 
   # A whole game between site bots: every seat's move until someone wins.
@@ -81,5 +82,94 @@ defmodule Website45sV3.Analysis.CodecTest do
 
     assert Codec.decode(Base.url_encode64(<<1, 77, 0, 0, 0, 0, 0, 0, 2>>, padding: false)) ==
              :error
+  end
+
+  # Another legal move at `state` than `action`, if there is one.
+  defp other_move(state, action) do
+    candidates =
+      case Engine.to_act(state) do
+        [seat | _] ->
+          case Engine.decision(state, seat) do
+            {:bid, bids} -> Enum.map(bids, &{:bid, seat, &1})
+            {:play, cards} -> Enum.map(cards, &{:play, seat, &1})
+            {:keep, cards, _} -> [{:keep, seat, Enum.take(cards, 1)}, {:keep, seat, []}]
+            _ -> []
+          end
+
+        [] ->
+          []
+      end
+
+    Enum.find(candidates, &(Tree.normalize(&1) != Tree.normalize(action)))
+  end
+
+  # Adds another move beside `id`, if there is one.
+  defp branch(tree, setup, id) do
+    parent = Tree.parent(tree, id)
+    {:ok, state} = Engine.replay(setup, Tree.actions(tree, parent))
+
+    case other_move(state, Tree.action(tree, id)) do
+      nil -> {tree, nil}
+      move -> Tree.add(tree, parent, move)
+    end
+  end
+
+  test "variations survive encoding, nested ones too, and the mainline stays first" do
+    setup = %Setup{variant: Variant.get!("team4"), seed: 4242, dealer: 1}
+    {_, actions} = bot_game(setup)
+    tree = Tree.from_line(actions)
+
+    # A variation every 9 moves.
+    {tree, kids} =
+      tree
+      |> Tree.mainline()
+      |> Enum.take_every(9)
+      |> Enum.reduce({tree, []}, fn id, {tree, kids} ->
+        {tree, kid} = branch(tree, setup, id)
+        {tree, if(kid, do: [kid | kids], else: kids)}
+      end)
+
+    assert length(kids) > 10
+
+    # Inside the first: two moves after it, then another beside the second.
+    first = List.last(kids)
+    {:ok, state} = Engine.replay(setup, Tree.actions(tree, first))
+    [seat | _] = Engine.to_act(state)
+    {tree, next} = Tree.add(tree, first, Advisor.move(state, seat, []))
+    {tree, nested} = branch(tree, setup, next)
+    assert nested
+
+    code = Codec.encode(setup, %Settings{}, tree)
+    assert {:ok, _setup, %Settings{}, decoded} = Codec.decode_tree(code)
+
+    lines = fn t -> for id <- tl(Tree.preorder(t)), do: Tree.actions(t, id) end
+    assert lines.(decoded) == lines.(tree)
+    assert Tree.size(decoded) == Tree.size(tree)
+
+    # The plain decode is the game as played.
+    assert {:ok, _, _, ^actions} = Codec.decode(code)
+  end
+
+  test "a version 1 link still opens" do
+    setup = %Setup{variant: Variant.get!("ct3"), seed: 5, dealer: 0}
+    {_, actions} = bot_game(setup)
+    {:ok, bin} = setup |> Codec.encode(%Settings{}, actions) |> Base.url_decode64(padding: false)
+    <<2, rest::binary>> = bin
+    v1 = Base.url_encode64(<<1, rest::binary>>, padding: false)
+    assert {:ok, _, _, ^actions} = Codec.decode(v1)
+  end
+
+  test "a variation that never closes keeps what came before it" do
+    setup = %Setup{variant: Variant.get!("team4"), seed: 8, dealer: 0}
+    {_, actions} = bot_game(setup)
+    tree = Tree.from_line(Enum.take(actions, 3))
+
+    {tree, _} =
+      Tree.add(tree, 0, {:bid, Tree.action(tree, hd(Tree.mainline(tree))) |> elem(1), {0, nil}})
+
+    {:ok, bin} = setup |> Codec.encode(%Settings{}, tree) |> Base.url_decode64(padding: false)
+    cut = Base.url_encode64(binary_part(bin, 0, byte_size(bin) - 1), padding: false)
+    assert {:ok, _, _, decoded} = Codec.decode_tree(cut)
+    assert Tree.size(decoded) >= 1
   end
 end

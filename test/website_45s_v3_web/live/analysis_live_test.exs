@@ -10,6 +10,7 @@ defmodule Website45sV3Web.AnalysisLiveTest do
   alias Website45sV3.Analysis.Engine
   alias Website45sV3.Analysis.Engine.Setup
   alias Website45sV3.Analysis.Net
+  alias Website45sV3.Analysis.Tree
   alias Website45sV3.Analysis.Variant
 
   defp start(view, params) do
@@ -118,6 +119,13 @@ defmodule Website45sV3Web.AnalysisLiveTest do
       refute render(view) =~ "Thinking…"
     end
 
+    test "a game dealt from the setup screen asks with its weights", %{conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/analysis")
+      start(view, %{variant: "team4", mode: "analysis", opponents: "site", dealer: "me"})
+      assert_push_event(view, "analysis:eval", %{weights: url})
+      assert url == Advisor.weights_path(Variant.get!("team4"))
+    end
+
     test "a strong bot plays the browser's best choice", %{conn: conn} do
       # Dealer 0: Bot 1 bids first.
       view = strong_game(conn)
@@ -138,6 +146,135 @@ defmodule Website45sV3Web.AnalysisLiveTest do
       {:ok, state} = Engine.replay(strong_setup(), [])
       assert [first | _] = game_actions(view)
       assert first == Advisor.move(state, 1, [])
+    end
+  end
+
+  describe "variations" do
+    # The game up to and with your first card, every seat moving as the site
+    # bot; `k` is how many moves come before your card (so its id is k + 1).
+    defp to_first_card do
+      setup = %Setup{variant: Variant.get!("team4"), seed: 31, dealer: 3}
+
+      Stream.iterate({Engine.new(setup), []}, fn {state, acc} ->
+        action =
+          case Engine.to_act(state) do
+            [seat | _] -> Advisor.move(state, seat, [])
+            [] -> :next_hand
+          end
+
+        {:ok, next} = Engine.apply_action(state, action)
+        {next, [action | acc]}
+      end)
+      |> Enum.find(fn {_, acc} -> match?([{:play, 0, _} | _], acc) end)
+      |> then(fn {_, acc} -> Enum.reverse(acc) end)
+    end
+
+    # The tree in the newest game link, and the link.
+    defp tree_of(view) do
+      Process.sleep(20)
+      path = last_patch(view)
+      %{"g" => code} = URI.decode_query(URI.parse(path).query)
+      {:ok, _setup, _settings, tree} = Codec.decode_tree(code)
+      {tree, path}
+    end
+
+    # The id the page gives the first move of the first variation.
+    defp first_variation(view) do
+      [_, id] = Regex.run(~r/class="move-line".*?data-node="(\d+)"/s, render(view))
+      id
+    end
+
+    # Goes back before your first card and plays another one.
+    defp branch(view, actions) do
+      k = length(actions) - 1
+      {:play, 0, played} = List.last(actions)
+      render_click(view, "node", %{"id" => "#{k}"})
+      assert render(view) =~ "Move #{k} of"
+      {:ok, state} = Engine.replay(game_url_setup(), Enum.take(actions, k))
+      other = Enum.find(Engine.legal_cards(state, 0), &(&1 != played))
+      render_click(view, "play-card", %{"cards" => [Cards.encode(other)]})
+      {k, other}
+    end
+
+    defp game_url_setup, do: %Setup{variant: Variant.get!("team4"), seed: 31, dealer: 3}
+
+    test "another move from an earlier position is a variation beside the game", %{conn: conn} do
+      actions = to_first_card()
+      {:ok, view, _} = live(conn, game_url("team4", actions))
+      {k, other} = branch(view, actions)
+
+      assert has_element?(view, ".move-line")
+      assert has_element?(view, ".rail-mainline", "Back to game")
+      {tree, path} = tree_of(view)
+      assert [main, alt] = Tree.children(tree, k)
+      assert Tree.action(tree, main) == List.last(actions)
+      assert Tree.action(tree, alt) == {:play, 0, other}
+
+      # The variation stays in the link: it opens again with it.
+      {:ok, view2, _} = live(conn, path)
+      assert has_element?(view2, ".move-line")
+
+      render_click(view, "back_to_game", %{})
+      refute has_element?(view, ".rail-mainline")
+    end
+
+    test "the move menu makes a variation the mainline, and deletes it", %{conn: conn} do
+      actions = to_first_card()
+      {:ok, view, _} = live(conn, game_url("team4", actions))
+      {k, other} = branch(view, actions)
+      alt = first_variation(view)
+
+      render_hook(view, "menu", %{"id" => alt, "x" => "20", "y" => "40"})
+      assert has_element?(view, "#move-menu", "Make mainline")
+      render_click(view, "menu_mainline", %{})
+      refute has_element?(view, "#move-menu")
+      {tree, _} = tree_of(view)
+      assert Tree.action(tree, Enum.at(Tree.mainline(tree), k)) == {:play, 0, other}
+
+      # Now the game as played is the variation: delete it.
+      render_hook(view, "menu", %{"id" => first_variation(view), "x" => "20", "y" => "40"})
+      render_click(view, "menu_delete", %{})
+      {tree, _} = tree_of(view)
+      assert [_] = Tree.children(tree, k)
+      refute has_element?(view, ".move-line")
+      assert Tree.action(tree, Enum.at(Tree.mainline(tree), k)) == {:play, 0, other}
+    end
+
+    test "deleting a bot's last move goes back to your decision, and the bot waits",
+         %{conn: conn} do
+      actions = to_first_card()
+      k = length(actions) - 1
+      {:ok, state} = Engine.replay(game_url_setup(), actions)
+      [seat | _] = Engine.to_act(state)
+      actions = actions ++ [Advisor.move(state, seat, [])]
+
+      {:ok, view, _} = live(conn, game_url("team4", actions))
+      refute has_element?(view, "#analysis[data-switch-lines=true]")
+      render_hook(view, "menu", %{"id" => "#{k + 2}", "x" => "0", "y" => "0"})
+      render_click(view, "menu_delete", %{})
+
+      # Past the bots' pause: nothing was played back.
+      Process.sleep(700)
+      assert render(view) =~ "Move #{k} of"
+      {tree, _} = tree_of(view)
+      assert length(Tree.mainline(tree)) == k + 1
+    end
+
+    test "↑/↓ are taken only when there is another line", %{conn: conn} do
+      actions = to_first_card()
+      {:ok, view, _} = live(conn, game_url("team4", actions))
+      refute has_element?(view, "#analysis[data-switch-lines=true]")
+      branch(view, actions)
+      assert has_element?(view, "#analysis[data-switch-lines=true]")
+    end
+
+    test "in Play the moves stay put until the game is over", %{conn: conn} do
+      actions = to_first_card()
+      {:ok, view, _} = live(conn, game_url("team4", actions, %Settings{mode: :play}))
+      render_click(view, "node", %{"id" => "1"})
+      render_hook(view, "menu", %{"id" => "1", "x" => "0", "y" => "0"})
+      refute render(view) =~ "Move 1 of"
+      refute has_element?(view, "#move-menu")
     end
   end
 

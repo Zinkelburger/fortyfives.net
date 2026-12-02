@@ -4,22 +4,34 @@ defmodule Website45sV3.Analysis.Codec do
   reload and can be shared: the setup, the board's settings and every move,
   packed into bytes and Base64url-encoded (a 10-hand game is well under 1 KB).
 
-  Layout (version 1):
+  Layout (version 2):
 
-      <<1, variant, dealer, mode_and_bots, seed::32, scores..., decks..., moves...>>
+      <<2, variant, dealer, mode_and_bots, seed::32, scores..., decks..., moves...>>
 
   Moves are one byte each and read against the replayed game: a bid is
   `0` for pass or `1 + 4 · (value / 5 - 3) + suit`, a play is the card id, a
   keep is the seat then a bit mask over the seat's cards as dealt, and 255
   starts the next hand.
+
+  The moves are a tree (`Website45sV3.Analysis.Tree`), written as a game
+  score writes variations: after a move, each other move from the same
+  position as `254, move, what follows it..., 253`, then the line goes on.
+  No move starts with 253 or 254, so they cannot be misread. Version 1 is
+  the same without variations, and still opens.
   """
   import Bitwise
   alias Website45sV3.Analysis.Engine
   alias Website45sV3.Analysis.Engine.Setup
+  alias Website45sV3.Analysis.Tree
   alias Website45sV3.Analysis.Variant
 
-  @version 1
+  @version 2
+  # The longest code a link carries: nginx refuses a request line over 8 KB,
+  # and `decode_tree/1` refuses longer codes.
+  @max_length 8000
   @next 255
+  @open 254
+  @close 253
 
   defmodule Settings do
     @moduledoc "How the board is played: hints on or off, and how strong the bots are."
@@ -32,7 +44,9 @@ defmodule Website45sV3.Analysis.Codec do
           }
   end
 
-  def encode(%Setup{} = setup, %Settings{} = settings, actions) do
+  @doc "The game as a link parameter; `moves` is a `Tree` or the list of a single line."
+  def encode(%Setup{} = setup, %Settings{} = settings, moves) do
+    tree = if is_list(moves), do: Tree.from_line(moves), else: moves
     variant_index = Enum.find_index(Variant.ids(), &(&1 == setup.variant.id))
     scores = setup.scores || List.duplicate(0, Variant.sides(setup.variant))
 
@@ -46,7 +60,7 @@ defmodule Website45sV3.Analysis.Codec do
       |> Enum.sort()
       |> Enum.map(fn {hand, deck} -> <<hand, :erlang.list_to_binary(deck)::binary>> end)
 
-    {:ok, moves} = encode_moves(setup, actions)
+    moves = encode_node(tree, Tree.root(), Engine.new(setup))
 
     IO.iodata_to_binary([
       <<@version, variant_index, setup.dealer, flags, setup.seed::32, length(scores)>>,
@@ -58,18 +72,33 @@ defmodule Website45sV3.Analysis.Codec do
     |> Base.url_encode64(padding: false)
   end
 
-  defp encode_moves(setup, actions) do
-    state = Engine.new(setup)
+  # The moves after `id` (whose position is `state`): the first child, the
+  # other children as variations, then the first child's line. A move the
+  # engine refuses is left out with what follows it.
+  defp encode_node(tree, id, state) do
+    states =
+      for kid <- Tree.children(tree, id),
+          {:ok, next} <- [Engine.apply_action(state, Tree.action(tree, kid))],
+          do: {kid, next}
 
-    Enum.reduce_while(actions, {:ok, state, []}, fn action, {:ok, state, acc} ->
-      bytes = action_bytes(state, action)
+    case states do
+      [] ->
+        []
 
-      case Engine.apply_action(state, action) do
-        {:ok, next} -> {:cont, {:ok, next, [acc, bytes]}}
-        {:error, _} -> {:halt, {:ok, state, acc}}
-      end
-    end)
-    |> then(fn {:ok, _state, acc} -> {:ok, IO.iodata_to_binary(acc)} end)
+      [{main, main_state} | alts] ->
+        [
+          action_bytes(state, Tree.action(tree, main)),
+          Enum.map(alts, fn {kid, next} ->
+            [
+              @open,
+              action_bytes(state, Tree.action(tree, kid)),
+              encode_node(tree, kid, next),
+              @close
+            ]
+          end),
+          encode_node(tree, main, main_state)
+        ]
+    end
   end
 
   defp action_bytes(_state, {:bid, _seat, {0, nil}}), do: <<0>>
@@ -86,10 +115,20 @@ defmodule Website45sV3.Analysis.Codec do
     <<seat, mask>>
   end
 
-  @doc "`{:ok, setup, settings, actions}` from an encoded game, or `:error`."
-  def decode(string) when is_binary(string) and byte_size(string) < 8192 do
+  @doc "`{:ok, setup, settings, actions}` from an encoded game (its mainline), or `:error`."
+  def decode(string) do
+    with {:ok, setup, settings, tree} <- decode_tree(string),
+         do: {:ok, setup, settings, Enum.map(Tree.mainline(tree), &Tree.action(tree, &1))}
+  end
+
+  @doc "The longest code that still opens as a link."
+  def max_length, do: @max_length
+
+  @doc "`{:ok, setup, settings, tree}` from an encoded game, or `:error`."
+  def decode_tree(string) when is_binary(string) and byte_size(string) < 8192 do
     with {:ok, bin} <- Base.url_decode64(string, padding: false),
-         <<@version, vi, dealer, flags, seed::32, ns, rest::binary>> <- bin,
+         <<version, vi, dealer, flags, seed::32, ns, rest::binary>> when version in 1..@version <-
+           bin,
          id when is_binary(id) <- Enum.at(Variant.ids(), vi),
          variant = Variant.get!(id),
          true <- dealer < variant.n and ns == Variant.sides(variant),
@@ -104,13 +143,14 @@ defmodule Website45sV3.Analysis.Codec do
         partner: if(band(flags, 4) == 4, do: :strong, else: :site)
       }
 
-      {:ok, setup, settings, decode_moves(Engine.new(setup), moves, [])}
+      {tree, _rest} = decode_node(%Tree{}, Tree.root(), Engine.new(setup), moves)
+      {:ok, setup, settings, tree}
     else
       _ -> :error
     end
   end
 
-  def decode(_), do: :error
+  def decode_tree(_), do: :error
 
   defp take_scores(rest, 0, acc), do: {:ok, Enum.reverse(acc), rest}
 
@@ -131,18 +171,38 @@ defmodule Website45sV3.Analysis.Codec do
 
   defp take_decks(_, _, _), do: :error
 
-  # Moves that don't fit the replayed game end the list: a damaged link
-  # still opens the game as far as it goes.
-  defp decode_moves(_state, <<>>, acc), do: Enum.reverse(acc)
+  # Reads the moves after `id` (whose position is `state`) up to the end of
+  # its line: the end of the bytes, or the 253 that closes its variation,
+  # which is left for the caller. Moves that don't fit the replayed game end
+  # the line, so a damaged link still opens as far as it goes.
+  defp decode_node(tree, _id, _state, <<@close, _::binary>> = bin), do: {tree, bin}
 
-  defp decode_moves(state, bin, acc) do
+  defp decode_node(tree, id, state, bin) do
     with {:ok, action, rest} <- read_action(state, bin),
          {:ok, next} <- Engine.apply_action(state, action) do
-      decode_moves(next, rest, [action | acc])
+      {tree, main} = Tree.add(tree, id, action)
+      {tree, rest} = decode_variations(tree, id, state, rest)
+      decode_node(tree, main, next, rest)
     else
-      _ -> Enum.reverse(acc)
+      _ -> {tree, bin}
     end
   end
+
+  defp decode_variations(tree, id, state, <<@open, bin::binary>>) do
+    with {:ok, action, rest} <- read_action(state, bin),
+         {:ok, next} <- Engine.apply_action(state, action) do
+      {tree, kid} = Tree.add(tree, id, action)
+
+      case decode_node(tree, kid, next, rest) do
+        {tree, <<@close, rest::binary>>} -> decode_variations(tree, id, state, rest)
+        {tree, _damaged} -> {tree, <<>>}
+      end
+    else
+      _ -> {tree, <<>>}
+    end
+  end
+
+  defp decode_variations(tree, _id, _state, bin), do: {tree, bin}
 
   defp read_action(%{phase: :hand_over}, <<@next, rest::binary>>), do: {:ok, :next_hand, rest}
 

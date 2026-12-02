@@ -183,13 +183,18 @@ reading or for handing to a model), and plays replays back with rrweb-player.
 `/analysis` plays any variant against bots: the partnership game, or
 cutthroat for 2–6 players. In Analysis mode every choice shows the trained
 network's expected points; Play mode hides them until the game ends. Players
-can step back through a game, try other cards, show every hand, move for
-every seat, deal any cards (the deal editor), and review each decision on a
-graph with lichess-style marks. The whole game lives in the URL (`?g=`), so
+can step back through a game, show every hand, move for every seat, deal any
+cards (the deal editor), and review each decision on a graph with
+lichess-style marks. Moves form a tree like a chess analysis board's: a
+different move from an earlier position is a variation beside the game (the
+bots play it on to your next decision), shown under the move it replaces;
+right-click or long-press a move to promote it, make it the mainline or
+delete it, and ↑/↓ switch lines. The whole tree lives in the URL (`?g=`), so
 links reload and share; nothing is stored. Live tables keep the site bot.
 
 - `lib/website_45s_v3/analysis/` — a pure, replayable engine for every
-  variant (`Engine`), the URL format (`Codec`), the site bot's rules
+  variant (`Engine`), the move tree (`Tree`), the URL format (`Codec`), the
+  site bot's rules
   (`Heuristic`) and the networks (`Net`, `TeamPolicy`, `CtPolicy`,
   `Advisor`).
 - `<variant>.bin` weights — trained in the private Frank-45s-Opus repo and

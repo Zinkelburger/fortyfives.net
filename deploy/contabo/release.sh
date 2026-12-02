@@ -206,8 +206,9 @@ cmd_tag() {
 
   say "Waiting for the image build"
   for _ in $(seq 1 30); do
-    run=$(gh run list --workflow build-and-push.yml --limit 10 --json databaseId,headBranch \
-      -q "[.[] | select(.headBranch == \"$v\")][0].databaseId // empty") || run=""
+    # Matched here, not with --workflow: GitHub's filtered lists lag (see ci_wait).
+    run=$(gh run list --limit 100 --json databaseId,headBranch,workflowName \
+      -q "[.[] | select(.headBranch == \"$v\" and (.workflowName | test(\"Build and Push\")))][0].databaseId // empty") || run=""
     [ -n "$run" ] && break
     sleep 10
   done

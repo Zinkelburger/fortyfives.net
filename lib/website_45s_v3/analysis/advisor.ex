@@ -11,6 +11,7 @@ defmodule Website45sV3.Analysis.Advisor do
   """
   alias Website45sV3.Analysis.CtPolicy
   alias Website45sV3.Analysis.Engine
+  alias Website45sV3.Analysis.Gate
   alias Website45sV3.Analysis.Heuristic
   alias Website45sV3.Analysis.Net
   alias Website45sV3.Analysis.TeamPolicy
@@ -33,13 +34,13 @@ defmodule Website45sV3.Analysis.Advisor do
 
   @doc """
   Every legal choice for `seat`, best first, or `[]` when the seat has no
-  decision or no network is available.
+  decision or no network is available. The evaluation waits its turn at
+  `Website45sV3.Analysis.Gate`, which keeps the board's CPU use bounded.
   """
   def options(%Engine{} = state, seat) do
     with policy when policy != nil <- policy(state.variant),
          decision when decision != nil <- Engine.decision(state, seat) do
-      state
-      |> values(policy, seat, decision)
+      Gate.run(fn -> values(state, policy, seat, decision) end)
       |> Enum.map(fn {action, q} -> %{action: action, points: q * @scale} end)
       |> Enum.sort_by(& &1.points, :desc)
     else

@@ -226,8 +226,11 @@ defmodule Website45sV3Web.AnalysisLive do
       true ->
         state = a.state
 
+        # The hint for a position that was stepped past is not worth its
+        # place in the line (see `Website45sV3.Analysis.Gate`).
         socket
         |> assign(options_key: key, options: :loading)
+        |> cancel_async(:options)
         |> start_async(:options, fn -> {key, Advisor.options(state, seat)} end)
     end
   end

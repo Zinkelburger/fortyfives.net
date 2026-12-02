@@ -31,6 +31,7 @@ that changes what a move or a page costs, and update the numbers here.
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
 | Open files in the app container | 65,536 in the repo's compose file; **1,024 on the host until the next `release.sh deploy --push-compose`** | `deploy/contabo/docker-compose.yml` | Every open page of the site is a socket. At 1,024 the app cannot accept connections or open files at all, games or not. |
 | nginx connections | 4 workers × 1,024; a proxied socket uses two | the nginx image's own `nginx.conf` | About 2,000 open pages. |
+| Analysis-board evaluations | 2 at once | `Analysis.Gate`, `:analysis_max_evaluations` | The next evaluation waits its turn, first come first served. A warning in the log, at most once a minute, says how many waited. |
 | SQLite writes | about 200 synced commits a second on the host's disk | WAL, `synchronous: :full`, pool of 3 | Recording batches queue; a seat whose batch fails stops recording and keeps playing (`GameLive.store_replay_chunk/4`). |
 
 Before 2026-12-02 the game cap was 50 and the bot cap 300. The bot cap was
@@ -198,8 +199,13 @@ the limits above, not tested:
 - Every recording can store up to 10 MB, a seat can open 5, and total
   recording storage is capped at 2 GB by deleting the oldest. Scripted
   clients can push real recordings out.
-- `/analysis` runs the neural nets on the server for every position, with no
-  limit on how many run at once. Not measured.
+- `/analysis` runs the neural nets on the server for every position. Since
+  2026-12-02 at most 2 evaluations run at once (`Analysis.Gate`), so the
+  board can take two cores and no more; a flood of board pages makes the
+  board slow, not the games. Measured on the laptop (production cores are
+  about 1.4 times slower): a card to play 1 to 2 ms, a bid about 8 ms, a
+  keep 6 to 120 ms, a whole hand about 0.2 s. 40 keeps asked for at once
+  were all answered in 0.9 s.
 
 ## Not done (in order of value)
 
@@ -217,6 +223,5 @@ the limits above, not tested:
 4. **A Cloudflare rate-limiting rule** on `/live/websocket` and `/play`, and
    closing the origin to everything but Cloudflare's ranges once the uptime
    check has another way in.
-5. **A limit on concurrent `/analysis` evaluations.**
-6. Turnstile is off (`TURNSTILE_ENABLED=false`); turning it on is the
+5. Turnstile is off (`TURNSTILE_ENABLED=false`); turning it on is the
    existing answer to a signup or login flood.

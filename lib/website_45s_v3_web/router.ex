@@ -23,7 +23,10 @@ defmodule Website45sV3Web.Router do
   end
 
   # For the analytics beacons: the session says which visitor, nothing else
-  # is needed and no cookie is set (see PageSignalController).
+  # is needed and no cookie is set (see PageSignalController). A beacon cannot
+  # carry a CSRF token, and the SameSite=Lax session cookie is not sent with
+  # another site's post, so none is asked.
+  # sobelow_skip ["Config.CSRF"]
   pipeline :beacon do
     plug :fetch_session
   end

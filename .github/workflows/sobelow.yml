@@ -48,4 +48,5 @@ jobs:
           python -m pip_audit -r python/requirements.txt
 
       - name: Run Sobelow
-        run: mix sobelow --exit --threshold medium --strict
+        # --skip honors `# sobelow_skip` on code reviewed as a false positive.
+        run: mix sobelow --exit --threshold medium --strict --skip

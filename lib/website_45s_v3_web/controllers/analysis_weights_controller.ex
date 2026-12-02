@@ -10,6 +10,9 @@ defmodule Website45sV3Web.AnalysisWeightsController do
 
   alias Website45sV3.Analysis.Net
 
+  # The path is the server's own weights file (`Net.weights_file/1`), sent
+  # only when the name asked for is exactly its name.
+  # sobelow_skip ["Traversal.SendFile"]
   def show(conn, %{"file" => file}) do
     with [variant, _hash] <- String.split(file, "-", parts: 2),
          %{name: ^file, path: path} <- Net.weights_file(variant) do

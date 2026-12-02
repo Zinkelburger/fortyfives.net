@@ -223,4 +223,42 @@ defmodule Website45sV3.Analytics.InsightsTest do
     assert %{played: 1} = Enum.find(referrers, &(&1.source == "google.com"))
     assert %{played: 0} = Enum.find(referrers, &(&1.source == "(direct / unknown)"))
   end
+
+  test "counts pauses alone with bots and at private tables" do
+    solo =
+      game(1, "S", "me", [],
+        extra: [
+          %{"t" => 10_000, "e" => "pause", "p" => 0, "phase" => "Bidding"},
+          %{"t" => 40_000, "e" => "unpause", "p" => 0},
+          %{"t" => 50_000, "e" => "pause", "p" => 0, "phase" => "Playing", "idle" => true}
+        ]
+      )
+
+    private =
+      game(2, "P", "ann", [],
+        extra: [
+          %{"t" => 10_000, "e" => "pause", "p" => 0, "phase" => "Playing"},
+          %{"t" => 70_000, "e" => "unpause", "p" => 2}
+        ]
+      )
+
+    private = put_in(private.log.queue, "private") |> put_in([:log, Access.key(:human_count)], 4)
+    public = put_in(game(3, "Q", "bob", []).log.human_count, 4)
+
+    assert [alone, table] = build([], [solo, private, public]).pauses
+
+    assert alone == %{
+             label: "Alone with bots",
+             games: 1,
+             paused_games: 1,
+             taps: 1,
+             by_clock: 1,
+             median_ms: 30_000,
+             ended_paused: 1,
+             resumed_by_other: 0
+           }
+
+    assert %{label: "Private table", games: 1, taps: 1, by_clock: 0} = table
+    assert %{median_ms: 60_000, ended_paused: 0, resumed_by_other: 1} = table
+  end
 end

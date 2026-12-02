@@ -260,4 +260,38 @@
       </tbody>
     </table>
   </div>
+
+  <h2>Pauses</h2>
+  <p>
+    Pause and Resume, where they are offered. "Clock" is a solo turn that ran out.
+    "Ended paused" games were never resumed.
+  </p>
+  <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
+    <table class="admin-table">
+      <thead>
+        <tr>
+          <th>Table</th>
+          <th>Games</th>
+          <th>Paused</th>
+          <th>Pause taps</th>
+          <th>Clock</th>
+          <th>Median pause</th>
+          <th>Ended paused</th>
+          <th>Resumed by another</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr :for={p <- @report.pauses}>
+          <td>{p.label}</td>
+          <td>{p.games}</td>
+          <td>{p.paused_games}</td>
+          <td>{p.taps}</td>
+          <td>{p.by_clock}</td>
+          <td>{seconds(p.median_ms)}</td>
+          <td>{p.ended_paused}</td>
+          <td>{p.resumed_by_other}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 </div>

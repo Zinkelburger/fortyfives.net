@@ -98,7 +98,8 @@ defmodule Website45sV3.Analytics.Insights do
       decision_times: decision_times(seats),
       bots: bots(seats),
       learn: learn(data.site_events, seats),
-      queue: queue(data.site_events, data.games)
+      queue: queue(data.site_events, data.games),
+      pauses: pauses_by_table(data.games)
     }
   end
 
@@ -531,6 +532,56 @@ defmodule Website45sV3.Analytics.Insights do
       games: length(games),
       games_with_2_plus_humans: Enum.count(games, &((&1.log.human_count || 1) >= 2))
     }
+  end
+
+  ## Pauses
+
+  # How the game's pause is used where it is offered: by the one human at a
+  # table of bots, and by everyone at a private table. A pause the clock
+  # made (the solo player ran out of time) is counted apart from a tap.
+  defp pauses_by_table(games) do
+    solo = Enum.filter(games, &((&1.log.human_count || 1) == 1))
+
+    private =
+      Enum.filter(games, &(&1.log.queue == "private" and (&1.log.human_count || 1) >= 2))
+
+    [pause_row("Alone with bots", solo), pause_row("Private table", private)]
+  end
+
+  defp pause_row(label, games) do
+    spans = Enum.map(games, &pause_spans(&1.document["events"] || []))
+    all = List.flatten(spans)
+    {by_clock, by_tap} = Enum.split_with(all, & &1.idle)
+
+    %{
+      label: label,
+      games: length(games),
+      paused_games: Enum.count(spans, &(&1 != [])),
+      taps: length(by_tap),
+      by_clock: length(by_clock),
+      median_ms: median(for %{ms: ms} <- all, is_integer(ms), do: ms),
+      ended_paused: Enum.count(all, &is_nil(&1.ms)),
+      resumed_by_other: Enum.count(all, &(&1.resumed_by && &1.resumed_by != &1.by))
+    }
+  end
+
+  # Each pause in a game's log: who paused (`by`), whether their clock did
+  # (`idle`), how long it lasted (`ms`, nil when the game ended paused) and
+  # who resumed it.
+  defp pause_spans(events) do
+    {spans, open} =
+      Enum.reduce(events, {[], nil}, fn
+        %{"e" => "pause"} = e, {spans, nil} ->
+          {spans, %{by: e["p"], idle: e["idle"] == true, at: e["t"], ms: nil, resumed_by: nil}}
+
+        %{"e" => "unpause"} = e, {spans, %{} = open} ->
+          {[%{open | ms: e["t"] - open.at, resumed_by: e["p"]} | spans], nil}
+
+        _e, acc ->
+          acc
+      end)
+
+    Enum.reverse(if open, do: [open | spans], else: spans)
   end
 
   ## Helpers

@@ -36,7 +36,12 @@ After changing anything on the host, copy the file back here and commit it.
   only for the `postgres-rollback` profile).
 - TLS: Let's Encrypt, renewed by the `certbot` container (see
   [TLS certificate](#tls-certificate)).
-- Cloudflare proxies the site, but the server also answers direct requests.
+- Cloudflare proxies the site, but the server also answers direct requests
+  that name the site (the uptime workflow relies on this). A request to the
+  bare address, the Contabo hostname or any other name is dropped by the two
+  default servers at the top of `site.conf`: port 80 closes the connection,
+  port 443 refuses the TLS handshake and shows no certificate. A check made
+  by address has to name the site (`curl --resolve`, `openssl -servername`).
   nginx trusts `CF-Connecting-IP` only from Cloudflare's ranges (listed in
   `site.conf`) and overwrites `CF-Connecting-IP`, `X-Forwarded-For` and
   `X-Real-IP` with the result, which Phoenix uses as the client IP

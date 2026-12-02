@@ -333,7 +333,8 @@ class Solo:
             elif phase == 'Scoring':
                 if 'scores-seen' not in self.done:
                     score = self.totals_shown('scoring')
-                    totals = [int(e.text) for e in self.d.find_elements(By.CSS_SELECTOR, '#scoring-panel .score-sheet tbody tr:first-child .score-total')]
+                    # The sheet writes a set team's total with a real minus sign.
+                    totals = [int(e.text.replace('−', '-')) for e in self.d.find_elements(By.CSS_SELECTOR, '#scoring-panel .score-sheet tbody tr:first-child .score-total')]
                     check("scoring: the top bar's totals are the scores'", totals == [score['you'], score['them']], (totals, score))
                     # The scores stay up for six seconds: pause first, measure after.
                     self.d.save_screenshot(str(self.out / "scoring-390x844.png"))

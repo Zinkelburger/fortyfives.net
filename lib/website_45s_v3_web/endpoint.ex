@@ -16,6 +16,9 @@ defmodule Website45sV3Web.Endpoint do
   socket "/live", Phoenix.LiveView.Socket,
     websocket: [connect_info: [:peer_data, :x_headers, :user_agent, session: @session_options]]
 
+  # iOS asks for the home-screen icon at the root, whatever the page says.
+  plug Website45sV3Web.RootIcons
+
   # Serve at "/" the static files from "priv/static" directory.
   #
   # You should set gzip to true if you are running phx.digest

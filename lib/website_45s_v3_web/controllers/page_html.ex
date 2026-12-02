@@ -248,7 +248,7 @@ defmodule Website45sV3Web.PageHTML do
           </li>
         </ol>
         <p :if={Enum.all?(cards, &(&1.value != 1))} class="learn-rank-note">
-          No ace: the Ace of Hearts is always trump.
+          There is no ace here, because the Ace of Hearts is always trump.
         </p>
       </div>
     </div>

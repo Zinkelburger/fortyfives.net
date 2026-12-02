@@ -2199,13 +2199,13 @@ defmodule Website45sV3Web.GameLiveTest do
       assert has_element?(view, "#help-pane h3", "Bid")
       assert has_element?(view, "#help-pane", "the dealer is bagged at 15")
       assert has_element?(view, "#help-pane .help-steps", "Confirm Bid")
-      refute has_element?(view, "#help-pane", "Five tricks")
+      refute has_element?(view, "#help-pane", "A hand is five tricks")
 
       view |> element("#help-tab-play") |> render_click()
       assert has_element?(view, ~s(#help-tab-play[aria-selected="true"]))
       refute has_element?(view, "#help-tab-play", "Current")
       refute has_element?(view, "#help-pane .help-now-pill")
-      assert has_element?(view, "#help-pane", "Five tricks")
+      assert has_element?(view, "#help-pane", "A hand is five tricks")
       refute has_element?(view, "#help-pane", "Trump this hand")
 
       view |> element("#help-tab-cards") |> render_click()

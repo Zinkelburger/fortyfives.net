@@ -25,7 +25,7 @@ defmodule Website45sV3Web.RulesGuide do
     {"score", "Score"}
   ]
 
-  @deal_brief "5 cards each, 3 in the kitty."
+  @deal_brief "Each player gets 5 cards, and 3 go face down in the kitty."
 
   # The page's parts, each with the sections inside it, as
   # `{anchor, title, [{anchor, title}]}`. The steps are numbered.
@@ -43,21 +43,21 @@ defmodule Website45sV3Web.RulesGuide do
 
   @questions [
     {"What is the highest card in 45s?",
-     "The 5 of trump. The Jack of trump is next, then the Ace of Hearts."},
+     "The 5 of trump is the highest card. The Jack of trump is next, then the Ace of Hearts."},
     {"How many points win a game of 45s?",
-     "120. A hand is worth 30: 5 a trick and 5 for the highest trump."},
+     "The first team to 120 points wins. A hand is worth 30 points: 5 for each trick and 5 for the highest trump."},
     {"Is the Ace of Hearts always trump?",
      "Yes. It is the third-highest trump in every hand, below the 5 and the Jack of the suit named. Leading it leads trump."},
     {"What does bagged mean?", "The other three players passed, so the dealer has to bid 15."},
     {"What does set mean?",
      "The bidding team took less than it bid. It loses the amount of the bid and scores nothing for the hand."},
     {"Do you have to trump if you cannot follow suit?",
-     "No. With none of the suit led, you can play any card."},
-    {"What does a bid of 30 take?", "All five tricks and the highest trump."},
+     "No. If you have none of the suit led, you can play any card."},
+    {"What does a bid of 30 take?", "A bid of 30 needs all five tricks and the highest trump."},
     {"What if both teams reach 120 in the same hand?", "The bidding team wins."},
     {"Is there a joker?", "No. The deck is 52 cards."},
     {"If no one plays a trump in all 5 tricks, who has the high card?",
-     "No one. The high card is the highest trump, so nobody gets the 5 and the hand is worth 25."}
+     "No one gets it. The high card is the highest trump, so no one scores the 5 points for it, and the hand is worth 25."}
   ]
 
   @doc """
@@ -82,8 +82,8 @@ defmodule Website45sV3Web.RulesGuide do
     [
       %{
         title: "Bid",
-        brief: "#{bids}, or pass. The high bidder names trump.",
-        detail: "If everyone passes, the dealer is bagged at #{least_bid}."
+        brief: "Each player bids #{bids}, or passes. The high bidder names trump.",
+        detail: "If everyone else passes, the dealer is bagged at #{least_bid} and has to bid it."
       },
       %{
         title: "Keep",
@@ -93,14 +93,15 @@ defmodule Website45sV3Web.RulesGuide do
       },
       %{
         title: "Play",
-        brief: "Five tricks. Follow suit or play trump.",
-        detail: "The 5, J and A♥ may renege when a lower trump is led."
+        brief: "A hand is five tricks. You have to follow suit or play a trump.",
+        detail: "The 5, the Jack and the Ace of Hearts can renege when a lower trump is led."
       },
       %{
         title: "Score",
-        brief: "5 a trick, 5 for the highest trump. First to 120.",
+        brief:
+          "Each trick is worth 5 points, and the highest trump is worth 5 more. The first to 120 wins.",
         detail:
-          "Miss your bid and lose it. " <>
+          "If the bidder takes less than the bid, they lose that many points. " <>
             if(teams,
               do: "If both teams get to 120, the bidders win.",
               else: "If several get to 120, the bidder wins."

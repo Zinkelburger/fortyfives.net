@@ -59,16 +59,19 @@
         <p class="learn-list-head"><strong>Who wins</strong></p>
         <ul class="learn-list learn-points">
           <li>Any trump beats any off-suit card.</li>
-          <li>Higher trump beats lower trump.</li>
-          <li>Higher off-suit card beats lower, in the suit led.</li>
+          <li>A higher trump beats a lower trump.</li>
+          <li>When no trump is played, a higher card of the suit led beats a lower one.</li>
         </ul>
 
         <p class="learn-list-head"><strong>Special rules</strong></p>
         <ul class="learn-list learn-points">
-          <li><strong>5 and Jack of trump:</strong> the top two cards.</li>
-          <li><strong>Ace of Hearts:</strong> always trump, like a wildcard; third highest.</li>
-          <li><strong>Red 2 to 10:</strong> high wins (10 beats 9).</li>
-          <li><strong>Black 2 to 10:</strong> low wins (2 beats 3).</li>
+          <li><strong>5 and Jack of trump:</strong> These are the two highest cards.</li>
+          <li>
+            <strong>Ace of Hearts:</strong>
+            It is always trump, like a wildcard. It is the third-highest card.
+          </li>
+          <li><strong>Red 2 to 10:</strong> The higher card wins (10 beats 9).</li>
+          <li><strong>Black 2 to 10:</strong> The lower card wins (2 beats 3).</li>
         </ul>
 
         <section id="trump-order" data-rules-section="Trump">
@@ -147,7 +150,7 @@
             <li>The high bidder leads the first trick.</li>
             <li>Each player plays one card, going left.</li>
             <li>The best card takes the trick.</li>
-            <li>Whoever wins the trick leads the next.</li>
+            <li>Whoever wins the trick leads the next trick.</li>
           </ol>
 
           <h4>What you can play</h4>
@@ -155,23 +158,23 @@
           <ul class="learn-list learn-points">
             <li>
               <strong>You hold the suit led:</strong>
-              Follow suit or play a trump. You can always play a trump.
+              You have to follow suit or play a trump. You can always play a trump.
             </li>
             <li>
               <strong>You have none of the suit led:</strong>
-              Play any card. You never have to trump.
+              You can play any card. You never have to play a trump.
             </li>
             <li>
               <strong>Trump is led:</strong>
-              Play a trump if you have one, unless you can <a href="#reneging">renege</a>. The
+              You have to play a trump if you have one, unless you can <a href="#reneging">renege</a>. The
               Ace of Hearts is always trump, so leading it leads trump.
             </li>
           </ul>
 
           <h4>Who wins the trick</h4>
           <ol class="learn-list">
-            <li>The highest trump.</li>
-            <li>No trump in the trick: the highest card of the suit led.</li>
+            <li>The highest trump wins the trick.</li>
+            <li>If no trump is played, the highest card of the suit led wins the trick.</li>
           </ol>
           <p>See <a href="#cards">Card ranks</a>.</p>
           <.play_along
@@ -189,12 +192,12 @@
           <ul class="learn-list learn-points">
             <li>
               <strong>A lower trump is led:</strong>
-              They can renege. If they are your only trumps, play any card.
+              The top three trumps can renege. If they are your only trumps, you can play any card.
             </li>
             <li>
               <strong>A higher trump is led:</strong>
-              They have to follow. The 5 forces the Jack and the Ace of Hearts, and the Jack
-              forces the Ace of Hearts.
+              They cannot renege. The 5 forces the Jack and the Ace of Hearts to be played, and the
+              Jack forces the Ace of Hearts to be played.
             </li>
           </ul>
           <.renege_cases cases={@renege_cases} />
@@ -208,12 +211,11 @@
         <section id="score" data-rules-section="5. Score">
           <.step_heading number={5} title="Score" />
           <ul class="learn-list learn-points">
-            <li>Each trick: 5 points.</li>
+            <li>Each trick is worth 5 points.</li>
             <li>
-              Highest trump played in the hand: 5 more
-              to the team that played it.
+              The team that played the highest trump in the hand scores 5 more points.
             </li>
-            <li>30 points a hand in all.</li>
+            <li>A hand is worth 30 points in all.</li>
           </ul>
           <p class="learn-list-head"><strong>Who scores</strong></p>
           <ul class="learn-list learn-points">
@@ -233,7 +235,7 @@
           <ul class="learn-list learn-points">
             <li>
               <strong>A bid of 30 needs all five tricks:</strong>
-              25 for the tricks and 5 for the highest trump.
+              That is 25 points for the tricks and 5 for the highest trump.
             </li>
             <li>A score can go below zero.</li>
           </ul>
@@ -242,7 +244,7 @@
           <p>The first team to 120 points wins.</p>
           <p class="learn-callout">
             <strong>Both teams reach 120 in the same hand:</strong>
-            the bidding team wins, even if the other team has more points.
+            The bidding team wins, even if the other team has more points.
           </p>
           <.play_along
             scene={:scoring}

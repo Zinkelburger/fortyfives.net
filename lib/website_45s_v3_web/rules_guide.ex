@@ -132,25 +132,22 @@ defmodule Website45sV3Web.RulesGuide do
   def questions, do: @questions
 
   @doc """
-  The questions as schema.org `FAQPage` JSON for the page's `<head>`, from
-  the same list the page prints.
+  The questions as schema.org `FAQPage` data for the page's `<head>`, from
+  the same list the page prints. The root layout encodes it.
   """
   def questions_json_ld do
-    Jason.encode!(
-      %{
-        "@context" => "https://schema.org",
-        "@type" => "FAQPage",
-        "mainEntity" =>
-          for {question, answer} <- @questions do
-            %{
-              "@type" => "Question",
-              "name" => question,
-              "acceptedAnswer" => %{"@type" => "Answer", "text" => answer}
-            }
-          end
-      },
-      escape: :html_safe
-    )
+    %{
+      "@context" => "https://schema.org",
+      "@type" => "FAQPage",
+      "mainEntity" =>
+        for {question, answer} <- @questions do
+          %{
+            "@type" => "Question",
+            "name" => question,
+            "acceptedAnswer" => %{"@type" => "Answer", "text" => answer}
+          }
+        end
+    }
   end
 
   @doc """

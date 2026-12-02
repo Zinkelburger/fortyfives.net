@@ -32,4 +32,25 @@ defmodule Website45sV3Web.LayoutsTest do
       end
     end
   end
+
+  test "root writes JSON-LD that text in it cannot break out of" do
+    data = %{"text" => "</script><script>alert(1)</script><!--"}
+
+    html =
+      %{inner_content: "", csp_nonce: "test-nonce", json_ld: data}
+      |> Layouts.root()
+      |> rendered_to_string()
+
+    refute html =~ "<script>alert(1)"
+
+    # The last one: the site's own WebApplication block comes first.
+    json =
+      html
+      |> LazyHTML.from_document()
+      |> LazyHTML.query(~s{script[type="application/ld+json"]})
+      |> Enum.map(&LazyHTML.text/1)
+      |> List.last()
+
+    assert Jason.decode!(json) == data
+  end
 end

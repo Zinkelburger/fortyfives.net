@@ -86,7 +86,8 @@
       }
     </script>
     <script :if={assigns[:json_ld]} nonce={assigns[:csp_nonce]} type="application/ld+json">
-      <%= raw(@json_ld) %>
+      <%!-- Encoded here, next to raw/1: :html_safe escapes "</script>" and "<!--". --%>
+      <%= raw(Jason.encode!(@json_ld, escape: :html_safe)) %>
     </script>
   </head>
   <body style="background: #041624;">

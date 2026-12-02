@@ -53,10 +53,11 @@ defmodule Website45sV3Web.RulesGuide do
      "The bidding team took less than it bid. It loses the amount of the bid and scores nothing for the hand."},
     {"Do you have to trump if you cannot follow suit?",
      "No. With none of the suit led, you can play any card."},
-    {"What does a bid of 30 take?",
-     "All five tricks. The team that takes them all has also played the highest trump."},
+    {"What does a bid of 30 take?", "All five tricks and the highest trump."},
     {"What if both teams reach 120 in the same hand?", "The bidding team wins."},
-    {"Is there a joker?", "No. The deck is 52 cards."}
+    {"Is there a joker?", "No. The deck is 52 cards."},
+    {"If no one plays a trump in all 5 tricks, who has the high card?",
+     "No one. The high card is the highest trump, so nobody gets the 5 and the hand is worth 25. If you disagree, say so on GitHub. We can be convinced 🙂"}
   ]
 
   @doc """

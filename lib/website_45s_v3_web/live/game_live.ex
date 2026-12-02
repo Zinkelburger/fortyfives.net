@@ -124,6 +124,8 @@ defmodule Website45sV3Web.GameLive do
       coach: nil,
       coach_asked: false,
       coach_seen: MapSet.new(),
+      coach_due: MapSet.new(),
+      coach_ready: false,
       coach_timer: nil,
       # Session replay (see Website45sV3.Analytics). Only a connected socket
       # can receive chunks; the replay row is opened on the first one.
@@ -206,6 +208,11 @@ defmodule Website45sV3Web.GameLive do
   # once for each of the three in a browser, which remembers them (the
   # CoachMemory hook), and again whenever they open Help. `act` is what the
   # table is waiting on from this player, `coach` the one whose marks show.
+  #
+  # If a bot takes the seat first, or the game pauses on their clock, the
+  # marks stay: every step at once, as what they would have tapped
+  # (`review_kind/1`). Back at the table they get them again straight away
+  # (`coach_due`).
 
   # Milliseconds before the marks appear: on the first hand, and after it.
   @coach_delays %{solo: {20_000, 60_000}, shared: {10_000, 20_000}}
@@ -218,7 +225,28 @@ defmodule Website45sV3Web.GameLive do
   defp act_for(:discard), do: :keep
   defp act_for(:playing), do: :play
 
+  defp review_kind(%{coach_ready: true, auto_playing: bot, idle_paused: paused} = assigns)
+       when bot or paused do
+    kind = review_act(assigns)
+    if kind && kind not in assigns.coach_seen, do: kind
+  end
+
+  defp review_kind(_assigns), do: nil
+
+  defp review_act(%{game_state: %{phase: :bidding}}), do: :bid
+  defp review_act(%{game_state: %{phase: :discard}, confirm_discard_clicked: false}), do: :keep
+  defp review_act(%{game_state: %{phase: :playing, hand: [_ | _]}}), do: :play
+  defp review_act(_assigns), do: nil
+
+  defp note_review(socket) do
+    case review_kind(socket.assigns) do
+      nil -> socket
+      kind -> assign(socket, coach_due: MapSet.put(socket.assigns.coach_due, kind))
+    end
+  end
+
   defp sync_coach(socket) do
+    socket = note_review(socket)
     was = socket.assigns.act
 
     case pending_act(socket.assigns) do
@@ -243,7 +271,8 @@ defmodule Website45sV3Web.GameLive do
       socket
       |> assign(
         coach_asked: false,
-        coach_seen: MapSet.put(socket.assigns.coach_seen, coach)
+        coach_seen: MapSet.put(socket.assigns.coach_seen, coach),
+        coach_due: MapSet.delete(socket.assigns.coach_due, coach)
       )
       |> push_event("coach_done", %{kind: Atom.to_string(coach)})
     end
@@ -255,7 +284,7 @@ defmodule Website45sV3Web.GameLive do
 
   defp start_coach(socket, act) do
     cond do
-      socket.assigns.coach_asked ->
+      socket.assigns.coach_asked or act in socket.assigns.coach_due ->
         assign(socket, coach: act)
 
       not connected?(socket) or act in socket.assigns.coach_seen ->
@@ -437,7 +466,14 @@ defmodule Website45sV3Web.GameLive do
     seen =
       for act <- [:bid, :keep, :play], Atom.to_string(act) in seen, into: MapSet.new(), do: act
 
-    socket = assign(socket, coach_seen: MapSet.union(socket.assigns.coach_seen, seen))
+    socket =
+      socket
+      |> assign(
+        coach_ready: true,
+        coach_seen: MapSet.union(socket.assigns.coach_seen, seen),
+        coach_due: MapSet.difference(socket.assigns.coach_due, seen)
+      )
+      |> note_review()
 
     if socket.assigns.act in seen and not socket.assigns.coach_asked,
       do: {:noreply, socket |> cancel_coach_timer() |> assign(coach: nil)},
@@ -762,6 +798,7 @@ defmodule Website45sV3Web.GameLive do
       |> then(&assign(&1, :score, header_score(&1)))
       |> assign(:in_hand, assigns.game_state.phase in [:bidding, :discard, :playing])
       |> assign(:partners, assigns.partners_visible && next_seats(assigns))
+      |> assign(:review, review_kind(assigns))
 
     ~H"""
     <div
@@ -1579,6 +1616,7 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:bid_values, @bid_values)
       |> assign(:suit_symbols, @suit_symbols)
       |> assign(:bid_step, bid_step(assigns))
+      |> assign(:bid_marks, bid_marks(assigns))
       |> then(fn a ->
         if a.game_state.bagged and is_current_player, do: assign(a, :selected_bid, "15"), else: a
       end)
@@ -1602,7 +1640,7 @@ defmodule Website45sV3Web.GameLive do
           aria-label="Bid amount"
         >
           <TableHelp.step_mark
-            :if={@bid_step == {:bid, :bid}}
+            :if={{:bid, :bid} in @bid_marks}
             id="step-bid"
             flow={:bid}
             step={:bid}
@@ -1628,9 +1666,9 @@ defmodule Website45sV3Web.GameLive do
           aria-label="Trump suit"
         >
           <TableHelp.step_mark
-            :if={match?({_, :trump}, @bid_step)}
+            :for={{flow, :trump} <- @bid_marks}
             id="step-trump"
-            flow={elem(@bid_step, 0)}
+            flow={flow}
             step={:trump}
             point="up"
             class="step-below"
@@ -1665,6 +1703,12 @@ defmodule Website45sV3Web.GameLive do
   defp bid_step(%{coach: :bid, selected_suit: nil}), do: {:bid, :trump}
   defp bid_step(%{coach: :bid}), do: {:bid, :confirm}
   defp bid_step(_assigns), do: nil
+
+  # The marks on the bid keys: the step being made, or, with a bot in the
+  # seat or the game paused on the clock, each key to have tapped.
+  defp bid_marks(%{review: :bid, game_state: %{bagged: true}}), do: [{:bagged, :trump}]
+  defp bid_marks(%{review: :bid}), do: [{:bid, :bid}, {:bid, :trump}]
+  defp bid_marks(assigns), do: List.wrap(bid_step(assigns))
 
   defp bid_selection_complete?(nil, _suit), do: false
   defp bid_selection_complete?(_bid, nil), do: false
@@ -1761,6 +1805,8 @@ defmodule Website45sV3Web.GameLive do
       # Your own line has no "not yet" dash: the turn line says it is on you.
       |> assign(:my_status, seat_status(state, assigns.user_id) -- [:waiting])
       |> assign(:selection_version, hand_selection_version(assigns))
+      # The mark on the cards: the step being made, or the one to have made.
+      |> assign(:hand_flow, Enum.find([assigns.coach, assigns.review], &(&1 in [:keep, :play])))
       |> bagged_bid(my_turn)
 
     ~H"""
@@ -1782,9 +1828,9 @@ defmodule Website45sV3Web.GameLive do
           <.seat_status_line status={@my_status} />
         </span>
         <TableHelp.step_mark
-          :if={@coach in [:keep, :play]}
+          :if={@hand_flow}
           id="step-cards"
-          flow={@coach}
+          flow={@hand_flow}
           step={:cards}
           class="step-beside step-before-pick"
         />

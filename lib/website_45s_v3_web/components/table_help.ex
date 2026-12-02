@@ -2,8 +2,8 @@ defmodule Website45sV3Web.TableHelp do
   @moduledoc """
   Help at the game table: the numbered marks that point a new player at
   what to tap (`step_mark/1`), the arrow beside Resume (`resume_arrow/1`),
-  and the `?` dialog (`help_panel/1`), a list of the hand's parts beside the
-  one that is open. The rules it prints are `RulesGuide`'s, so a rule is
+  and the `?` dialog (`help_panel/1`): the four parts of a hand, then Cards
+  and Table to look things up, in a list beside the one that is open. The rules it prints are `RulesGuide`'s, so a rule is
   still written once.
   """
   use Phoenix.Component
@@ -118,7 +118,7 @@ defmodule Website45sV3Web.TableHelp do
           id={"help-tab-#{key}"}
           type="button"
           role="tab"
-          class="help-tab"
+          class={["help-tab", key in [:cards, :table] && "help-tab-ref"]}
           aria-selected={to_string(key == @tab)}
           aria-controls="help-pane"
           phx-click="help_tab"

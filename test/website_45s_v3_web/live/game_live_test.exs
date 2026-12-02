@@ -2177,17 +2177,87 @@ defmodule Website45sV3Web.GameLiveTest do
       :sys.replace_state(pid, &%{&1 | current_player_id: user})
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       assert html =~ ~r/id="turn-clock"[^>]*data-ends="bot"/
+      render_hook(view, "coach_seen", %{"seen" => []})
 
-      # The steps were showing when the bot took the move: they are not
-      # counted as shown.
       send(view.pid, {:coach, :bid})
       assert marks(render(view)) == [["step-bid"]]
+
+      # The bot takes the move. The steps stay, both keys at once and
+      # nothing ringed, and are not counted as shown.
       :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.new([user])})
       html = push_state(view, pid, user)
-      assert marks(html) == []
+      assert marks(html) == [["step-bid"], ["step-trump"]]
+      refute html =~ "step-target"
       refute_push_event(view, "coach_done", %{}, 50)
       assert has_element?(view, ".hand-actions.with-arrow .resume-arrow")
       assert has_element?(view, "#resume-control-overlay", "Resume playing")
+
+      # Back in the seat they are shown the first step at once.
+      :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.new()})
+      html = push_state(view, pid, user)
+      assert marks(html) == [["step-bid"]]
+      assert has_element?(view, ".bid-numbers.step-target")
+    end
+
+    test "a bot in the seat shows the steps of the keep and the play too, until they are known",
+         %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_discard(pid)
+      hold_bots()
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.new([user])})
+
+      # Nothing before the browser has said what it has shown.
+      assert marks(push_state(view, pid, user)) == []
+      render_hook(view, "coach_seen", %{"seen" => ["play"]})
+      assert has_element?(view, ".hand-seat #step-cards", "Tap cards")
+      refute has_element?(view, "#step-confirm")
+
+      drive_to_playing(pid)
+      :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.new([user])})
+      html = push_state(view, pid, user)
+      assert html =~ "Bot playing"
+      assert marks(html) == []
+    end
+
+    test "a game paused on the clock keeps the steps on the table", %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_solo_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      render_hook(view, "coach_seen", %{"seen" => []})
+
+      send(pid, {:idle_timeout, user, :bidding})
+      html = push_state(view, pid, user)
+      assert paused?(html)
+      assert marks(html) == [["step-bid"], ["step-trump"]]
+
+      render_hook(view, "resume_control", %{})
+      assert marks(push_state(view, pid, user)) == [["step-bid"]]
+
+      # A pause of their own is not a sign of being lost.
+      view |> element(~s(button[phx-value-bid-number="20"])) |> render_click()
+      view |> element(~s(button[phx-value-bid-suit="clubs"])) |> render_click()
+      view |> element("#confirm-bid-button") |> render_click()
+      :sys.replace_state(pid, &%{&1 | current_player_id: user, bids: %{}})
+      view |> element("#pause-button") |> render_click()
+      assert marks(push_state(view, pid, user)) == []
+    end
+
+    test "Help lists the four parts of a hand, then what is looked up", %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      view |> element("#open-rules") |> render_click()
+
+      html = render(view)
+
+      tabs =
+        Regex.scan(~r/id="help-tab-([a-z]+)"[^>]*class="([^"]*)"/, html, capture: :all_but_first)
+
+      assert Enum.map(tabs, &hd/1) == ~w(bid keep play score cards table)
+      assert for([tab, class] <- tabs, class =~ "help-tab-ref", do: tab) == ~w(cards table)
     end
   end
 end

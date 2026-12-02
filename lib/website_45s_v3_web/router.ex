@@ -64,8 +64,8 @@ defmodule Website45sV3Web.Router do
         "frame-ancestors 'self'",
         "form-action 'self'",
         "script-src 'self' 'nonce-#{nonce}' 'strict-dynamic' https://challenges.cloudflare.com",
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-        "font-src 'self' data: https://fonts.gstatic.com",
+        "style-src 'self' 'unsafe-inline'",
+        "font-src 'self' data:",
         "img-src 'self' data:",
         "connect-src 'self' wss://fortyfives.net wss://www.fortyfives.net https://challenges.cloudflare.com",
         # 'self' keeps Phoenix LiveReload's iframe working in dev; an explicit

@@ -33,11 +33,13 @@ defmodule Website45sV3Web.ErrorHTML do
         <meta name="robots" content="noindex" />
         <title>{@title} | Forty Fives</title>
         <link rel="icon" type="image/svg+xml" href="/images/favicon.svg" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap"
-          rel="stylesheet"
-        />
         <style>
+          @font-face {
+            font-family: 'Roboto';
+            font-weight: 400 700;
+            font-display: swap;
+            src: url("/fonts/roboto-latin-v51.woff2?vsn=d") format("woff2");
+          }
           * { box-sizing: border-box; }
           html, body { margin: 0; min-height: 100%; }
           body {

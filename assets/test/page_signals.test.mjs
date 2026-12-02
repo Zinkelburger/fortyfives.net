@@ -4,7 +4,7 @@ import {createPageSignals, BEACON_PATH, NO_CONNECT_MS} from '../js/page_signals.
 
 // A window as far as the signals look at it. `navigation` is the Navigation
 // API where the browser has one.
-function fakeWindow(t, {pathname = '/play', visibility = 'visible', navigation = true, main = true} = {}) {
+function fakeWindow(t, {pathname = '/play', visibility = 'visible', navigation = true, main = true, token = 'tok'} = {}) {
   let now = 1_000_000
   t.mock.method(Date, 'now', () => now)
   const listeners = {win: {}, doc: {}, nav: {}}
@@ -20,7 +20,11 @@ function fakeWindow(t, {pathname = '/play', visibility = 'visible', navigation =
       visibilityState: visibility,
       referrer: 'https://www.facebook.com/',
       addEventListener: on('doc'),
-      querySelector: selector => (selector === '[data-phx-main]' && main ? {} : null),
+      querySelector: selector => {
+        if (selector === '[data-phx-main]') return main ? {} : null
+        if (selector === "meta[name='csrf-token']" && token) return {getAttribute: name => (name === 'content' ? token : null)}
+        return null
+      },
     },
     navigator: {
       onLine: true,
@@ -164,7 +168,7 @@ test('Back announced by the browser is the reason the page gives as it unloads',
   page.pagehide()
 
   assert.deepEqual(page.beacons, [{
-    url: BEACON_PATH, name: 'page_exit', path: '/play', how: 'back', to: '/game/ABC123',
+    url: BEACON_PATH, name: 'page_exit', path: '/play', _csrf_token: 'tok', how: 'back', to: '/game/ABC123',
     vw: '390', vh: '844', ref: 'https://www.facebook.com/',
   }])
 })
@@ -182,7 +186,7 @@ test('Forward, a reload, a link out and the site\'s own redirect are told apart'
     const page = fakeWindow(t)
     page.navigate(event)
     page.pagehide()
-    const {url: _url, path: _path, name: _name, vw: _vw, vh: _vh, ref: _ref, ...exit} = page.beacons[0]
+    const {url: _url, path: _path, name: _name, _csrf_token: _token, vw: _vw, vh: _vh, ref: _ref, ...exit} = page.beacons[0]
     assert.deepEqual(exit, expected)
   }
 })
@@ -241,7 +245,7 @@ test('a page with no live connection after the wait says so', t => {
   assert.equal(page.timers[0].ms, NO_CONNECT_MS)
   page.timers[0].fn()
   assert.deepEqual(page.beacons, [{
-    url: BEACON_PATH, name: 'no_connect', path: '/play', waited_ms: String(NO_CONNECT_MS), offline: '1',
+    url: BEACON_PATH, name: 'no_connect', path: '/play', _csrf_token: 'tok', waited_ms: String(NO_CONNECT_MS), offline: '1',
     vw: '390', vh: '844', ref: 'https://www.facebook.com/',
   }])
 })
@@ -269,4 +273,11 @@ test('a browser without beacons loses nothing else', t => {
   page.pagehide()
   page.timers[0].fn()
   assert.deepEqual(page.beacons, [])
+})
+
+test('a page without a CSRF token sends its beacon without one', t => {
+  const page = fakeWindow(t, {token: null})
+  page.pagehide()
+  assert.equal(page.beacons[0].name, 'page_exit')
+  assert.equal('_csrf_token' in page.beacons[0], false)
 })

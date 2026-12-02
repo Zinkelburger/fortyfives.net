@@ -56,6 +56,9 @@ export function createPageSignals(win = window) {
   function beacon(name, data) {
     if (typeof win.navigator?.sendBeacon !== 'function') return
     const body = new URLSearchParams({name, path: path()})
+    // A beacon cannot set headers, so the CSRF token goes in the body.
+    const token = doc.querySelector("meta[name='csrf-token']")?.getAttribute('content')
+    if (token) body.set('_csrf_token', token)
     const all = {...data, vw: win.innerWidth, vh: win.innerHeight, ref: doc.referrer}
     for (const [key, value] of Object.entries(all)) {
       if (value !== undefined && value !== null && value !== '' && value !== false) body.set(key, String(value))

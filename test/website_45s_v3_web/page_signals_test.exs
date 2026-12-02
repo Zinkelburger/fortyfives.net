@@ -206,6 +206,31 @@ defmodule Website45sV3Web.PageSignalsTest do
       assert data == %{"waited_ms" => 10_000, "offline" => true}
     end
 
+    test "is kept only with the page's CSRF token", %{conn: conn} do
+      conn = get(conn, ~p"/rules")
+
+      [token] =
+        Regex.run(~r/<meta name="csrf-token" content="([^"]+)"/, html_response(conn, 200),
+          capture: :all_but_first
+        )
+
+      params = %{"name" => "no_connect", "path" => "/play", "waited_ms" => "10000"}
+
+      # ConnTest skips the check unless told not to.
+      checked = fn conn -> conn |> recycle() |> put_private(:plug_skip_csrf_protection, false) end
+
+      for bad <- [params, Map.put(params, "_csrf_token", "forged")] do
+        refused = conn |> checked.() |> beacon(bad)
+        assert response(refused, 204) == ""
+        assert get_resp_header(refused, "set-cookie") == []
+      end
+
+      assert events(~w(no_connect)) == []
+
+      conn |> checked.() |> beacon(Map.put(params, "_csrf_token", token))
+      assert [%SiteEvent{path: "/play"}] = events(~w(no_connect))
+    end
+
     test "what is not a signal of one of the site's pages is dropped", %{conn: conn} do
       conn = visitor(conn)
 

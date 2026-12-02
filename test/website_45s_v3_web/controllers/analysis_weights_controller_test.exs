@@ -26,5 +26,6 @@ defmodule Website45sV3Web.AnalysisWeightsControllerTest do
     end
 
     assert get(conn, "/analysis/weights/..%2Fteam4.bin").status == 404
+    assert get(conn, "/analysis/weights/..%2F..%2Fconfig%2Fprod.exs-x").status == 404
   end
 end

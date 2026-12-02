@@ -5,9 +5,9 @@ defmodule Website45sV3Web.PageSignalController do
   (`"no_connect"`). See `Website45sV3Web.PageSignals` for what is kept.
 
   The answer is always an empty 204: a beacon's sender is gone or cannot
-  use it. The visitor is the one in the session cookie, which the browser
-  only sends from this site's own pages (`SameSite=Lax`); a post without
-  one is dropped. A beacon carries no authority, so no CSRF token is asked.
+  use it. The visitor is the one in the session cookie, and the post must
+  carry the page's CSRF token (`_csrf_token`); one without a visitor or a
+  good token is dropped.
   """
   use Website45sV3Web, :controller
 

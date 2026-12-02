@@ -23,12 +23,13 @@ defmodule Website45sV3Web.Router do
   end
 
   # For the analytics beacons: the session says which visitor, nothing else
-  # is needed and no cookie is set (see PageSignalController). A beacon cannot
-  # carry a CSRF token, and the SameSite=Lax session cookie is not sent with
-  # another site's post, so none is asked.
-  # sobelow_skip ["Config.CSRF"]
+  # is needed and no cookie is set (see PageSignalController). The beacon
+  # carries the page's CSRF token in its body. One without a good token goes
+  # on with an empty session, so it is dropped like any post with no visitor,
+  # and the visitor's own session is left alone.
   pipeline :beacon do
     plug :fetch_session
+    plug :protect_from_forgery, with: :clear_session
   end
 
   scope "/site", Website45sV3Web do

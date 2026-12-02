@@ -99,6 +99,32 @@ defmodule Website45sV3Web.PageSignalsTest do
 
       assert length(events(~w(page_hidden))) == 150
     end
+
+    test "one visitor's pages together record only so many", %{conn: conn} do
+      limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, limits) end)
+
+      Application.put_env(
+        :website_45s_v3,
+        :security_rate_limits,
+        Keyword.put(limits, :page_signals, max_visitor: 5)
+      )
+
+      # The same browser opens the lobby again and again.
+      conn = visitor(conn)
+
+      for _ <- 1..3 do
+        {:ok, view, _html} = live(conn, ~p"/play")
+        for _ <- 1..3, do: signal(view, "page_hidden")
+      end
+
+      assert length(events(~w(page_hidden))) == 5
+
+      # Another visitor is not held to it.
+      {:ok, view, _html} = live(build_conn(), ~p"/play")
+      signal(view, "page_hidden")
+      assert length(events(~w(page_hidden))) == 6
+    end
   end
 
   describe "as a beacon" do

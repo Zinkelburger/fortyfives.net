@@ -43,10 +43,13 @@ defmodule Website45sV3Web.PageSignals do
   handled by a hook `attach/1` puts on every LiveView. The last two come
   as beacons to `Website45sV3Web.PageSignalController`, since they are sent
   as the connection goes, or without one. The browser is not trusted: only
-  the names and fields listed here are kept, each checked, and one page or
-  visitor records a limited number of them.
+  the names and fields listed here are kept, each checked, and a limited
+  number is recorded: 150 for one page over its socket, and for one
+  visitor what `Website45sV3.Security.RateLimiter` allows
+  (`check_page_signal/1` over sockets, `check_signal/1` for beacons).
   """
 
+  alias Website45sV3.Security.RateLimiter
   alias Website45sV3Web.SiteTracking
 
   @max_per_page 150
@@ -70,7 +73,8 @@ defmodule Website45sV3Web.PageSignals do
 
     with true <- recorded < @max_per_page,
          route when is_binary(route) <- route(socket),
-         {name, attrs} <- signal(params, route, socket.assigns) do
+         {name, attrs} <- signal(params, route, socket.assigns),
+         :ok <- RateLimiter.check_page_signal(visitor_id(socket)) do
       SiteTracking.track(socket, name, Map.put(attrs, :path, route))
       {:halt, Phoenix.LiveView.put_private(socket, :page_signals, recorded + 1)}
     else
@@ -82,6 +86,9 @@ defmodule Website45sV3Web.PageSignals do
 
   defp route(%{assigns: %{site_tracking: %{last_route: route}}}), do: route
   defp route(_socket), do: nil
+
+  defp visitor_id(%{assigns: %{site_tracking: %{visitor_id: id}}}), do: id
+  defp visitor_id(_socket), do: nil
 
   defp signal(%{"name" => name} = params, route, assigns)
        when name in ["page_hidden", "page_shown"] and route in @watched do

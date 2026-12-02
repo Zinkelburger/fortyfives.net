@@ -30,6 +30,7 @@ defmodule Website45sV3.Security.RateLimiter do
   @default_username [window_ms: 24 * 60 * 60 * 1000, max_account: 5]
   @default_seats [window_ms: 10 * 60 * 1000, max_player: 100]
   @default_signals [window_ms: 10 * 60 * 1000, max_visitor: 120]
+  @default_page_signals [window_ms: 10 * 60 * 1000, max_visitor: 600]
 
   @defaults [
     login: @default_login,
@@ -39,7 +40,8 @@ defmodule Website45sV3.Security.RateLimiter do
     bots: @default_bots,
     username: @default_username,
     seats: @default_seats,
-    signals: @default_signals
+    signals: @default_signals,
+    page_signals: @default_page_signals
   ]
 
   @sweep_interval_ms 5 * 60 * 1000
@@ -209,6 +211,22 @@ defmodule Website45sV3.Security.RateLimiter do
   def check_signal(visitor_id) do
     config = limits(:signals)
     hit([{{:signal_visitor, opaque_key(visitor_id)}, config[:max_visitor]}], config[:window_ms])
+  end
+
+  @doc """
+  Records one signal a page of `visitor_id` sent over its socket: a tap in
+  the lobby, the page going to the background or coming back
+  (`Website45sV3Web.PageSignals`). A page sends at most 150 and then stops,
+  but a browser can open pages without end; the budget is one a second, kept
+  up for ten minutes, which is four busy pages.
+  """
+  def check_page_signal(visitor_id) do
+    config = limits(:page_signals)
+
+    hit(
+      [{{:page_signal_visitor, opaque_key(visitor_id)}, config[:max_visitor]}],
+      config[:window_ms]
+    )
   end
 
   @doc false

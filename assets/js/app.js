@@ -296,10 +296,17 @@ arrival.watch(liveSocket.socket)
 // load the page again, or the handoff URL the server sent.
 window.addEventListener("phx:ff-reload", e => window.location.replace(e.detail.to || window.location.href))
 
-// Show progress bar on live navigation and form submits
+// Progress bar for live navigation and form submits only. Not for "initial"
+// (the socket joining a page the server already rendered: nothing on screen
+// waits for it, and on a phone the join often outlasts the 300 ms delay) nor
+// "error" (a lost connection, which the reconnecting flash already shows and
+// which kept the bar up until the socket came back).
+const BAR_KINDS = new Set(["patch", "redirect", "element"])
 topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
-window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
-window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
+window.addEventListener("phx:page-loading-start", e => {
+  if (BAR_KINDS.has(e.detail?.kind)) topbar.show(300)
+})
+window.addEventListener("phx:page-loading-stop", _e => topbar.hide())
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()

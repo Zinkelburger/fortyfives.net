@@ -72,14 +72,27 @@ export const RulesNav = {
     window.addEventListener('resize', this.onScroll)
     document.addEventListener('click', this.onClick)
     document.addEventListener('keydown', this.onKey)
-    // Back, Forward or a typed #section move to a heading too.
-    this.onHash = () => this.layOut()
+    // Back, Forward or a typed #section move to a heading too. The browser
+    // jumps before these events, over guessed heights; once they are real
+    // the heading is kept where it was on screen. (Chrome and Firefox do
+    // that themselves, scroll anchoring; Safari does not.)
+    this.onHash = () => {
+      const target = this.target()
+      const before = target?.getBoundingClientRect().top
+      if (!this.layOut() || !target) return
+      const moved = target.getBoundingClientRect().top - before
+      if (Math.abs(moved) <= 1) return
+      // 'instant' beats the page's smooth scrolling; older Safari rejects it.
+      try { window.scrollBy({top: moved, behavior: 'instant'}) } catch (_error) { window.scrollBy(0, moved) }
+    }
     window.addEventListener('hashchange', this.onHash)
     window.addEventListener('popstate', this.onHash)
     this.update()
     // Opened at a section (a shared link, a search result): every height
-    // above it should be real, not a guess.
-    if (window.location?.hash) this.layOut()
+    // above it should be real, not a guess. The reader may have scrolled on
+    // since the browser's jump, so the heading keeps its place on screen
+    // rather than being brought back to the top.
+    if (window.location?.hash) this.onHash()
     else this.reveal()
   },
 
@@ -128,11 +141,21 @@ export const RulesNav = {
     idle(next)
   },
 
+  // Whether it laid out a part that was not yet.
   layOut() {
-    if (this.laidOut || !document.head) return
+    if (this.laidOut || !document.head) return false
     this.laidOut = true
+    const left = this.sections.some(section => getComputedStyle(section).contentVisibility === 'auto')
     this.shown().textContent = '#rules section{content-visibility:visible}'
     void this.el.offsetHeight
+    return left
+  },
+
+  // The element the address's #fragment names, if any.
+  target() {
+    let id = ''
+    try { id = decodeURIComponent(window.location?.hash?.slice(1) || '') } catch (_error) { return null }
+    return (id && document.getElementById(id)) || null
   },
 
   track(name, data) {

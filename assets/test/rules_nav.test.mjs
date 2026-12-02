@@ -9,7 +9,7 @@ test('the section being read is the last whose heading reached the line', () => 
   assert.equal(currentIndex([-900, -300, -10], 24), 2)
 })
 
-function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = '', deferred = []}) {
+function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = '', deferred = [], targets = {}, onLayout = () => {}}) {
   const listeners = {}
   const section = (id, title, top) => ({
     id, dataset: {rulesSection: title}, getBoundingClientRect: () => ({top}),
@@ -53,12 +53,14 @@ function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = ''
   const idles = []
   const head = {style: null, appendChild(node) { head.style = node; node.remove = () => { head.style = null } }}
   let layouts = 0
-  Object.defineProperty(el, 'offsetHeight', {get: () => ++layouts})
+  Object.defineProperty(el, 'offsetHeight', {get: () => { onLayout(); return ++layouts }})
+  const scrolls = []
   globalThis.window = {...target, innerHeight: 800, scrollY, location: {hash},
+    scrollBy: options => scrolls.push(options),
     requestIdleCallback: fn => idles.push(fn)}
   globalThis.document = {...target, documentElement: {scrollHeight: pageHeight}, head,
     createElement: () => ({textContent: ''}),
-    getElementById: id => head.style && head.style.id === id ? head.style : null}
+    getElementById: id => head.style && head.style.id === id ? head.style : targets[id] ?? null}
   const shownCss = () => head.style?.textContent ?? ''
   const deferredNow = section => deferred.includes(section.id) &&
     !shownCss().includes(`#${section.id}{`) && !shownCss().includes('#rules section{')
@@ -71,7 +73,7 @@ function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = ''
   hook.mounted()
   const idle = () => { const fn = idles.shift(); fn && fn() }
   return {hook, links, label, list, toggle, toggleAttrs, listeners, idles, idle, shownCss,
-    layouts: () => layouts, head}
+    layouts: () => layouts, head, scrolls}
 }
 
 test('at the top the first section is current', t => {
@@ -268,4 +270,27 @@ test('leaving the page removes the marks and stops laying out', t => {
   idle()
   assert.equal(head.style, null)
   assert.equal(listeners.hashchange, undefined)
+})
+
+test('a jump made over guessed heights keeps the heading where it was on screen', t => {
+  // The guessed heights above #score were 900 px too tall: once laid out
+  // the heading sits 900 px higher, unless the browser anchors the scroll.
+  let top = 0
+  const score = {getBoundingClientRect: () => ({top})}
+  const opened = fixture(t, {tops: [400, 1200, 3000], hash: '#score', deferred: ['cards'],
+    targets: {score}, onLayout: () => { top = -900 }})
+  assert.deepEqual(opened.scrolls, [{top: -900, behavior: 'instant'}])
+  opened.hook.destroyed()
+
+  // Chrome and Firefox anchor the scroll themselves: nothing moves, no scroll.
+  top = 0
+  const anchored = fixture(t, {tops: [400, 1200, 3000], hash: '#score', deferred: ['cards'], targets: {score}})
+  assert.deepEqual(anchored.scrolls, [])
+  anchored.hook.destroyed()
+
+  // Everything already laid out: the browser's own jump stands.
+  const settled = fixture(t, {tops: [400, 1200, 3000], hash: '#score', targets: {score},
+    onLayout: () => { top = -900 }})
+  settled.listeners.hashchange()
+  assert.deepEqual(settled.scrolls, [])
 })

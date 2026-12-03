@@ -1626,7 +1626,6 @@ defmodule Website45sV3Web.QueueLive do
     ~H"""
     <div class="queue-cards table-seats">
       <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
-        <p class="seat-pair-label" aria-hidden="true">Partners</p>
         <%= for {seat, player} <- pair do %>
           <div
             :if={player}
@@ -1872,8 +1871,12 @@ defmodule Website45sV3Web.QueueLive do
     <div class="tabs-container">
       <.lobby_tabs tab="private" on_lobby />
       <div id="queue-root" class="queue-page">
-        <.lobby_head title="Private Game" hide_title {name_assigns(assigns)} />
-        <p class="queue-subtitle">Share this link with friends:</p>
+        <.lobby_head
+          title="Private Game"
+          hide_title
+          info="Share this link with friends:"
+          {name_assigns(assigns)}
+        />
         <div class="share-link-row">
           <.share_link private_id={@private_id} />
         </div>

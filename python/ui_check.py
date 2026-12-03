@@ -41,12 +41,19 @@ PAGES = {
 MAX_HEADER_HEIGHT = 160
 LOGO_WIDTH_RANGE = (100, 180)
 
-# Action button colours (computed background-color). The large bold labels
-# keep these brighter shades on purpose; see the palette note in app.css.
+# Action button colours (computed background-color) per page. One button is
+# filled at a time: Join before joining, then "Add a bot"; Leave and the bot
+# button out of the queue are outlines. See the palette note in app.css.
+TRANSPARENT = "rgba(0, 0, 0, 0)"
 EXPECTED_BUTTON_COLORS = {
-    "#join-queue-button": "rgb(94, 144, 90)",
-    "#leave-queue-button": "rgb(212, 4, 34)",
-    "#add-bot-button": "rgb(37, 99, 235)",
+    "play": {
+        "#join-queue-button": "rgb(94, 144, 90)",
+        "#add-bot-button": TRANSPARENT,
+    },
+    "play-joined": {
+        "#leave-queue-button": TRANSPARENT,
+        "#add-bot-button": "rgb(37, 99, 235)",
+    },
 }
 
 FREEZE_CSS = """
@@ -180,8 +187,8 @@ class UiCheck:
                     f"'{first['label']}' is {first['height']}px",
                 )
 
-    def check_colors(self, driver, where: str) -> None:
-        for selector, expected in EXPECTED_BUTTON_COLORS.items():
+    def check_colors(self, driver, where: str, page: str) -> None:
+        for selector, expected in EXPECTED_BUTTON_COLORS[page].items():
             actual = self.js(
                 driver,
                 """
@@ -272,7 +279,7 @@ class UiCheck:
                         self.check_layout(driver, where, viewport)
                         if name in ("play", "play-joined"):
                             self.check_queue_buttons(driver, where)
-                            self.check_colors(driver, where)
+                            self.check_colors(driver, where, name)
                     self.screenshot(driver, f"{viewport}-{name}", width, height)
                     if name == "play-joined":
                         # Free the seat so the next page starts from an empty queue.

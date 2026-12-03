@@ -545,7 +545,10 @@ defmodule Website45sV3Web.GameLiveTest do
       wait_until(fn -> GameController.get_game_state(pid).bagged end)
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      assert html =~ "Bagged · Choose trump"
+
+      assert html =~
+               ~r{<span class="turn-head">Bagged</span>\s*<span class="turn-rest"> · Choose trump</span>}
+
       assert html =~ ~r/class="hand-seat".*You.*Bagged/s
       assert html =~ ~r/id="pass-bid-button"[^>]*disabled/
       # 15 is the only bid, so the summary does not repeat it.
@@ -1955,7 +1958,10 @@ defmodule Website45sV3Web.GameLiveTest do
       assert GameController.get_game_state(pid).pause
       assert paused?(html)
       assert has_element?(view, ~s(#pause-button[phx-click="unpause"]), "Resume")
-      assert html =~ ~r/<p class="turn-text"[^>]*>\s*Paused\s*<\/p>/
+
+      assert html =~
+               ~r{<p class="turn-text"[^>]*>\s*<svg class="turn-icon".*?</svg><span class="turn-head">Paused</span>\s*</p>}s
+
       # No turn: no bar, no title, no draining edge, no bid keys.
       assert turn_line(html) =~ ~s(data-your-turn="false")
       refute hd(Regex.run(~r/<span[^>]*id="turn-edge"[^>]*>/, html)) =~ "data-ms-left"
@@ -2019,7 +2025,10 @@ defmodule Website45sV3Web.GameLiveTest do
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       assert paused?(html)
       assert has_element?(view, "#pause-button", "Resume")
-      assert html =~ ~r/<p class="turn-text"[^>]*>\s*Paused\s*<\/p>/
+
+      assert html =~
+               ~r{<p class="turn-text"[^>]*>\s*<svg class="turn-icon".*?</svg><span class="turn-head">Paused</span>\s*</p>}s
+
       assert html =~ ~s(id="pause-clock")
       assert html =~ ~r/id="player-hand"[^>]*data-locked="true"/
     end
@@ -2066,7 +2075,10 @@ defmodule Website45sV3Web.GameLiveTest do
       view |> element("#pause-button") |> render_click()
       html = render(view)
       assert html =~ ~r/id="scoring-countdown"[^>]*data-paused="true"/
-      assert html =~ ~r/<p class="turn-text"[^>]*>\s*Paused\s*<\/p>/
+
+      assert html =~
+               ~r{<p class="turn-text"[^>]*>\s*<svg class="turn-icon".*?</svg><span class="turn-head">Paused</span>\s*</p>}s
+
       # The same scores the view saw arrive: the browser has played it
       # already (the hook keys it to the hand), and nothing re-arms it.
       assert scoring_panel(html) =~ ~s(data-celebrate="hand")

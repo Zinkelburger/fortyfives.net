@@ -989,8 +989,10 @@ defmodule Website45sV3Web.GameLive do
           phx-hook="TurnAttention"
           data-your-turn={to_string(your_turn?(assigns))}
         >
+          <%!-- As wide as the held clock pill, so the words stay centred. --%>
+          <span class="turn-clock-mirror" aria-hidden="true"></span>
           <p class="turn-text" aria-live="polite" title={turn_message(assigns)}>
-            {turn_message(assigns)}
+            <.turn_words message={turn_message(assigns)} />
           </p>
           <span
             :if={@pause_ms_left}
@@ -1228,7 +1230,6 @@ defmodule Website45sV3Web.GameLive do
     <div class="next-pairs-wrap">
       <div id="next-pairs" class="queue-cards table-seats next-pairs">
         <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
-          <p class="seat-pair-label" aria-hidden="true">Partners</p>
           <div
             :for={seat <- pair}
             class={[
@@ -1431,6 +1432,27 @@ defmodule Website45sV3Web.GameLive do
       id when id == assigns.user_id -> "Your turn · Choose a card"
       id -> "#{assigns.game_state.player_map[id]}'s turn"
     end
+  end
+
+  # The turn line in two weights: what is happening ("Your turn"), then,
+  # lighter, what to do ("· Choose a card"). "Paused" carries the pause
+  # button's mark.
+  attr :message, :string, required: true
+
+  defp turn_words(assigns) do
+    {head, rest} =
+      case String.split(assigns.message, " · ", parts: 2) do
+        [head, rest] -> {head, rest}
+        [head] -> {head, nil}
+      end
+
+    assigns = assign(assigns, head: head, rest: rest)
+
+    ~H"""
+    <svg :if={@head == "Paused"} class="turn-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M7 5h3.2v14H7zM13.8 5H17v14h-3.2z" />
+    </svg><span class="turn-head">{@head}</span><span :if={@rest} class="turn-rest"> · {@rest}</span>
+    """
   end
 
   # The seat is the viewer's to act on (their bid, their keep or their

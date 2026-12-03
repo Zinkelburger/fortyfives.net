@@ -65,7 +65,11 @@ defmodule Website45sV3Web.PrivacyLive do
           A recording of the game table, used to find problems with the game. Anything you type is hidden.
         </li>
         <li>
-          <strong>Server logs.</strong> Your IP address and browser, kept for security.
+          <strong>Server logs.</strong>
+          Every request to the site is logged with your IP address, the time, the page or file requested,
+          the page you came from and your browser. This applies to all visitors, including visitors in
+          Europe. The logs are used to block attacks and to find out what happened if someone breaks into
+          the server. They are not used to count visits.
         </li>
       </ul>
 

@@ -173,8 +173,23 @@ defmodule Website45sV3Web.UserSettingsLive do
           </:actions>
         </.simple_form>
       </div>
-      <p class="text-center" style="color: #a9c4dc; font-size: 0.95rem; margin-top: 12px;">
-        <.link navigate={~p"/privacy"} style="color: #d2e8f9; text-decoration: underline;">Privacy</.link>
+      <p
+        class="text-center"
+        style="font-size: 0.8rem; font-weight: 400; margin: 16px 0 0; line-height: 1.2;"
+      >
+        <.link
+          navigate={~p"/privacy"}
+          class="text-[#d2e8f9] no-underline hover:underline"
+        >
+          Privacy
+        </.link>
+        <span class="text-[#d2e8f9]" aria-hidden="true">&nbsp;·&nbsp;</span>
+        <a
+          href="mailto:contact@fortyfives.net"
+          class="text-[#d2e8f9] no-underline hover:underline"
+        >
+          Contact
+        </a>
       </p>
     </div>
     """

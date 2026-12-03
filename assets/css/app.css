@@ -4292,6 +4292,9 @@ input[type='checkbox'], input[type='radio'] {
 .game-status { display: grid; gap: 2px; min-width: 0; }
 .phase-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .game .phase-title { font-size: 2rem; font-weight: 700; line-height: 1.15; letter-spacing: -.025em; color: #f0f7fc; }
+/* Between hands the headline ("Hand results", "Game over") is large but
+   regular, so the bid line under it is what the eye lands on. */
+.game-live .phase-title { font-weight: 400; letter-spacing: -.01em; }
 .turn-line { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
 .turn-line.turn-line-empty { display: none; }
 .turn-text { flex: 1; min-width: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.25; color: #f0f7fc; overflow-wrap: anywhere; }
@@ -4311,7 +4314,7 @@ input[type='checkbox'], input[type='radio'] {
 .game-live .game-facts { font-size: .875rem; }
 /* The hand's bid on its results: the line under the headline, as bold
    as the points under it. */
-.hand-bid { display: flex; align-items: baseline; gap: .3em; min-width: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.25; color: #f0f7fc; white-space: nowrap; }
+.hand-bid { display: flex; align-items: baseline; gap: .3em; min-width: 0; font-size: 1.375rem; font-weight: 700; line-height: 1.25; color: #f0f7fc; white-space: nowrap; }
 .hand-bid .facts-name { flex: 0 1 auto; }
 /* ", made 20" sits against the suit, not a gap away. */
 .hand-made { margin-left: -.3em; }
@@ -4352,6 +4355,8 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 /* How many a player kept: as bright as a bid, the number the thing to
    read. */
 .seat-kept { font-size: 1rem; font-weight: 700; color: #f0f7fc; }
+/* Your own count, by "You" over the hand, is quiet: you know what you kept. */
+.hand-seat-me .seat-kept { font-size: inherit; font-weight: 400; color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   .seat-bid, .seat-pass, .seat-kept { animation: seat-bid-in .22s ease-out; }
 }
@@ -4451,9 +4456,9 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .game-live .hand-panel[data-auto-playing="true"] .card { filter: brightness(.45) saturate(.6); }
 /* For the last seconds the bright turn bar itself empties right to left,
    over a darker blue: no other colour, and nothing moving near the cards. */
-.turn-edge { position: absolute; inset: 0; z-index: -1; border-radius: 12px; background: var(--accent); clip-path: inset(0 calc((1 - var(--part, 1)) * 100%) 0 0 round 12px); transition: clip-path .25s linear; pointer-events: none; display: none; }
+.turn-edge { position: absolute; inset: auto 0 0; height: 4px; z-index: -1; border-radius: 2px; background: var(--accent); clip-path: inset(0 calc((1 - var(--part, 1)) * 100%) 0 0 round 2px); transition: clip-path .25s linear; pointer-events: none; display: none; }
 .game-live .turn-line[data-your-turn="true"] .turn-edge.turn-edge-on { display: block; }
-.game-live .turn-line[data-your-turn="true"]:has(.turn-edge-on)::before { background: #4d8cb6; }
+.game-live .turn-line[data-your-turn="true"]:has(.turn-edge-on)::before { background: rgba(129, 203, 248, 0.22); }
 .game-live .hand-panel { position: relative; row-gap: 4px; }
 .game-live .hand-seat { height: 18px; margin-top: -3px; }
 .game-live .selection-summary { min-height: 16px; line-height: 16px; }
@@ -5157,41 +5162,41 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 /* ---------------------------------------------------------------------
    Your turn, and a won hand (assets/js/turn_attention.mjs, confetti.mjs).
    --------------------------------------------------------------------- */
-/* On your turn the line is a bright bar and the hand's border lights up.
-   The bar is painted behind the line, so nothing moves or grows; it eases
-   in and out, with no flash. A bot in your seat keeps its gold line
-   instead. */
+/* On your turn the hand's border lights up. The draining line under the
+   words is painted behind them, so nothing moves or grows; it eases in and
+   out, with no flash. A bot in your seat keeps its gold line instead. */
 .game-live .turn-line { position: relative; isolation: isolate; }
-.game-live .turn-line::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 12px; background: var(--accent); opacity: 0; transition: opacity .16s cubic-bezier(.4, 0, 1, 1), background-color .3s ease-out; }
-.game-live .turn-line[data-your-turn="true"]::before { opacity: 1; transition: opacity .34s cubic-bezier(.16, 1, .3, 1), background-color .3s ease-out; }
+.game-live .turn-line::before { content: ""; position: absolute; inset: auto 0 0; height: 4px; z-index: -1; border-radius: 2px; background: var(--accent); opacity: 0; transition: opacity .16s cubic-bezier(.4, 0, 1, 1), background-color .3s ease-out; }
+.game-live .turn-line[data-your-turn="true"]:has(.turn-edge-on)::before { opacity: 1; transition: opacity .34s cubic-bezier(.16, 1, .3, 1), background-color .3s ease-out; }
 .game-live .turn-line .turn-text { transition: color .16s ease-in; }
 .game-live .turn-line[data-your-turn="true"] .turn-text { transition: color .28s cubic-bezier(.16, 1, .3, 1); }
 /* Short screens keep the gaps the bar would otherwise fill. */
-/* The turn line sits centred, as wide as the hand it lights up with, its
-   bar padded round the words. On turn: "Your turn" bold, the rest medium
-   (black, so it holds 4.5:1 over the drained part too). */
+/* The turn line sits centred, as wide as the hand it lights up with; a
+   line with " · " shows its second part in medium weight. */
 .game-live .turn-line { width: min(100%, 600px); margin-inline: auto; min-height: 40px; padding: 0 14px; justify-content: center; }
 .game-live .turn-text { flex: 0 1 auto; text-align: center; }
 .game-live .turn-line[data-your-turn="true"] .turn-rest { font-weight: 500; }
 /* The clock pill holds its place on the right (TurnClock); its twin on the
    left keeps the words in the middle of the bar. */
 .turn-clock-mirror { display: none; flex: none; min-width: 6em; padding: 1px 8px; font-size: .8125rem; visibility: hidden; }
-.game-live .turn-line:has(.turn-clock-held) .turn-clock-mirror { display: block; }
+.game-live .turn-line:has(.turn-clock-held[data-ms-left]) .turn-clock-mirror { display: block; }
 /* Paused: the pause mark before the word; mark, word and time left are
    centred together, with no place held for the turn clock. */
 .turn-icon { display: inline-block; width: .75em; height: .75em; margin-right: .3em; vertical-align: -.04em; fill: currentColor; }
 .game-live .turn-line:has(.pause-clock) .turn-clock:empty,
 .game-live .turn-line:has(.pause-clock) .turn-clock-mirror { display: none; }
 @media (max-height: 700px) { .game-live .turn-line { min-height: 34px; } }
-@media (max-height: 550px) { .game-live .turn-line { min-height: 28px; padding: 0 10px; } .game-live .turn-line::before { border-radius: 8px; } .turn-edge { border-radius: 8px; clip-path: inset(0 calc((1 - var(--part, 1)) * 100%) 0 0 round 8px); } }
+@media (max-height: 550px) { .game-live .turn-line { min-height: 28px; padding: 0 10px; } }
 /* A short landscape screen shares the row with the scores: the line keeps
    its old height and the whole width for its words, and the bar is drawn
    just past them without taking room. */
 @media (orientation: landscape) and (max-height: 600px) and (min-width: 500px) {
   .game-live .turn-line { min-height: 24px; padding: 0; }
-  .game-live .turn-line::before, .turn-edge { inset: -1px -6px; }
+  .game-live .turn-line::before, .turn-edge { inset: auto 0 -3px; height: 3px; }
 }
-.game-live .turn-line[data-your-turn="true"] .turn-text { color: #000; }
+/* "Your turn" is plain white text; the lit hand marks the turn. Over the
+   last 15 s a light blue line under the words drains (the slider), and the
+   last 10 s add the gold "Bot in" / "Pauses in" pill. */
 .game-live .hand-panel { transition: border-color .2s ease-in, box-shadow .2s ease-in; }
 .game-live:has(#turn-line[data-your-turn="true"]) .hand-panel { transition: border-color .34s cubic-bezier(.16, 1, .3, 1), box-shadow .34s cubic-bezier(.16, 1, .3, 1); }
 .game-live:has(#turn-line[data-your-turn="true"]) .hand-panel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

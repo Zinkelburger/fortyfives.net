@@ -1379,7 +1379,7 @@ defmodule Website45sV3Web.GameLive do
   defp turn_message(%{game_state: %{phase: :discard}, confirm_discard_clicked: true}),
     do: "Cards kept · Waiting for others"
 
-  defp turn_message(%{game_state: %{phase: :discard}}), do: "Tap the cards you want to keep"
+  defp turn_message(%{game_state: %{phase: :discard}}), do: "Your turn"
 
   # All four have bid: the bids stay up a moment before the keep.
   defp turn_message(
@@ -1405,7 +1405,7 @@ defmodule Website45sV3Web.GameLive do
 
   defp turn_message(%{game_state: %{phase: :bidding}} = assigns)
        when assigns.user_id == assigns.game_state.current_player_id,
-       do: "Your turn · Choose a bid and trump"
+       do: "Your turn"
 
   # The hand's points are on the sheet and the totals in the top bar.
   defp turn_message(%{game_state: %{phase: :scoring}}), do: ""
@@ -1429,7 +1429,7 @@ defmodule Website45sV3Web.GameLive do
   defp turn_message(assigns) do
     case assigns.game_state.current_player_id do
       nil -> ""
-      id when id == assigns.user_id -> "Your turn · Choose a card"
+      id when id == assigns.user_id -> "Your turn"
       id -> "#{assigns.game_state.player_map[id]}'s turn"
     end
   end

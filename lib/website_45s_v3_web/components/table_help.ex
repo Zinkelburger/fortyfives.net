@@ -19,11 +19,11 @@ defmodule Website45sV3Web.TableHelp do
   # What to tap, in order, for each thing a player does at the table. The
   # marks on the table and the steps in the dialog are these same words.
   @steps %{
-    bid: [bid: "Tap an amount", trump: "Tap a trump", confirm: "Tap Confirm"],
-    bagged: [trump: "Tap a trump", confirm: "Tap Confirm"],
-    pass: [pass: "Tap Pass", confirm: "Tap Confirm"],
-    keep: [cards: "Tap cards", confirm: "Tap Keep"],
-    play: [cards: "Tap a card", confirm: "Tap Play Card"]
+    bid: [bid: "Tap a bid amount", trump: "Tap a trump suit", confirm: "Tap Confirm Bid"],
+    bagged: [trump: "Tap a trump suit", confirm: "Tap Confirm Bid"],
+    pass: [pass: "Tap Pass", confirm: "Tap Confirm Pass"],
+    keep: [cards: "Tap cards to keep", confirm: "Tap Keep"],
+    play: [cards: "Tap a card to play", confirm: "Tap Play Card"]
   }
 
   @doc "The dialog's parts, as `{key, title}`."
@@ -36,7 +36,7 @@ defmodule Website45sV3Web.TableHelp do
   def tab_for(_phase), do: :score
 
   @doc """
-  The number and words of a step: `step(:bid, :trump)` is `{2, "Tap a trump"}`.
+  The number and words of a step: `step(:bid, :trump)` is `{2, "Tap a trump suit"}`.
   `flow` is `:bid`, `:bagged` (the bid is 15 already), `:pass`, `:keep` or
   `:play`.
   """
@@ -155,14 +155,14 @@ defmodule Website45sV3Web.TableHelp do
 
   defp pane(%{tab: :bid} = assigns) do
     ~H"""
-    <.steps flow={:bid} last="Tap Confirm Bid" />
+    <.steps flow={:bid} />
     <p class="help-note">Or tap Pass, then Confirm Pass.</p>
     """
   end
 
   defp pane(%{tab: :keep} = assigns) do
     ~H"""
-    <.steps flow={:keep} first="Tap the cards to keep" />
+    <.steps flow={:keep} />
     """
   end
 
@@ -251,21 +251,11 @@ defmodule Website45sV3Web.TableHelp do
   defp duration(ms) when ms >= 60_000 and rem(ms, 60_000) == 0, do: "#{div(ms, 60_000)} min"
   defp duration(ms), do: "#{div(ms, 1000)} s"
 
-  # What to tap, numbered as on the table. `first` and `last` spell a step
-  # out where the mark on the table has no room to.
+  # What to tap, numbered and worded as on the table.
   attr :flow, :atom, required: true
-  attr :first, :string, default: nil
-  attr :last, :string, default: nil
 
   defp steps(assigns) do
-    labels = @steps |> Map.fetch!(assigns.flow) |> Keyword.values()
-
-    labels =
-      labels
-      |> List.update_at(0, &(assigns.first || &1))
-      |> List.update_at(-1, &(assigns.last || &1))
-
-    assigns = assign(assigns, :labels, labels)
+    assigns = assign(assigns, :labels, @steps |> Map.fetch!(assigns.flow) |> Keyword.values())
 
     ~H"""
     <ol class="help-steps">

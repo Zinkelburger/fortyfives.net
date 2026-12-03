@@ -2090,13 +2090,13 @@ defmodule Website45sV3Web.GameLiveTest do
       html = render(view)
       assert marks(html) == [["step-bid"]]
       assert html =~ ~r/id="step-bid"[^>]*>\s*<span class="step-num">\s*1/
-      assert has_element?(view, ".bid-numbers.step-target #step-bid", "Tap an amount")
+      assert has_element?(view, ".bid-numbers.step-target #step-bid", "Tap a bid amount")
       # It points at 15, the lowest bid, not at 30.
       assert has_element?(view, "#step-bid.step-at-3")
 
       view |> element(~s(button[phx-value-bid-number="20"])) |> render_click()
       assert marks(render(view)) == [["step-trump"]]
-      assert has_element?(view, ".bid-suits.step-target #step-trump", "Tap a trump")
+      assert has_element?(view, ".bid-suits.step-target #step-trump", "Tap a trump suit")
 
       view |> element(~s(button[phx-value-bid-suit="clubs"])) |> render_click()
       assert marks(render(view)) == [["step-confirm"]]
@@ -2191,14 +2191,14 @@ defmodule Website45sV3Web.GameLiveTest do
       :sys.replace_state(pid, &%{&1 | current_player_id: user})
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       render_hook(view, "coach_seen", %{"seen" => []})
-      assert has_element?(view, "#step-cards", "Tap a card")
+      assert has_element?(view, "#step-cards", "Tap a card to play")
 
       :sys.replace_state(pid, &%{&1 | current_player_id: other})
       assert marks(push_state(view, pid, user)) == []
 
       :sys.replace_state(pid, &%{&1 | current_player_id: user})
       push_state(view, pid, user)
-      assert has_element?(view, "#step-cards", "Tap a card")
+      assert has_element?(view, "#step-cards", "Tap a card to play")
     end
 
     test "a page that reconnects during the tutorial hand is still in it", %{conn: conn} do
@@ -2261,7 +2261,7 @@ defmodule Website45sV3Web.GameLiveTest do
 
       send(view.pid, {:coach, :keep})
       assert marks(render(view)) == [["step-cards"], ["step-confirm"]]
-      assert has_element?(view, ".hand-seat #step-cards.step-before-pick", "Tap cards")
+      assert has_element?(view, ".hand-seat #step-cards.step-before-pick", "Tap cards to keep")
       assert has_element?(view, ".hand-actions #step-confirm.step-after-pick", "Keep")
 
       drive_to_playing(pid)
@@ -2270,7 +2270,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert marks(render(view)) == []
 
       send(view.pid, {:coach, :play})
-      assert has_element?(view, "#step-cards", "Tap a card")
+      assert has_element?(view, "#step-cards", "Tap a card to play")
       assert has_element?(view, "#step-confirm", "Play")
     end
 
@@ -2445,7 +2445,7 @@ defmodule Website45sV3Web.GameLiveTest do
       # Nothing before the browser has said what it has shown.
       assert marks(push_state(view, pid, user)) == []
       render_hook(view, "coach_seen", %{"seen" => ["play"]})
-      assert has_element?(view, ".hand-seat #step-cards", "Tap cards")
+      assert has_element?(view, ".hand-seat #step-cards", "Tap cards to keep")
       refute has_element?(view, "#step-confirm")
 
       drive_to_playing(pid)

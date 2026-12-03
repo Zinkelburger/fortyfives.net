@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {BLOCKS, countSteps, enterFrames, figure, planPhase} from '../js/phase_motion.mjs'
-import {RIFFLE, riffleFrames} from '../js/shuffle.mjs'
 
 const parts = (shown, hidden = []) =>
   new Map([...shown.map(id => [id, {shown: true}]), ...hidden.map(id => [id, {shown: false}])])
@@ -55,18 +54,4 @@ test('figures read the sheet as written, with its minus sign', () => {
   assert.equal(figure('−20'), -20)
   assert.equal(figure('+15'), 15)
   assert.equal(figure('—'), null)
-})
-
-test('the riffle: every card starts and ends in the squared pack, in time order', () => {
-  for (let i = 0; i < RIFFLE.cards; i++) {
-    const frames = riffleFrames(i)
-    const offsets = frames.map(f => f.offset)
-    assert.deepEqual(offsets, [...offsets].sort((a, b) => a - b), `card ${i}`)
-    assert.ok(offsets.at(-1) === 1 && offsets[0] === 0)
-    assert.equal(frames[0].transform, frames.at(-1).transform)
-    assert.ok(offsets[4] < RIFFLE.square, `card ${i} is down before the pack is squared`)
-  }
-  // The halves go opposite ways, alternating, so falling in order interleaves them.
-  assert.match(riffleFrames(0)[1].transform, /translate\(-/)
-  assert.match(riffleFrames(1)[1].transform, /translate\(74/)
 })

@@ -5147,16 +5147,6 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .game-live .score-history td[data-count] { position: relative; color: transparent; }
 .game-live .score-history td[data-count]::after { content: attr(data-count); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #f0f7fc; }
 
-/* The next dealer's shuffle under "Next hand in" (assets/js/shuffle.mjs):
-   a small pack of backs, riffled. Squared and still without motion. */
-.shuffle { position: relative; justify-self: center; width: 44px; height: 64px; margin: 6px auto 0; }
-.shuffle-card { position: absolute; inset: 0; width: 44px; height: 64px; border-radius: 4px; box-shadow: 0 1px 2px #0009; }
-.shuffle-card:nth-child(2) { transform: translateY(-1px); }
-.shuffle-card:nth-child(3) { transform: translateY(-2px); }
-.shuffle-card:nth-child(4) { transform: translateY(-3px); }
-.shuffle-card:nth-child(n+5) { transform: translateY(-4px); }
-@media (orientation: landscape) and (max-height: 600px) and (min-width: 500px) { .game .scoring-panel > .shuffle { grid-column: 1; } }
-@media (max-height: 550px) { .shuffle { display: none; } }
 
 /* Without confetti, the hand or game you won is picked out in gold. */
 @media (prefers-reduced-motion: reduce) {

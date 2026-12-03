@@ -3,7 +3,9 @@ defmodule Website45sV3Web.QueueLive do
   The lobby page.
 
   `/play` shows the public matchmaking queue (plus a "Play a Friend" tab for
-  creating private lobbies) and `/play/private/:id` shows one private lobby.
+  creating private lobbies) and `/play/private/:id` shows one private lobby,
+  under the same two tabs: "Play a Friend" leads back to the player's lobby
+  while it is open (`PrivateQueueManager.lobby_of/1`).
   Once the lobby's table is playing, the same link shows the table: someone
   who comes late takes an open seat there and plays at once (see
   `GameController.table/1`).
@@ -88,6 +90,7 @@ defmodule Website45sV3Web.QueueLive do
         seating: [],
         table: nil,
         table_lobby: nil,
+        my_lobby: nil,
         tab: "public",
         handoff: nil
       )
@@ -122,6 +125,7 @@ defmodule Website45sV3Web.QueueLive do
       assign(socket,
         queue: %{},
         active_game: ActiveGame.fetch(socket.assigns.user_id),
+        my_lobby: nil,
         lobby_path: ~p"/play",
         page_title: @public_title
       )
@@ -421,9 +425,13 @@ defmodule Website45sV3Web.QueueLive do
   # The active tab lives in the URL (`/play?tab=private`) so it can be linked
   # to and survives a reload. Unknown values fall back to the public queue.
   def handle_params(params, _uri, socket) do
-    socket = assign(socket, tab: tab_from_params(params))
+    socket = socket |> assign(tab: tab_from_params(params)) |> refresh_lobby()
 
     cond do
+      # The player's lobby is open: the tab is that lobby.
+      lobby = open_lobby(socket) ->
+        {:noreply, push_navigate(socket, to: ~p"/play/private/#{lobby}")}
+
       not connected?(socket) ->
         {:noreply, socket}
 
@@ -473,6 +481,20 @@ defmodule Website45sV3Web.QueueLive do
   defp page_path(%{assigns: %{tab: "private"}}), do: ~p"/play?tab=private"
   defp page_path(_socket), do: ~p"/play"
 
+  # Looked up each time the Play a Friend tab opens: a lobby can expire,
+  # start its game or be left while this page is open.
+  defp refresh_lobby(%{assigns: %{tab: "private", live_action: :new}} = socket),
+    do: assign(socket, my_lobby: PrivateQueueManager.lobby_of(socket.assigns.user_id))
+
+  defp refresh_lobby(socket), do: socket
+
+  defp open_lobby(%{assigns: %{tab: "private", live_action: :new, my_lobby: id}})
+       when is_binary(id),
+       do: id
+
+  defp open_lobby(_socket), do: nil
+
+  defp tab_from_params(%{"id" => _private_id}), do: "private"
   defp tab_from_params(%{"tab" => tab}) when tab in @tabs, do: tab
   defp tab_from_params(_params), do: "public"
 
@@ -1459,6 +1481,43 @@ defmodule Website45sV3Web.QueueLive do
 
   defp mine?({_name, id}, user_id, in_queue), do: in_queue and id == user_id
 
+  # "Public Queue" and "Play a Friend" over every lobby page. On a private
+  # lobby's page the friend tab is that page; elsewhere it leads to the
+  # player's open lobby, or to the tab that makes one.
+  attr :tab, :string, required: true
+  attr :on_lobby, :boolean, default: false
+
+  defp lobby_tabs(assigns) do
+    ~H"""
+    <nav class="tabs" aria-label="Lobby type">
+      <.link
+        :if={@on_lobby}
+        navigate={~p"/play"}
+        class="tab"
+      >
+        Public Queue
+      </.link>
+      <.link
+        :if={!@on_lobby}
+        patch={~p"/play"}
+        class={["tab", @tab == "public" && "active"]}
+        aria-current={@tab == "public" && "page"}
+      >
+        Public Queue
+      </.link>
+      <span :if={@on_lobby} class="tab active" aria-current="page">Play a Friend</span>
+      <.link
+        :if={!@on_lobby}
+        patch={~p"/play?tab=private"}
+        class={["tab", @tab == "private" && "active"]}
+        aria-current={@tab == "private" && "page"}
+      >
+        Play a Friend
+      </.link>
+    </nav>
+    """
+  end
+
   # The top of a lobby page: a line about the table on the left and the name
   # a player without an account goes by on the right, above the seats, then
   # the page's title. Under the tabs the
@@ -1789,46 +1848,52 @@ defmodule Website45sV3Web.QueueLive do
 
   def render(%{live_action: :private_game, table: %{}} = assigns) do
     ~H"""
-    <div id="queue-root" class="queue-page">
-      <.lobby_head title="Private Game" {name_assigns(assigns)} />
-      <p class="queue-subtitle">{if @table.playing, do: "Game in progress", else: "Game over"}</p>
+    <div class="tabs-container">
+      <.lobby_tabs tab="private" on_lobby />
+      <div id="queue-root" class="queue-page">
+        <.lobby_head title="Private Game" hide_title {name_assigns(assigns)} />
+        <p class="queue-subtitle">{if @table.playing, do: "Game in progress", else: "Game over"}</p>
 
-      <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
+        <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
 
-      <ActiveGame.card :if={@active_game} game={@active_game} />
-      <p :if={!@active_game && !Enum.member?(@seating, nil)} class="queue-status">
-        Table full
-      </p>
-      <.network_limit :if={@network_limit} limit={@network_limit} />
+        <ActiveGame.card :if={@active_game} game={@active_game} />
+        <p :if={!@active_game && !Enum.member?(@seating, nil)} class="queue-status">
+          Table full
+        </p>
+        <.network_limit :if={@network_limit} limit={@network_limit} />
+      </div>
     </div>
     """
   end
 
   def render(%{live_action: :private_game} = assigns) do
     ~H"""
-    <div id="queue-root" class="queue-page">
-      <.lobby_head title="Private Game" {name_assigns(assigns)} />
-      <p class="queue-subtitle">Share this link with friends:</p>
-      <div class="share-link-row">
-        <.share_link private_id={@private_id} />
+    <div class="tabs-container">
+      <.lobby_tabs tab="private" on_lobby />
+      <div id="queue-root" class="queue-page">
+        <.lobby_head title="Private Game" hide_title {name_assigns(assigns)} />
+        <p class="queue-subtitle">Share this link with friends:</p>
+        <div class="share-link-row">
+          <.share_link private_id={@private_id} />
+        </div>
+
+        <.table_seats
+          seating={@seating}
+          user_id={@user_id}
+          locked={@active_game != nil}
+          swap={@in_queue}
+        />
+
+        <.server_full :if={@in_queue and @server_full} />
+        <.queue_actions
+          in_queue={@in_queue}
+          active_game={@active_game}
+          join_label="Join Game"
+          leave_label="Leave"
+          seats={map_size(@queue)}
+        />
+        <.network_limit :if={@network_limit} limit={@network_limit} />
       </div>
-
-      <.table_seats
-        seating={@seating}
-        user_id={@user_id}
-        locked={@active_game != nil}
-        swap={@in_queue}
-      />
-
-      <.server_full :if={@in_queue and @server_full} />
-      <.queue_actions
-        in_queue={@in_queue}
-        active_game={@active_game}
-        join_label="Join Private Game"
-        leave_label="Leave"
-        seats={map_size(@queue)}
-      />
-      <.network_limit :if={@network_limit} limit={@network_limit} />
     </div>
     """
   end
@@ -1836,22 +1901,7 @@ defmodule Website45sV3Web.QueueLive do
   def render(assigns) do
     ~H"""
     <div class="tabs-container">
-      <nav class="tabs" aria-label="Lobby type">
-        <.link
-          patch={~p"/play"}
-          class={["tab", @tab == "public" && "active"]}
-          aria-current={@tab == "public" && "page"}
-        >
-          Public Queue
-        </.link>
-        <.link
-          patch={~p"/play?tab=private"}
-          class={["tab", @tab == "private" && "active"]}
-          aria-current={@tab == "private" && "page"}
-        >
-          Play a Friend
-        </.link>
-      </nav>
+      <.lobby_tabs tab={@tab} />
 
       <div :if={@tab == "public"} id="queue-root" class="queue-page">
         <.lobby_head title="Queue" hide_title info="4 players, 2 teams" {name_assigns(assigns)} />

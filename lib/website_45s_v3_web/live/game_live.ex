@@ -1409,6 +1409,14 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
+  # A bagged dealer did not win the bid: the other three passed.
+  defp won_bid(%{game_state: %{bagged: true}} = assigns) do
+    {_, bidder, _} = assigns.game_state.winning_bid
+    if bidder == assigns.user_id, do: "were bagged", else: "was bagged"
+  end
+
+  defp won_bid(_assigns), do: "won the bid"
+
   defp who(assigns, player_id) do
     if player_id == assigns.user_id, do: "You", else: assigns.game_state.player_map[player_id]
   end
@@ -1440,11 +1448,15 @@ defmodule Website45sV3Web.GameLive do
            assigns
        )
        when bid > 0,
-       do: "#{who(assigns, bidder)} won the bid · #{bid} #{@symbols[suit]}"
+       do: "#{who(assigns, bidder)} #{won_bid(assigns)} · #{bid} #{@symbols[suit]}"
 
   defp turn_message(%{game_state: %{phase: :bidding, bagged: true}} = assigns)
        when assigns.user_id == assigns.game_state.current_player_id,
-       do: "Your bid is 15 · Choose trump"
+       do: "Bagged · Choose trump"
+
+  defp turn_message(%{game_state: %{phase: :bidding, bagged: true, current_player_id: id}} = a)
+       when is_binary(id),
+       do: "#{a.game_state.player_map[id]} is bagged"
 
   defp turn_message(%{game_state: %{phase: :bidding}} = assigns)
        when assigns.user_id == assigns.game_state.current_player_id,
@@ -1559,7 +1571,8 @@ defmodule Website45sV3Web.GameLive do
   defp on_turn?(state, id), do: id == state.current_player_id
 
   # What sits under a player's name. While bidding: their bid or pass, or
-  # that they deal (the dealer bids last). After it, Bidder in place of
+  # that they deal (the dealer bids last), or once the other three have
+  # passed, that they are bagged. After it, Bidder in place of
   # Dealer on whoever won the bid, and through the keep and the deal, how
   # many cards
   # a player kept. The deal shows each count on the table once more; after
@@ -1570,6 +1583,7 @@ defmodule Website45sV3Web.GameLive do
     case Map.get(state.bids, id) do
       {0, _} -> [:pass]
       {bid, suit} -> [{:bid, bid, suit, id == bidder}]
+      nil when id == state.dealing_player_id and state.bagged -> [:bagged]
       nil when id == state.dealing_player_id -> [:dealer]
       nil -> [:waiting]
     end
@@ -1613,6 +1627,8 @@ defmodule Website45sV3Web.GameLive do
             <span>Pass</span>
           <% :dealer -> %>
             <span class="seat-note">Dealer</span>
+          <% :bagged -> %>
+            <span class="seat-note">Bagged</span>
           <% :bidder -> %>
             <span class="seat-note">Bidder</span>
           <% :high -> %>
@@ -1879,6 +1895,9 @@ defmodule Website45sV3Web.GameLive do
   defp bid_selection_complete?(_bid, suit), do: suit != "pass"
 
   defp bid_summary(%{bid_error: error}) when is_binary(error), do: error
+
+  # Bagged: the top bar already says so, and 15 is the only bid.
+  defp bid_summary(%{game_state: %{bagged: true}, selected_suit: nil}), do: ""
 
   defp bid_summary(%{selected_bid: nil, selected_suit: suit}) when suit not in [nil, "pass"],
     do: "#{symbol(suit)} · choose a bid"
@@ -2254,23 +2273,6 @@ defmodule Website45sV3Web.GameLive do
           data-paused={to_string(@paused)}
         >{@seconds}</span>s
       </p>
-      <%!-- The next dealer shuffles while the hand's results are up. --%>
-      <div
-        :if={@seconds && @game_state.phase == :scoring}
-        id="shuffle"
-        class="shuffle"
-        phx-hook="Shuffle"
-        aria-hidden="true"
-      >
-        <img
-          :for={_ <- 1..8}
-          class="shuffle-card"
-          src={~p"/images/cards/back-red.png"}
-          alt=""
-          width="44"
-          height="64"
-        />
-      </div>
       <div :if={@game_state.phase == :final_scoring and not @in_dialog} class="final-actions">
         <button
           :if={@table_open}

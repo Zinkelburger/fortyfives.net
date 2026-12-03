@@ -18,7 +18,6 @@ import {ScoringCountdown} from "./scoring_countdown.mjs"
 import {ResumeAnywhere} from "./resume_anywhere.mjs"
 import {TurnAttention} from "./turn_attention.mjs"
 import {PhaseMotion, phasePatches} from "./phase_motion.mjs"
-import {Shuffle} from "./shuffle.mjs"
 import {CoachMemory} from "./coach_memory.mjs"
 import {Celebrate} from "./confetti.mjs"
 import {Turnstile} from "./turnstile_hook.mjs"
@@ -99,7 +98,6 @@ Hooks.Deal = Deal
 Hooks.TurnClock = TurnClock
 Hooks.TurnAttention = TurnAttention
 Hooks.PhaseMotion = PhaseMotion
-Hooks.Shuffle = Shuffle
 Hooks.CoachMemory = CoachMemory
 Hooks.Celebrate = Celebrate
 

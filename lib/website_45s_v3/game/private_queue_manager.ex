@@ -158,6 +158,16 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @doc """
+  The lobby still filling that the player sits in, or else the newest one
+  they made that nobody sits in, so the lobby page's "Play a Friend" tab
+  leads back to it.
+  `nil` if there is none.
+  """
+  def lobby_of(user_id) do
+    GenServer.call(__MODULE__, {:lobby_of, user_id})
+  end
+
+  @doc """
   The short tag a lobby is recorded under in logs, site events and game
   logs: the first 8 characters of its id. Enough to tell lobbies apart, not
   enough to join one.
@@ -265,6 +275,19 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   def handle_call({:seated, id, user_id}, _from, state) do
     {:reply, seated?(state, id, user_id), state}
+  end
+
+  def handle_call({:lobby_of, user_id}, _from, state) do
+    seated = Enum.find(state.queues, fn {id, _queue} -> seated?(state, id, user_id) end)
+
+    made =
+      state.queues
+      # One they made and left is theirs to come back to only while nobody
+      # else sits in it; once friends have it, it is the friends' lobby.
+      |> Enum.filter(fn {_id, queue} -> queue.owner == user_id and queue.players == [] end)
+      |> Enum.max_by(fn {_id, queue} -> queue.created_at end, fn -> nil end)
+
+    {:reply, with({id, _queue} <- seated || made, do: id), state}
   end
 
   defp handle_create_queue(id, owner_id, remote_ip, opts, state) do

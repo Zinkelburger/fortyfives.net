@@ -211,6 +211,28 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert_patch(view, ~p"/play")
       assert render(view) =~ "Join Queue"
     end
+
+    test "a lobby's page keeps the tabs, and Play a Friend leads back to it", %{conn: conn} do
+      user = unique("qlt_user_")
+      conn = anon_conn(conn, user)
+      {:ok, view, _} = live(conn, ~p"/play?tab=private")
+
+      {:error, {:live_redirect, %{to: lobby_path}}} = render_click(view, "create_private")
+      {:ok, lobby, html} = live(conn, lobby_path)
+      assert has_element?(lobby, ~s(a.tab[href="/play"]), "Public Queue")
+      assert has_element?(lobby, ~s(.tab.active[aria-current="page"]), "Play a Friend")
+
+      render_click(lobby, "leave")
+      assert render(lobby) =~ "Join Game"
+      refute html =~ "Join Private Game"
+
+      {:ok, queue, _} = live(conn, ~p"/play")
+
+      assert {:error, {:live_redirect, %{to: ^lobby_path}}} =
+               queue |> element("a.tab", "Play a Friend") |> render_click()
+
+      assert {:error, {:live_redirect, %{to: ^lobby_path}}} = live(conn, ~p"/play?tab=private")
+    end
   end
 
   describe "two tabs of one session" do

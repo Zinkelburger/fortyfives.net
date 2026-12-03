@@ -11,7 +11,7 @@ defmodule Website45sV3Web.LearnLive do
      assign(socket,
        page_title: "45s Rules: How to Play the 45s Card Game (Forty Fives)",
        meta_description:
-         "45s rules for the partners game (Forty Fives): card ranks, bidding 15 to 30, the kitty, reneging and scoring to 120. Printable, with an example hand.",
+         "Forty Fives (45s) is played by four people in two teams. Each player gets five cards, the high bidder names trump, and the first team to 120 points wins.",
        json_ld: RulesGuide.questions_json_ld(),
        sections: RulesGuide.sections(),
        questions: RulesGuide.questions(),

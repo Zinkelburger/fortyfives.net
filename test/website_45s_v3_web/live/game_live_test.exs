@@ -1049,12 +1049,11 @@ defmodule Website45sV3Web.GameLiveTest do
       send(pid, {:abandon_game, cat})
       {:ok, ^game_name} = GameController.take_seat(pid, 3, {"Mary", unique("late_")})
 
-      view |> element("#partners-button") |> render_click()
-      assert has_element?(view, "#partner-option-3 .partner-pair", "You and Mary")
+      assert has_element?(view, ".next-pairs", "Mary")
       refute render(view) =~ "Cat"
     end
 
-    test "Partners is offered only at a private table waiting for its next game",
+    test "the swap button is offered only at a private table waiting for its next game",
          %{conn: conn} do
       user = unique("table_user_")
 
@@ -1062,38 +1061,22 @@ defmodule Website45sV3Web.GameLiveTest do
       {game_name, pid} = start_game(user)
       :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      refute has_element?(view, "#partners-button")
-      render_click(view, "toggle_partners")
-      refute has_element?(view, "#game-dialog")
+      refute has_element?(view, "#swap-partners")
 
       # A private table still playing.
       {game_name, pid} = start_game(user)
       send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{}})
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      refute has_element?(view, "#partners-button")
+      refute has_element?(view, "#swap-partners")
 
-      # Once it has finished.
+      # Once it has finished: between the pairs, and no way back to the
+      # lobby but the logo.
       finish_private_table(pid)
       GameController.get_game_state(pid)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      assert has_element?(view, ".final-actions #partners-button", "Partners")
-      view |> element("#partners-button") |> render_click()
-      assert has_element?(view, "#game-dialog-title", "Partners")
-
-      # The three ways to pair up, each with the pair it plays; the one
-      # the next game has now is marked and does nothing when tapped.
-      for {seat, pair, against, chosen} <- [
-            {1, "You and Ann", "vs Ben and Cat", "false"},
-            {2, "You and Ben", "vs Ann and Cat", "true"},
-            {3, "You and Cat", "vs Ann and Ben", "false"}
-          ] do
-        option = "#partner-option-#{seat}[aria-pressed=#{chosen}]"
-        assert has_element?(view, "#{option} .partner-pair", pair)
-        assert has_element?(view, "#{option} .partner-against", against)
-      end
-
-      refute has_element?(view, "#partner-option-2[phx-click]")
-      refute has_element?(view, "#partner-option-0")
+      assert has_element?(view, "#swap-partners[aria-label='Change partners']")
+      assert has_element?(view, ".final-actions #next-game-button")
+      refute has_element?(view, "button[phx-click=exit_game]")
 
       # The slot drains: no next game here, so no partners for it.
       wait_until(fn -> user in GameController.get_game_state(pid).active_players end)
@@ -1102,11 +1085,10 @@ defmodule Website45sV3Web.GameLiveTest do
       send(pid, :slot_draining)
       GameController.get_game_state(pid)
 
-      refute has_element?(view, "#game-dialog")
-      refute has_element?(view, "#partners-button")
+      refute has_element?(view, "#swap-partners")
     end
 
-    test "a pairing tapped in Partners is the next game's, on every page at the table",
+    test "each tap of the swap button is the next pairing, on every page at the table",
          %{conn: conn} do
       user = unique("table_user_")
       {game_name, pid} = start_game(user)
@@ -1116,31 +1098,15 @@ defmodule Website45sV3Web.GameLiveTest do
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
       wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
-      ann_view |> element("#partners-button") |> render_click()
-      refute has_element?(view, ".partners-changed")
-      refute has_element?(ann_view, ".partners-changed")
 
-      view |> element("#partners-button") |> render_click()
-      view |> element("#partner-option-3") |> render_click()
+      # With Ben; a tap pairs the player with Cat, and only the player moves.
+      assert has_element?(view, ".next-pairs .seat-pair:first-child", "Ben")
+      view |> element("#swap-partners") |> render_click()
       GameController.get_game_state(pid)
-
-      # The player is with Cat now. Ann's dialog stayed open and shows her
-      # with Ben, the pair the player left.
-      assert has_element?(view, "#partner-option-3[aria-pressed=true]", "You and Cat")
-      assert has_element?(view, "#partner-option-3 .partner-against", "vs Ann and Ben")
-      assert has_element?(view, "#partner-option-2[aria-pressed=false]")
-      assert has_element?(ann_view, "#partner-option-2[aria-pressed=true]", "You and Ben")
-      assert has_element?(ann_view, "#partner-option-2 .partner-against", "vs Me and Cat")
-      assert has_element?(view, "#game-dialog-title", "Partners")
-
-      # On the table, each page shows its own pair first, and Ann's names
-      # who changed partners.
-      view |> element("#close-score-overlay") |> render_click()
       assert has_element?(view, ".next-pairs .seat-pair:first-child", "Cat")
-      refute has_element?(view, ".partners-changed")
-      render_click(ann_view, "close_game_dialog")
+      # As in the lobby, the names just change: no notice of who did it.
       assert has_element?(ann_view, ".next-pairs .seat-pair:first-child", "Ben")
-      assert has_element?(ann_view, "#partners-changed-1", "Me changed partners")
+      refute render(ann_view) =~ "changed partners"
 
       # A change of partners takes back every Next game tapped before it.
       ann_view |> element("#next-game-button") |> render_click()
@@ -1148,56 +1114,30 @@ defmodule Website45sV3Web.GameLiveTest do
       assert has_element?(ann_view, "#next-game-button[aria-pressed=true]", "Ready")
       assert has_element?(view, ".next-pairs .player-card-ready", "Ann")
 
-      view |> element("#partners-button") |> render_click()
-      view |> element("#partner-option-2") |> render_click()
+      # The next tap pairs the player with Ann, the third with Ben again.
+      view |> element("#swap-partners") |> render_click()
       GameController.get_game_state(pid)
-      assert has_element?(view, "#partner-option-2[aria-pressed=true]", "You and Ben")
-      view |> element("#close-score-overlay") |> render_click()
-      assert has_element?(ann_view, "#partners-changed-2")
+      assert has_element?(view, ".next-pairs .seat-pair:first-child", "Ann")
       assert has_element?(ann_view, "#next-game-button[aria-pressed=false]", "Next game")
       refute has_element?(view, ".player-card-ready")
+      view |> element("#swap-partners") |> render_click()
+      GameController.get_game_state(pid)
+      assert has_element?(view, ".next-pairs .seat-pair:first-child", "Ben")
+
+      events =
+        Website45sV3.Repo.all(
+          from(e in Website45sV3.Analytics.SiteEvent,
+            where: e.player_id == ^user,
+            select: e.name
+          )
+        )
+
+      assert "partners_changed" in events
 
       # The next game starts once both pages at the table have tapped.
       view |> element("#next-game-button") |> render_click()
       GameController.get_game_state(pid)
       assert has_element?(ann_view, ".next-pairs .player-card-ready", "Me")
-      ann_view |> element("#next-game-button") |> render_click()
-      {"/game/" <> next, _flash} = assert_redirect(view)
-      on_exit(fn -> kill_game(next) end)
-    end
-
-    test "the Partners choice names who else changed it", %{conn: conn} do
-      user = unique("table_user_")
-      {game_name, pid} = start_game(user)
-      finish_private_table(pid)
-      ann = Enum.at(GameController.get_game_state(pid).player_ids, 1)
-
-      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
-      wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
-
-      # Ann pairs with the player; their dialog names her.
-      ann_view |> element("#partners-button") |> render_click()
-      ann_view |> element("#partner-option-0") |> render_click()
-      GameController.get_game_state(pid)
-      refute has_element?(ann_view, "#partners-changed-by")
-      view |> element("#partners-button") |> render_click()
-      assert view |> element("#partners-changed-by") |> render() =~ "Changed by Ann"
-
-      events =
-        Website45sV3.Repo.all(
-          from(e in Website45sV3.Analytics.SiteEvent,
-            where: e.player_id == ^ann,
-            select: e.name
-          )
-        )
-
-      assert "partners_opened" in events
-      assert "partners_changed" in events
-
-      # Both players at the table tap Next game; the second tap starts it.
-      render_click(view, "close_game_dialog")
-      view |> element("#next-game-button") |> render_click()
       ann_view |> element("#next-game-button") |> render_click()
       {"/game/" <> next, _flash} = assert_redirect(view)
       on_exit(fn -> kill_game(next) end)

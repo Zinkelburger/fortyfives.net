@@ -290,7 +290,9 @@ class MobileCheck:
                 for d in self.drivers:
                     self.wait(lambda: self.state(d).get('phase') == 'Final Scoring')
                 self.matrix(self.drivers[0], 'final-scoring')
-                self.click(self.drivers[0], '[phx-click="exit_game"]')
+                # A private table has no Back to lobby; the 45 is the way out.
+                assert not self.drivers[0].find_elements(By.CSS_SELECTOR, '[phx-click="exit_game"]')
+                self.click(self.drivers[0], 'a.game-brand')
                 self.wait(lambda: '/play' in self.drivers[0].current_url)
                 print('PASS complete game and return to lobby', flush=True)
                 self.next_game(self.drivers[1:])
@@ -401,29 +403,21 @@ class MobileCheck:
         raise AssertionError('Game did not finish in ten minutes')
 
     def partners(self, d):
-        """Picks another pairing in Partners, and returns the new partner's name."""
-        self.click(d, '#partners-button')
-        self.wait(lambda: bool(d.find_elements(By.ID, 'partner-options')))
-        assert d.execute_script("return document.activeElement.id") == 'close-score-overlay'
-        options = d.find_elements(By.CSS_SELECTOR, '.partner-option')
-        chosen = [o.get_attribute('aria-pressed') for o in options]
-        assert sorted(chosen) == ['false', 'false', 'true'], chosen
-        self.dialog_matrix(d, 'partners', fits=True, targets=True)
-        self.capture(d, 'partners-390')
-        option = d.find_element(By.CSS_SELECTOR, '.partner-option[aria-pressed="false"]')
-        option_id, partner = option.get_attribute('id'), option.get_attribute('data-partner')
-        self.click(d, f'#{option_id}')
-        self.wait(lambda: d.find_element(By.ID, option_id).get_attribute('aria-pressed') == 'true')
-        assert len(d.find_elements(By.CSS_SELECTOR, '.partner-option[aria-pressed="true"]')) == 1
-        self.dialog_matrix(d, 'partners-traded', fits=True, targets=True)
+        """Taps the swap button between the pairs, and returns the new partner's name."""
+        pair = '.next-pairs .seat-pair:first-child'
+        before = d.find_element(By.CSS_SELECTOR, pair).text
+        swap = d.find_element(By.ID, 'swap-partners')
+        assert swap.get_attribute('aria-label') == 'Change partners'
+        self.click(d, '#swap-partners')
+        self.wait(lambda: d.find_element(By.CSS_SELECTOR, pair).text != before)
+        mine = d.find_element(By.CSS_SELECTOR, f'{pair} .seat-mine').text
+        partner = next(c.text for c in d.find_elements(By.CSS_SELECTOR, f'{pair} .player-card')
+                       if c.text != mine).split('\n')[0]
+        assert partner not in before, (before, partner)
         self.capture(d, 'partners-traded-390')
-        self.click(d, '#close-score-overlay')
-        self.wait(lambda: not d.find_elements(By.ID, 'game-dialog'))
-        # The pairs on the table show the new partner beside the player, and
-        # the change takes back any Next game tapped before it.
-        mine = d.find_element(By.CSS_SELECTOR, '.next-pairs .seat-pair:first-child').text
-        assert partner in mine, mine
+        # The change takes back any Next game tapped before it.
         assert d.find_element(By.ID, 'next-game-button').get_attribute('aria-pressed') == 'false'
+        assert not d.find_elements(By.CSS_SELECTOR, '[phx-click="exit_game"]')
         self.matrix(d, 'final-scoring-partner')
         print('PASS partners traded for the next game', flush=True)
         return partner

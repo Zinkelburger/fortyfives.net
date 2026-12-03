@@ -121,7 +121,6 @@ defmodule Website45sV3Web.GameLive do
       bid_error: nil,
       overlay_visible: false,
       rules_visible: false,
-      partners_visible: false,
       help_tab: :bid,
       # The steps shown to a player who is new here (see "Steps").
       act: nil,
@@ -586,15 +585,10 @@ defmodule Website45sV3Web.GameLive do
     {:noreply, show_reported_steps(socket, seen)}
   end
 
-  def handle_event("toggle_partners", _params, socket) do
-    {:noreply, show_dialog(socket, :partners_visible)}
-  end
-
   def handle_event("close_game_dialog", _params, socket) do
     {:noreply,
      socket
-     |> assign(overlay_visible: false, rules_visible: false, partners_visible: false)
-     |> sync_partners_open(socket)}
+     |> assign(overlay_visible: false, rules_visible: false)}
   end
 
   # Trades places with whoever is at `position` in the next game's seats.
@@ -745,21 +739,10 @@ defmodule Website45sV3Web.GameLive do
   defp show_dialog(socket, key) do
     shown = !socket.assigns[key]
 
-    socket
-    |> assign(
+    assign(socket,
       overlay_visible: key == :overlay_visible and shown,
-      rules_visible: key == :rules_visible and shown,
-      partners_visible: key == :partners_visible and shown
+      rules_visible: key == :rules_visible and shown
     )
-    |> sync_partners_open(socket)
-  end
-
-  # Counts each opening of Partners (`partners_opened`).
-  defp sync_partners_open(socket, before) do
-    if socket.assigns.partners_visible and not before.assigns.partners_visible,
-      do: SiteTracking.track(socket, "partners_opened", %{game_name: socket.assigns.game_id})
-
-    socket
   end
 
   # No longer than the longest card, `"13_diamonds"`.
@@ -934,7 +917,6 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:teams, team_summary(assigns))
       |> then(&assign(&1, :score, header_score(&1)))
       |> assign(:in_hand, assigns.game_state.phase in [:bidding, :discard, :playing])
-      |> assign(:partners, assigns.partners_visible && next_seats(assigns))
       |> assign(:review, review_kind(assigns))
 
     ~H"""
@@ -1077,7 +1059,7 @@ defmodule Website45sV3Web.GameLive do
       </div>
     </div>
 
-    <%= if @overlay_visible or @rules_visible or @partners do %>
+    <%= if @overlay_visible or @rules_visible do %>
       <dialog
         id="game-dialog"
         class="score-overlay"
@@ -1106,11 +1088,7 @@ defmodule Website45sV3Web.GameLive do
                 can_watch={@can_watch}
               />
             <% else %>
-              <%= if @partners do %>
-                <.partner_options seats={@partners} changed_by={changed_by(@game_state, @user_id)} />
-              <% else %>
-                {render_scoring(Map.put(assigns, :in_dialog, true))}
-              <% end %>
+              {render_scoring(Map.put(assigns, :in_dialog, true))}
             <% end %>
           </div>
         </section>
@@ -1221,7 +1199,6 @@ defmodule Website45sV3Web.GameLive do
   end
 
   defp dialog_title(%{rules_visible: true}), do: "Help"
-  defp dialog_title(%{partners: [_ | _]}), do: "Partners"
   defp dialog_title(_assigns), do: "Scores"
 
   # The next game's seats at a private table waiting for it, which a
@@ -1235,43 +1212,21 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
-  # A change of partners in the last few seconds, which the table shows
-  # every player (see `next_pairs/1`); nil once it is old news.
-  @partner_change_shown_ms 5_000
-
-  defp recent_partner_change(%{partners_changed: %{at: at} = change}) do
-    if System.system_time(:millisecond) - at < @partner_change_shown_ms, do: change
-  end
-
-  defp recent_partner_change(_state), do: nil
-
   attr :seats, :list, required: true
-  attr :changed, :map, default: nil
-  attr :user_id, :string, required: true
 
   # The next game's two pairs of partners, the viewer's first, as every
   # player at the finished table sees them right now: who has tapped Next
-  # game, who is away, who is coming in. A change of partners flashes the
-  # pairs and names who made it, except to them.
+  # game, who is away, who is coming in. Between them the lobby's swap
+  # button, which moves to the next of the three pairings with each tap.
+  # As in the lobby, the names just change places.
   defp next_pairs(assigns) do
     pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &Enum.at(assigns.seats, &1))
     pairs = Enum.sort_by(pairs, fn pair -> not Enum.any?(pair, & &1.you) end)
-    changed = assigns.changed
-
-    assigns =
-      assign(assigns,
-        pairs: pairs,
-        flash: changed != nil,
-        notice: changed && changed.by != assigns.user_id && changed.name,
-        key: (changed && changed.n) || 0
-      )
+    assigns = assign(assigns, pairs: pairs, swap_to: next_pairing_seat(assigns.seats))
 
     ~H"""
     <div class="next-pairs-wrap">
-      <div
-        id={"next-pairs-#{@key}"}
-        class={["queue-cards table-seats next-pairs", @flash && "next-pairs-changed"]}
-      >
+      <div id="next-pairs" class="queue-cards table-seats next-pairs">
         <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
           <p class="seat-pair-label" aria-hidden="true">Partners</p>
           <div
@@ -1287,76 +1242,58 @@ defmodule Website45sV3Web.GameLive do
             <p :if={pair_note(seat)} class="player-card-note">{pair_note(seat)}</p>
           </div>
         </div>
-        <span class="seat-vs" aria-hidden="true">vs</span>
+        <div class="seat-vs">
+          <button
+            :if={@swap_to}
+            id="swap-partners"
+            type="button"
+            class="seat-swap"
+            phx-click="swap_seat"
+            phx-value-position={@swap_to}
+            aria-label="Change partners"
+            title="Change partners"
+          >
+            <svg
+              aria-hidden="true"
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4" />
+            </svg>
+          </button>
+        </div>
       </div>
-      <p :if={@notice} id={"partners-changed-#{@key}"} class="partners-changed" role="status">
-        {@notice} changed partners
-      </p>
     </div>
     """
   end
-
-  # Who else last changed the next game's partners, for the Partners choice.
-  defp changed_by(%{partners_changed: %{by: by, name: name}}, user_id) when by != user_id,
-    do: name
-
-  defp changed_by(_game_state, _user_id), do: nil
 
   defp pair_note(%{ready: true}), do: "✓ ready"
   defp pair_note(%{away: true}), do: "away"
   defp pair_note(_seat), do: nil
 
-  attr :seats, :list, required: true
-  attr :changed_by, :string, default: nil
+  # The seat that takes the viewer to the next of the three pairings: the
+  # seat across from the player after their partner, in this game's seat
+  # order, so that three taps come back round to the start. Only the
+  # viewer moves. nil for someone not seated at the table.
+  defp next_pairing_seat(seats) do
+    positions = Enum.with_index(seats)
 
-  # Four players pair up three ways, and each is one choice here: the
-  # viewer's partner on the first line, the pair they would play on the
-  # second, the pairing the next game has now marked. A tap takes the
-  # viewer to the seat across from the partner they chose, so only they
-  # move; the choices keep this game's seat order whoever picks what.
-  defp partner_options(assigns) do
-    seats = Enum.with_index(assigns.seats)
-    {_me, mine} = Enum.find(seats, fn {seat, _position} -> seat.you end)
+    with {_me, mine} <- Enum.find(positions, fn {seat, _position} -> seat.you end) do
+      others =
+        positions
+        |> Enum.reject(fn {seat, _position} -> seat.you end)
+        |> Enum.sort_by(fn {seat, _position} -> seat.seat end)
+        |> Enum.map(&elem(&1, 1))
 
-    others =
-      seats
-      |> Enum.reject(fn {seat, _position} -> seat.you end)
-      |> Enum.sort_by(fn {seat, _position} -> seat.seat end)
-
-    options =
-      for {seat, position} <- others do
-        %{
-          seat: seat.seat,
-          partner: seat.name,
-          against: for({other, at} <- others, at != position, do: other.name),
-          chosen: position == rem(mine + 2, 4),
-          move_to: rem(position + 2, 4)
-        }
-      end
-
-    assigns = assign(assigns, :options, options)
-
-    ~H"""
-    <div id="partner-options" class="partner-options" role="group" aria-label="Partners">
-      <button
-        :for={option <- @options}
-        id={"partner-option-#{option.seat}"}
-        type="button"
-        class="partner-option"
-        aria-pressed={to_string(option.chosen)}
-        data-partner={option.partner}
-        phx-click={!option.chosen && "swap_seat"}
-        phx-value-position={option.move_to}
-      >
-        <span class="partner-pair">You and {option.partner}</span>
-        <span class="partner-against">vs {Enum.join(option.against, " and ")}</span>
-        <span class="partner-mark" aria-hidden="true">✓</span>
-      </button>
-    </div>
-    <p :if={@changed_by} id="partners-changed-by" class="table-tally">
-      Changed by {@changed_by}
-    </p>
-    """
+      partner = Enum.find_index(others, &(&1 == rem(mine + 2, 4))) || -1
+      next = Enum.at(others, rem(partner + 1, length(others)))
+      rem(next + 2, 4)
+    end
   end
 
   # Between hands the hand's bid, and what the bidders took, sits under the
@@ -2202,8 +2139,6 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:games, games_won(assigns, teams))
       |> assign(:pairs, next_seats(assigns))
       |> assign(:ready, assigns.game_state[:ready] == true)
-      |> assign(:partners_changed, recent_partner_change(assigns.game_state))
-      |> assign(:partners_button, next_seats(assigns) != nil)
       |> assign(:table_id, assigns.game_state[:table_id])
       |> then(fn a ->
         waiting = a.table_open and a.game_state.phase == :final_scoring
@@ -2260,18 +2195,17 @@ defmodule Website45sV3Web.GameLive do
           </tbody>
         </table>
       </div>
+      <%!-- The next pairs first, then the Games tally under them. --%>
+      <.next_pairs
+        :if={@pairs && not @in_dialog}
+        seats={@pairs}
+      />
       <p
         :if={@games && (@in_dialog or @game_state.phase == :final_scoring)}
         class="table-tally"
       >
         Games: You <strong>{elem(@games, 0)}</strong> · Them <strong>{elem(@games, 1)}</strong>
       </p>
-      <.next_pairs
-        :if={@pairs && not @in_dialog}
-        seats={@pairs}
-        changed={@partners_changed}
-        user_id={@user_id}
-      />
       <button
         :if={@in_dialog and @table_open and @table_id}
         id="copy-table-link"
@@ -2301,13 +2235,6 @@ defmodule Website45sV3Web.GameLive do
           phx-click={if @ready, do: "not_ready", else: "next_game"}
         >{if @ready, do: "Ready ✓", else: "Next game"}</button>
         <button
-          :if={@partners_button}
-          id="partners-button"
-          type="button"
-          class="blue-button pass-button"
-          phx-click="toggle_partners"
-        >Partners</button>
-        <button
           :if={@rematch and not @table_open}
           id="play-again-button"
           type="button"
@@ -2315,6 +2242,7 @@ defmodule Website45sV3Web.GameLive do
           phx-click="play_again"
         >Play again</button>
         <button
+          :if={not @table_open}
           type="button"
           class={["blue-button", @rematch && "pass-button"]}
           phx-click="exit_game"

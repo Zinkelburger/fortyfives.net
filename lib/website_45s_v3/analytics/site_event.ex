@@ -13,11 +13,12 @@ defmodule Website45sV3.Analytics.SiteEvent do
   browser's Back; see `Website45sV3Web.SiteTracking`). Each page view has a
   `"page_leave"` when its page closed, with `data.seconds` open (see
   `Website45sV3Web.PageLeaves`).
-  At a finished private table (`data.game_name`): `"partners_opened"`,
-  `"partners_changed"` (`overwrote`: another player had changed the
+  At a finished private table (`data.game_name`): `"partners_changed"`
+  (a tap of the swap button; `overwrote`: another player had changed the
   pairing in the 3 seconds before), `"next_game"` (`partners_changed`:
   the pairing was changed at this table since the game ended), and
-  `"link_copied"`.
+  `"link_copied"`. `"partners_opened"` (the Partners dialog, until
+  2026-12-03) is kept for the rows already recorded.
   On `/rules`: `"play_along"` (a play-along `scene`, `stage` `"started"`
   or `"done"`), and from the browser `"rules_read"`, `"rules_jump"` and
   `"rules_print"`; from any page `"client_error"` (see

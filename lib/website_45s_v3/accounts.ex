@@ -9,7 +9,7 @@ defmodule Website45sV3.Accounts do
 
   alias Website45sV3.Accounts.{User, UserNotifier, UserToken}
   alias Website45sV3.Analytics.Replay
-  alias Website45sV3.Game.{GameEvents, GameLog}
+  alias Website45sV3.Game.{GameController, GameEvents, GameLog}
   alias Website45sV3.Repo
 
   # Account changes are logged by user id, never by email or username, so
@@ -346,24 +346,38 @@ defmodule Website45sV3.Accounts do
   remember-me, confirmation and reset links), their session replays (the
   recorded table shows their name), and their name in past games, which
   becomes #{inspect(@deleted_name)} in `game_logs` and in each game's
-  event log. Open LiveView sessions of the account are disconnected.
+  event log, including a game still being played. Open LiveView sessions
+  of the account are disconnected, except the session token given as
+  `keep_session:` (the page asking, which then sends the browser away
+  itself).
 
-  Site events are kept: they carry only anonymous ids, not the account.
-  Names the account used before a username change are not known and stay.
+  Only games and replays from after the account was made are touched: a
+  guest may have gone by the same name before it was registered, and a
+  registered name is refused to guests from then on. Site events are kept:
+  they carry only anonymous ids, not the account. Names the account used
+  before a username change are not known and stay.
   """
-  def delete_user(%User{} = user) do
+  def delete_user(%User{} = user, opts \\ []) do
+    since = user.inserted_at
+
     Ecto.Multi.new()
     |> Ecto.Multi.all(:sessions, UserToken.session_tokens_query(user))
-    |> Ecto.Multi.run(:games, fn repo, _ -> {:ok, forget_in_games(repo, user.username)} end)
+    |> Ecto.Multi.run(:games, fn repo, _ ->
+      {:ok, forget_in_games(repo, user.username, since)}
+    end)
     |> Ecto.Multi.delete_all(
       :replays,
-      from(r in Replay, where: r.display_name == ^user.username)
+      from(r in Replay, where: r.display_name == ^user.username and r.inserted_at >= ^since)
     )
     |> Ecto.Multi.delete(:user, user)
     |> Repo.transaction()
     |> case do
       {:ok, %{sessions: sessions, user: deleted}} ->
-        disconnect_sessions(sessions, nil)
+        disconnect_sessions(sessions, Keyword.get(opts, :keep_session))
+
+        if is_binary(deleted.username) and deleted.username != "",
+          do: GameController.rename_everywhere(deleted.username, @deleted_name)
+
         log_change({:ok, deleted}, "Account deleted")
 
       {:error, _step, reason, _} ->
@@ -371,15 +385,18 @@ defmodule Website45sV3.Accounts do
     end
   end
 
-  defp forget_in_games(_repo, username) when not is_binary(username) or username == "", do: 0
+  defp forget_in_games(_repo, username, _since)
+       when not is_binary(username) or username == "",
+       do: 0
 
-  defp forget_in_games(repo, username) do
+  defp forget_in_games(repo, username, since) do
     # The names are a JSON array in the column: narrow the scan by text,
     # then check the decoded list.
     pattern = "%" <> Jason.encode!(username) <> "%"
 
     from(g in GameLog,
       where: like(fragment("CAST(? AS TEXT)", g.player_usernames), ^pattern),
+      where: g.inserted_at >= ^since,
       select: %{id: g.id, player_usernames: g.player_usernames, events: g.events}
     )
     |> repo.all()

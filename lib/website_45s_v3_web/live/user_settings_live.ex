@@ -321,7 +321,8 @@ defmodule Website45sV3Web.UserSettingsLive do
     confirmation = get_in(params, ["delete", "confirmation"])
 
     with true <- Accounts.deletion_confirmed?(user, confirmation),
-         {:ok, _user} <- Accounts.delete_user(user) do
+         {:ok, _user} <-
+           Accounts.delete_user(user, keep_session: socket.assigns.session_token) do
       {:noreply, redirect(socket, to: ~p"/")}
     else
       false ->

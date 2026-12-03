@@ -62,6 +62,22 @@ defmodule Website45sV3Web.AccountDeletionTest do
       assert Repo.get(Replay, theirs.id)
     end
 
+    test "games and replays from before the account was made are left alone" do
+      user = user_fixture(%{username: "Sam"})
+      before = NaiveDateTime.add(user.inserted_at, -3600)
+      old = game_log(["Sam", "Bot1", "Bot2", "Bot3"])
+      Repo.update_all(from(g in GameLog, where: g.id == ^old.id), set: [inserted_at: before])
+      old_replay = replay("Sam")
+
+      Repo.update_all(from(r in Replay, where: r.id == ^old_replay.id),
+        set: [inserted_at: before]
+      )
+
+      assert {:ok, _} = Accounts.delete_user(user)
+      assert Repo.get!(GameLog, old.id).player_usernames == ["Sam", "Bot1", "Bot2", "Bot3"]
+      assert Repo.get(Replay, old_replay.id)
+    end
+
     test "a name that only contains the username is left alone" do
       user = user_fixture(%{username: "Mary"})
       log = game_log(["Mary2", "Bot1", "Bot2", "Bot3"])

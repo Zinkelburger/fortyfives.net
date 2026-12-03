@@ -60,6 +60,25 @@ defmodule Website45sV3.Game.GameControllerTest do
     for n <- 1..4, do: {"Player#{n}", "abandon_h#{n}_#{unique}"}
   end
 
+  test "a deleted account's seat is renamed in a game still being played" do
+    players = unique_players()
+    pid = start_test_game(players)
+    [{_, first} | _] = players
+
+    send(pid, {:rename, "Player1", "Deleted player"})
+    send(pid, {:rename, "Nobody", "Deleted player"})
+
+    map = GameController.get_game_state(pid).player_map
+    assert map[first] == "Deleted player"
+
+    assert map |> Map.values() |> Enum.sort() == [
+             "Deleted player",
+             "Player2",
+             "Player3",
+             "Player4"
+           ]
+  end
+
   test "start_game tracks permanent bots separately from autoplay players" do
     pid =
       start_test_game([

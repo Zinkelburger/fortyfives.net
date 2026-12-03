@@ -296,6 +296,19 @@ defmodule Website45sV3.Game.GameController do
   """
   def watch(game_name, player_id), do: dispatch(game_name, {:watch, player_id})
 
+  @doc """
+  Renames every seat called `name` in the running games to `new_name`: a
+  deleted account's seats, so a game still going does not write the name
+  into its record when it ends.
+  """
+  def rename_everywhere(name, new_name) when is_binary(name) and is_binary(new_name) do
+    for {_, pid, _, _} <- DynamicSupervisor.which_children(GameSupervisor), is_pid(pid) do
+      send(pid, {:rename, name, new_name})
+    end
+
+    :ok
+  end
+
   defp call_game(game_name, message) do
     case Registry.lookup(Website45sV3.Registry, game_name) do
       [{game_pid, _}] -> GenServer.call(game_pid, message)
@@ -1904,6 +1917,22 @@ defmodule Website45sV3.Game.GameController do
       {:noreply, new_state}
     else
       {:noreply, state}
+    end
+  end
+
+  defp handle_message({:rename, name, new_name}, state) do
+    case for({id, ^name} <- state.player_map, do: id) do
+      [] ->
+        {:noreply, state}
+
+      ids ->
+        new_state =
+          Map.update!(state, :player_map, fn map ->
+            Enum.reduce(ids, map, &Map.put(&2, &1, new_name))
+          end)
+
+        broadcast_state(new_state)
+        {:noreply, new_state}
     end
   end
 

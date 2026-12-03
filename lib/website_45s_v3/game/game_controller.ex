@@ -511,6 +511,9 @@ defmodule Website45sV3.Game.GameController do
             partners_changed: nil,
             # When the lone player last asked for a new deal (`redeal/2`).
             redealt_at: nil,
+            # The lone players who handed their seat to a bot to watch it
+            # (`watch/2`): a reload or reconnect leaves the bot playing.
+            watching: MapSet.new(),
             # Newcomers from the table's link whose page is on its way
             # (`sit/4`): their seat is not open meanwhile.
             arriving: MapSet.new(),
@@ -759,6 +762,7 @@ defmodule Website45sV3.Game.GameController do
 
       state
       |> Map.update!(:auto_play_players, &MapSet.delete(&1, player_id))
+      |> Map.update!(:watching, &MapSet.delete(&1, player_id))
       |> log("resume", %{p: GameEvents.seat(state, player_id)})
       |> reconcile_all_bot_controlled_timer()
     else
@@ -1727,8 +1731,12 @@ defmodule Website45sV3.Game.GameController do
       joined_players
       |> Enum.reduce(%{state | active_players: updated_active_players}, fn player, acc ->
         # Abandoned seats stay bot-controlled even if the player somehow
-        # shows up in presence again.
-        if abandoned?(acc, player), do: acc, else: disable_auto_play(acc, player)
+        # shows up in presence again. A player watching the bots
+        # (`watch/2`): a reload or reconnect leaves the bot playing, and
+        # only Resume playing takes the seat back.
+        if abandoned?(acc, player) or MapSet.member?(acc.watching, player),
+          do: acc,
+          else: disable_auto_play(acc, player)
       end)
 
     # A page fetches its first view before the game knows it is there, so
@@ -1906,6 +1914,7 @@ defmodule Website45sV3.Game.GameController do
       new_state =
         state
         |> Map.update!(:auto_play_players, &MapSet.put(&1, player_id))
+        |> Map.update!(:watching, &MapSet.put(&1, player_id))
         |> then(&if(paused?(&1), do: unpause_game(&1), else: &1))
         |> log("watch", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
         |> reconcile_all_bot_controlled_timer()

@@ -856,9 +856,21 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert state.all_bot_controlled_timer_ref == nil
       assert %{auto_playing: true, can_watch: false, turn_ends: :pause} = solo_view(pid, human)
 
+      # A reload or reconnect leaves the bot playing.
+      :sys.replace_state(pid, &%{&1 | active_players: []})
+      join_presence(pid, [human])
+      assert MapSet.member?(GameController.get_game_state(pid).auto_play_players, human)
+
       send(pid, {:resume_control, human})
       refute MapSet.member?(GameController.get_game_state(pid).auto_play_players, human)
       assert solo_view(pid, human).can_watch
+
+      # A bot that took the seat some other way (the player idled out while
+      # others were still at the table) gives it back when they return.
+      leave_presence(pid, [human])
+      :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.put(&1.auto_play_players, human)})
+      join_presence(pid, [human])
+      refute MapSet.member?(GameController.get_game_state(pid).auto_play_players, human)
 
       # Not at a table of humans, nor once the game is over.
       humans = start_test_game(@humans)

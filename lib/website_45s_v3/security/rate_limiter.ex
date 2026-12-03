@@ -201,6 +201,31 @@ defmodule Website45sV3.Security.RateLimiter do
   end
 
   @doc """
+  Whether `count` more bots from `remote_ip` fit in its budget, without
+  charging any: for a caller that charges them only once they are added.
+  No address has no budget, as `check_bot_spawn/1` fails closed.
+  """
+  def bot_spawn_room?(remote_ip, count) when is_integer(count) and count > 0 do
+    config = limits(:bots)
+
+    case network_key(remote_ip) do
+      nil ->
+        false
+
+      network ->
+        bucket = Integer.floor_div(now_ms(), config[:window_ms])
+
+        used =
+          case :ets.lookup(@table, {{:bot_network, network}, bucket}) do
+            [{_key, used, _expires_at}] -> used
+            [] -> 0
+          end
+
+        used + count <= config[:max_ip]
+    end
+  end
+
+  @doc """
   Records one seat taken or changed in a private lobby by `user_id`, a
   session's player id. Each is a call into the one lobby process every
   lobby shares and a broadcast that makes every page in the lobby read its

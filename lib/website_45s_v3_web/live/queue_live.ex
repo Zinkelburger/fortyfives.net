@@ -725,14 +725,16 @@ defmodule Website45sV3Web.QueueLive do
   # A game against three bots at once, from the rules page's Play vs bots,
   # never through the public queue: a person waiting there is not seated
   # with a newcomer.
-  # The same limits as joining and adding three bots apply. The game's
-  # redirect comes on the player's topic, as from the queue.
+  # The same limits as joining and adding three bots apply; the bots are
+  # charged only once the game has started. The game's redirect comes on
+  # the player's topic, as from the queue. While this slot drains for a
+  # deploy the page reloads on the new one, which starts the game there.
   defp play_bots(socket, from) do
     %{user_id: user_id, client_ip: client_ip} = socket.assigns
 
     cond do
-      Slot.draining?() ->
-        hand_off(socket)
+      Slot.draining?() and not Slot.seated_here?(user_id) ->
+        SlotRouting.reload(socket, ~p"/play?start=bots")
 
       ActiveGames.find_game(user_id) != nil ->
         socket
@@ -744,9 +746,10 @@ defmodule Website45sV3Web.QueueLive do
         socket = if socket.assigns.in_queue, do: leave(socket), else: socket
 
         with :ok <- RateLimiter.check_queue_join(client_ip),
-             :ok <- charge_bots(client_ip, 3),
+             true <- RateLimiter.bot_spawn_room?(client_ip, 3) || {:error, :bots_rate_limited},
              :ok <- NetworkSeats.claim(user_id, client_ip),
              :ok <- Matchmaking.start_game(bots_game_players(socket), queue: "bots") do
+          for _bot <- 1..3, do: RateLimiter.check_bot_spawn(client_ip)
           SiteTracking.track(socket, "queue_join", %{data: %{queue: "bots", from: from}})
           assign(socket, tutorial_game: ActiveGames.find_game(user_id))
         else
@@ -765,15 +768,6 @@ defmodule Website45sV3Web.QueueLive do
       {Matchmaking.assign_display_name(socket.assigns.display_name, []), socket.assigns.user_id}
 
     [me | for(n <- 1..3, do: {"Bot#{n}", "bot_" <> Ecto.UUID.generate()})]
-  end
-
-  defp charge_bots(_client_ip, 0), do: :ok
-
-  defp charge_bots(client_ip, count) do
-    case RateLimiter.check_bot_spawn(client_ip) do
-      :ok -> charge_bots(client_ip, count - 1)
-      _ -> {:error, :bots_rate_limited}
-    end
   end
 
   defp bots_refused(socket, {:error, :bots_rate_limited}) do

@@ -50,11 +50,23 @@ defmodule Website45sV3Web.UserLoginLiveTest do
         conn
         |> Phoenix.ConnTest.init_test_session(%{})
         |> fetch_flash()
-        |> Phoenix.Controller.put_flash(:error, "Invalid username or password")
+        |> Phoenix.Controller.put_flash(:login_error, "Invalid username or password")
         |> live(~p"/users/log_in")
 
       assert lv |> element("#login-error") |> render() =~ "Invalid username or password"
       refute has_element?(lv, "#flash-error")
+    end
+
+    test "any other error stays a notice", %{conn: conn} do
+      {:ok, lv, _html} =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> fetch_flash()
+        |> Phoenix.Controller.put_flash(:error, "You must log in to access this page.")
+        |> live(~p"/users/log_in")
+
+      refute has_element?(lv, "#login-error")
+      assert has_element?(lv, "#flash-error", "You must log in")
     end
   end
 
@@ -87,7 +99,7 @@ defmodule Website45sV3Web.UserLoginLiveTest do
 
       conn = submit_form(form, conn)
 
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid email or password"
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) == "Invalid email or password"
 
       assert redirected_to(conn) == "/users/log_in"
     end

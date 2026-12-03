@@ -99,7 +99,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
           }
         })
 
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid email or password"
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) == "Invalid email or password"
       assert redirected_to(conn) == ~p"/users/log_in"
     end
 
@@ -116,7 +116,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
 
       refute get_session(conn, :user_token)
       assert redirected_to(conn) == ~p"/users/log_in"
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "expired"
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) =~ "expired"
     end
 
     test "rate limits repeated attempts for one account", %{conn: conn, user: user} do
@@ -139,7 +139,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
       _first = post(conn, ~p"/users/log_in", params)
       second = post(conn, ~p"/users/log_in", params)
 
-      assert Phoenix.Flash.get(second.assigns.flash, :error) =~ "Too many failed attempts"
+      assert Phoenix.Flash.get(second.assigns.flash, :login_error) =~ "Too many failed attempts"
     end
 
     test "a spent account budget refuses even the real password until reset",
@@ -174,7 +174,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
 
       refute get_session(refused, :user_token)
       assert redirected_to(refused) == ~p"/users/log_in"
-      assert Phoenix.Flash.get(refused.assigns.flash, :error) =~ "Too many failed attempts"
+      assert Phoenix.Flash.get(refused.assigns.flash, :login_error) =~ "Too many failed attempts"
 
       # ...and honoured again once the account budget is reset.
       RateLimiter.reset_login_account({:user, user.id})
@@ -213,7 +213,9 @@ defmodule Website45sV3Web.UserSessionControllerTest do
         })
 
       refute get_session(by_username, :user_token)
-      assert Phoenix.Flash.get(by_username.assigns.flash, :error) =~ "Too many failed attempts"
+
+      assert Phoenix.Flash.get(by_username.assigns.flash, :login_error) =~
+               "Too many failed attempts"
     end
 
     test "refuses every attempt once the network budget is spent", %{conn: conn, user: user} do
@@ -240,7 +242,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
 
       refused = post(conn, ~p"/users/log_in", right)
       refute get_session(refused, :user_token)
-      assert Phoenix.Flash.get(refused.assigns.flash, :error) =~ "Too many login attempts"
+      assert Phoenix.Flash.get(refused.assigns.flash, :login_error) =~ "Too many login attempts"
       assert redirected_to(refused) == ~p"/users/log_in"
 
       # Another network is unaffected.
@@ -263,7 +265,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
 
       refute get_session(refused, :user_token)
       assert redirected_to(refused) == ~p"/users/log_in"
-      assert Phoenix.Flash.get(refused.assigns.flash, :error) =~ "Too many login attempts"
+      assert Phoenix.Flash.get(refused.assigns.flash, :login_error) =~ "Too many login attempts"
     end
 
     test "a failed challenge does not consume another account's failure budget", %{
@@ -299,8 +301,8 @@ defmodule Website45sV3Web.UserSessionControllerTest do
       first = post(conn, ~p"/users/log_in", params)
       second = post(conn, ~p"/users/log_in", params)
 
-      assert Phoenix.Flash.get(first.assigns.flash, :error) =~ "verification challenge"
-      assert Phoenix.Flash.get(second.assigns.flash, :error) =~ "verification challenge"
+      assert Phoenix.Flash.get(first.assigns.flash, :login_error) =~ "verification challenge"
+      assert Phoenix.Flash.get(second.assigns.flash, :login_error) =~ "verification challenge"
 
       Application.put_env(:website_45s_v3, :turnstile_site_key, nil)
       successful = post(conn, ~p"/users/log_in", params)
@@ -319,7 +321,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/users/log_in"
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid username or password"
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) == "Invalid username or password"
 
       conn =
         post(build_conn(), ~p"/users/log_in", %{
@@ -328,13 +330,13 @@ defmodule Website45sV3Web.UserSessionControllerTest do
 
       refute get_session(conn, :user_token)
       assert redirected_to(conn) == ~p"/users/log_in"
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid email or password"
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) == "Invalid email or password"
     end
 
     test "no credentials at all is an ordinary failure", %{conn: conn} do
       conn = post(conn, ~p"/users/log_in", %{"user" => %{}})
       assert redirected_to(conn) == ~p"/users/log_in"
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid username or password"
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) == "Invalid username or password"
 
       conn = post(build_conn(), ~p"/users/log_in", %{})
       assert redirected_to(conn) == ~p"/users/log_in"
@@ -346,7 +348,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
           "user" => %{"username_or_email" => user.username, "password" => "wrong"}
         })
 
-      assert Phoenix.Flash.get(by_username.assigns.flash, :error) ==
+      assert Phoenix.Flash.get(by_username.assigns.flash, :login_error) ==
                "Invalid username or password"
 
       assert Phoenix.Flash.get(by_username.assigns.flash, :username_or_email) ==
@@ -357,7 +359,8 @@ defmodule Website45sV3Web.UserSessionControllerTest do
           "user" => %{"username_or_email" => user.email, "password" => "wrong"}
         })
 
-      assert Phoenix.Flash.get(by_email.assigns.flash, :error) == "Invalid email or password"
+      assert Phoenix.Flash.get(by_email.assigns.flash, :login_error) ==
+               "Invalid email or password"
     end
 
     test "a failed post-registration sign-in says so instead of blaming registration",
@@ -372,7 +375,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
       refute get_session(conn, :user_token)
       assert redirected_to(conn) == ~p"/users/log_in"
 
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) =~
                "could not sign you in automatically"
     end
 
@@ -383,7 +386,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
           "user" => %{"username" => user.username, "password" => "wrong"}
         })
 
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid username or password"
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) == "Invalid username or password"
     end
 
     test "a registration whose confirmation email failed still signs in, with a warning",

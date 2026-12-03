@@ -71,14 +71,15 @@ defmodule Website45sV3Web.UserLoginLive do
 
   # The form posts straight to the session controller; nothing is tracked
   # live, so the password never reaches this process. A refused sign-in
-  # comes back as an error flash, shown in the form rather than as a notice.
-  # The flash is cleared only once connected: cleared in the static render,
-  # it would not reach the connected mount. Until then CSS hides the notice.
+  # comes back as a :login_error flash, shown in the form; other errors
+  # (such as "You must log in") stay notices. The flash is cleared only
+  # once connected: cleared in the static render, it would not reach the
+  # connected mount.
   def mount(_params, _session, socket) do
     username_or_email = Phoenix.Flash.get(socket.assigns.flash, :username_or_email) || ""
     form = to_form(%{"username_or_email" => username_or_email}, as: "user")
-    error = Phoenix.Flash.get(socket.assigns.flash, :error)
-    socket = if connected?(socket), do: clear_flash(socket, :error), else: socket
+    error = Phoenix.Flash.get(socket.assigns.flash, :login_error)
+    socket = if connected?(socket), do: clear_flash(socket, :login_error), else: socket
 
     {:ok, assign(socket, form: form, error: error), temporary_assigns: [form: form]}
   end

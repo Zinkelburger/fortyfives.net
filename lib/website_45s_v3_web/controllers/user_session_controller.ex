@@ -195,7 +195,9 @@ defmodule Website45sV3Web.UserSessionController do
     Logger.info("Password sign-in refused: #{message}")
 
     conn
-    |> put_flash(:error, message)
+    # Its own key: the sign-in page shows it in the form, and any other
+    # error that sends someone there stays a notice.
+    |> put_flash(:login_error, message)
     |> put_flash(:username_or_email, String.slice(identifier || "", 0, 160))
     |> redirect(to: ~p"/users/log_in")
   end

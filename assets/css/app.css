@@ -5338,7 +5338,6 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 }
 
 /* A refused sign-in, in the form above the button, never also as a notice. */
-body:has(#login-error) #flash-error { display: none; }
 .login-error {
         margin: 14px 0 0;
         color: #ff8a9a;

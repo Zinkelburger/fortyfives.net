@@ -361,7 +361,7 @@ Someone with root on the host can delete every log on it.
 `scripts/pull-prod-logs.sh` copies the journal to the machine it runs on:
 everything since the last run, as
 `~/Backups/fortyfives.net/logs/journal-<UTC time>.jsonl.gz` (one JSON
-object per line, every journald field kept, 400 days kept). Log:
+object per line, every journald field kept, 180 days kept). Log:
 `~/Backups/fortyfives.net/pull-logs.log`. On Andrew's laptop anacron runs it
 daily (next to the weekly database pull, see
 [Off-host backups](#off-host-backups)):

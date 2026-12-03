@@ -134,8 +134,11 @@ defmodule Website45sV3Web.GameLive do
       # can receive chunks; the replay row is opened on the first one. A
       # network that has used its recording budget for the day does not
       # record (`RateLimiter.check_recording/2`).
+      # Nor is a visitor recorded whom the site does not track
+      # (`Website45sV3Web.TrackingRegion`).
       record_replay:
         connected?(socket) and Analytics.record_replays?() and
+          not socket.assigns[:site_untracked] and
           not RateLimiter.recording_spent?(replay_network),
       replay_network: replay_network,
       replay: nil

@@ -92,6 +92,9 @@ defmodule Website45sV3Web.UserRegistrationLive do
           </.link>
         </:actions>
       </.simple_form>
+      <p class="text-center" style="color: #a9c4dc; font-size: 0.95rem; margin: 4px 0 16px; line-height: 1.2;">
+        <.link navigate={~p"/privacy"} style="color: #d2e8f9; text-decoration: underline;">Privacy</.link>
+      </p>
     </div>
     """
   end

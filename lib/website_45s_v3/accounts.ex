@@ -8,6 +8,8 @@ defmodule Website45sV3.Accounts do
   require Logger
 
   alias Website45sV3.Accounts.{User, UserNotifier, UserToken}
+  alias Website45sV3.Analytics.Replay
+  alias Website45sV3.Game.{GameEvents, GameLog}
   alias Website45sV3.Repo
 
   # Account changes are logged by user id, never by email or username, so
@@ -312,6 +314,106 @@ defmodule Website45sV3.Accounts do
       {:error, :user, changeset, _} ->
         {:error, changeset}
     end
+  end
+
+  ## Deleting an account
+
+  @deleted_name "Deleted player"
+
+  @doc """
+  The name a deleted account's seats show in past games.
+  """
+  def deleted_name, do: @deleted_name
+
+  @doc """
+  Whether `confirmation` lets `user` delete their account: their password,
+  or for an account made with Google, whose password is random and never
+  shown, their username (or a password they set since).
+  """
+  def deletion_confirmed?(%User{} = user, confirmation) when is_binary(confirmation) do
+    (google_account?(user) and is_binary(user.username) and
+       String.trim(confirmation) == user.username) or
+      User.valid_password?(user, confirmation)
+  end
+
+  def deletion_confirmed?(_user, _confirmation), do: false
+
+  @doc "True for an account made by signing in with Google."
+  def google_account?(%User{google_uid: uid}), do: is_binary(uid)
+
+  @doc """
+  Deletes `user` and everything that names them: their tokens (sessions,
+  remember-me, confirmation and reset links), their session replays (the
+  recorded table shows their name), and their name in past games, which
+  becomes #{inspect(@deleted_name)} in `game_logs` and in each game's
+  event log. Open LiveView sessions of the account are disconnected.
+
+  Site events are kept: they carry only anonymous ids, not the account.
+  Names the account used before a username change are not known and stay.
+  """
+  def delete_user(%User{} = user) do
+    Ecto.Multi.new()
+    |> Ecto.Multi.all(:sessions, UserToken.session_tokens_query(user))
+    |> Ecto.Multi.run(:games, fn repo, _ -> {:ok, forget_in_games(repo, user.username)} end)
+    |> Ecto.Multi.delete_all(
+      :replays,
+      from(r in Replay, where: r.display_name == ^user.username)
+    )
+    |> Ecto.Multi.delete(:user, user)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{sessions: sessions, user: deleted}} ->
+        disconnect_sessions(sessions, nil)
+        log_change({:ok, deleted}, "Account deleted")
+
+      {:error, _step, reason, _} ->
+        {:error, reason}
+    end
+  end
+
+  defp forget_in_games(_repo, username) when not is_binary(username) or username == "", do: 0
+
+  defp forget_in_games(repo, username) do
+    # The names are a JSON array in the column: narrow the scan by text,
+    # then check the decoded list.
+    pattern = "%" <> Jason.encode!(username) <> "%"
+
+    from(g in GameLog,
+      where: like(fragment("CAST(? AS TEXT)", g.player_usernames), ^pattern),
+      select: %{id: g.id, player_usernames: g.player_usernames, events: g.events}
+    )
+    |> repo.all()
+    |> Enum.filter(&(username in &1.player_usernames))
+    |> Enum.map(fn game ->
+      names = Enum.map(game.player_usernames, &if(&1 == username, do: @deleted_name, else: &1))
+
+      from(g in GameLog, where: g.id == ^game.id)
+      |> repo.update_all(
+        set: [player_usernames: names, events: rename_in_events(game.events, username)]
+      )
+    end)
+    |> length()
+  end
+
+  defp rename_in_events(nil, _username), do: nil
+
+  defp rename_in_events(events, username) do
+    case GameEvents.decode(events) do
+      {:ok, %{"players" => players} = document} when is_list(players) ->
+        players =
+          Enum.map(players, fn
+            %{"name" => ^username} = player -> Map.put(player, "name", @deleted_name)
+            player -> player
+          end)
+
+        :zlib.gzip(Jason.encode!(%{document | "players" => players}))
+
+      _ ->
+        events
+    end
+  rescue
+    # A log that does not unzip is left as it is.
+    ErlangError -> events
   end
 
   # Deletes every token the user holds, remembering the session tokens so

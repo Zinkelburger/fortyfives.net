@@ -72,6 +72,7 @@ defmodule Website45sV3Web.PageSignals do
     recorded = socket.private[:page_signals] || 0
 
     with true <- recorded < @max_per_page,
+         false <- SiteTracking.anonymous?(socket),
          route when is_binary(route) <- route(socket),
          {name, attrs} <- signal(params, route, socket.assigns),
          :ok <- RateLimiter.check_page_signal(visitor_id(socket)) do

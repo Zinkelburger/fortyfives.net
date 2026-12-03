@@ -9,7 +9,8 @@
 # Each run appends what journald has collected since the last one as
 # ~/Backups/fortyfives.net/logs/journal-<UTC time>.jsonl.gz: one JSON object
 # per line, every journald field kept. The first run takes everything the
-# host still has. Files older than 400 days are deleted.
+# host still has. Files older than 180 days are deleted: the privacy page
+# (/privacy) promises that for these copies, which hold visitors' IPs.
 #
 # Read them:
 #   zcat journal-*.jsonl.gz | jq -r 'select(.SYSLOG_IDENTIFIER=="sshd") | .MESSAGE'
@@ -59,6 +60,6 @@ else
   log "saved $name: $entries entries, $alerts alert line(s), $(du -h "$logs/$name" | cut -f1)"
 fi
 
-find "$logs" -name 'journal-*.jsonl.gz' -mtime +400 -delete
+find "$logs" -name 'journal-*.jsonl.gz' -mtime +180 -delete
 log "done, $(find "$logs" -name 'journal-*.jsonl.gz' | wc -l) files, $(du -sh "$logs" | cut -f1)"
 trap - EXIT

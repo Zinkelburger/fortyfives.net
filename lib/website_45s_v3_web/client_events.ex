@@ -68,6 +68,7 @@ defmodule Website45sV3Web.ClientEvents do
     with %{"name" => name} <- params,
          %{} = fields <- @fields[name],
          true <- recorded < @max_per_page,
+         false <- SiteTracking.anonymous?(socket),
          %{visitor_id: visitor_id} <- SiteTracking.context_of(socket),
          :ok <- RateLimiter.check_page_signal(visitor_id) do
       SiteTracking.track(socket, name, %{path: path(socket), data: data(fields, params["data"])})

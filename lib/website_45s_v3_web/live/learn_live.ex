@@ -9,7 +9,7 @@ defmodule Website45sV3Web.LearnLive do
   def mount(_params, _session, socket) do
     {:ok,
      assign(socket,
-       page_title: "45s Rules: How to Play the 45s Card Game (Forty Fives)",
+       page_title: "Forty Fives Rules (45s)",
        meta_description:
          "Forty Fives (45s) is played by four people in two teams. Each player gets five cards, the high bidder names trump, and the first team to 120 points wins.",
        json_ld: RulesGuide.questions_json_ld(),

@@ -167,6 +167,7 @@ defmodule Website45sV3Web.Router do
       root_layout: {Website45sV3Web.Layouts, :root} do
       live "/", HomeLive, :index
       live "/rules", LearnLive, :index
+      live "/privacy", PrivacyLive, :index
       live "/play", QueueLive, :new
       live "/play/private/:id", QueueLive, :private_game
     end

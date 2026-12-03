@@ -14,7 +14,7 @@ defmodule Website45sV3Web.HomeLive do
 
     {:ok,
      assign(socket,
-       page_title: "Forty Fives | Play the 45s Card Game Online Free",
+       page_title: "Play Forty Fives Online (45s)",
        meta_description:
          "Play the 45s card game online for free. Forty Fives (45s) is a classic trick-taking card game. Create a table, invite friends, and play in your browser. No download needed.",
        active_game: active_game

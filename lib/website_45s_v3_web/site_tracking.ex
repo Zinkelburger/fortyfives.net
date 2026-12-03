@@ -25,6 +25,14 @@ defmodule Website45sV3Web.SiteTracking do
   for the whole site per UTC day (`Analytics.take_site_event_slot/0`).
   Past either, events are dropped and the pages carry on.
 
+  A visitor `Website45sV3Web.TrackingRegion` does not track (`"untracked"`
+  in the session, see `Website45sV3Web.VisitorId`) is recorded under an id
+  made for this one page connection, with no seat id, viewport or referrer,
+  and only what the server itself sees: what the browser would report
+  (`Website45sV3Web.ClientEvents`, `Website45sV3Web.PageSignals`) is not
+  kept for them (`anonymous?/1`). The socket's `:site_untracked` assign says
+  which, for the table's replay.
+
   Mount it with `on_mount: [{Website45sV3Web.SiteTracking, :default}]`
   after the hook that assigns `:user_id`.
   """
@@ -46,6 +54,7 @@ defmodule Website45sV3Web.SiteTracking do
   def on_mount(:default, _params, session, socket) do
     socket =
       socket
+      |> Phoenix.Component.assign(:site_untracked, session["untracked"] == true)
       |> Phoenix.Component.assign(:site_tracking, socket_context(socket, session))
       |> Website45sV3Web.PageSignals.attach()
 
@@ -82,6 +91,13 @@ defmodule Website45sV3Web.SiteTracking do
   """
   def context_of(%{assigns: %{site_tracking: %{} = context}}), do: context
   def context_of(_socket), do: nil
+
+  @doc """
+  True for a socket whose visitor is recorded under a one-connection id
+  (see the module docs): what their browser reports is not kept.
+  """
+  def anonymous?(%{assigns: %{site_tracking: %{anonymous: true}}}), do: true
+  def anonymous?(_socket), do: false
 
   @doc """
   Records `name` with a context taken by `context_of/1`; a no-op for `nil`.
@@ -152,10 +168,11 @@ defmodule Website45sV3Web.SiteTracking do
 
     with true <- Phoenix.LiveView.connected?(socket),
          params = Phoenix.LiveView.get_connect_params(socket) || %{},
-         %{} = context <-
-           visitor_context(session["visitor_id"], session["user_id"], user_agent, params) do
+         %{} = context <- session_context(session, user_agent, params) do
+      arrival = if context[:anonymous], do: %{}, else: arrival(params)
+
       context
-      |> Map.merge(%{arrival: arrival(params), last_route: nil})
+      |> Map.merge(%{arrival: arrival, last_route: nil})
       |> put_client(
         Turnstile.client_ip(
           Phoenix.LiveView.get_connect_info(socket, :x_headers),
@@ -166,6 +183,17 @@ defmodule Website45sV3Web.SiteTracking do
       _ -> nil
     end
   end
+
+  defp session_context(%{"untracked" => true}, user_agent, _params) do
+    # Nothing the page sent is kept, only what the request itself says.
+    case visitor_context("a-" <> Ecto.UUID.generate(), nil, user_agent, %{}) do
+      %{} = context -> Map.put(context, :anonymous, true)
+      nil -> nil
+    end
+  end
+
+  defp session_context(session, user_agent, params),
+    do: visitor_context(session["visitor_id"], session["user_id"], user_agent, params)
 
   # Meta opens every link sent in a Messenger or Instagram message in a
   # scripted browser of its own, seconds after it is sent. It runs the page,

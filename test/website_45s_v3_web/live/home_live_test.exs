@@ -9,7 +9,7 @@ defmodule Website45sV3Web.HomeLiveTest do
     conn = get(conn, ~p"/")
     response = html_response(conn, 200)
 
-    assert response =~ "Forty Fives | Play the 45s Card Game Online Free"
+    assert response =~ "Play Forty Fives Online (45s)"
     assert response =~ "Play Online"
     assert response =~ ~s(<nav aria-label="Main")
     assert response =~ ~s(<link rel="canonical" href="https://fortyfives.net/")

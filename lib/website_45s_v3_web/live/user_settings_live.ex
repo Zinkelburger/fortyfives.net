@@ -133,6 +133,49 @@ defmodule Website45sV3Web.UserSettingsLive do
           </:actions>
         </.simple_form>
       </div>
+      <div id="delete-account" style="padding-top: 20px;">
+        <p style="color: #d2e8f9">
+          Delete your account
+        </p>
+        <p style="color: #a9c4dc; font-size: 0.95rem;">
+          Your account and email are removed. Past games show "Deleted player".
+        </p>
+        <.simple_form for={@delete_form} id="delete_account_form" phx-submit="delete_account">
+          <.password_field
+            :if={@has_password}
+            field={@delete_form[:confirmation]}
+            id="current_password_for_delete"
+            label="Current password"
+            autocomplete="current-password"
+            required
+          />
+          <.input
+            :if={!@has_password}
+            field={@delete_form[:confirmation]}
+            type="text"
+            label={"Type #{@current_user.username} to confirm"}
+            autocomplete="off"
+            required
+            background_color="071f31"
+          />
+          <p :if={@delete_error} id="delete-account-error" style="color: #f3a6a6; font-size: 0.95rem;">
+            {@delete_error}
+          </p>
+          <:actions>
+            <.button
+              phx-disable-with="Deleting..."
+              data-confirm="Delete your account? This cannot be undone."
+              class="w-full red-button"
+              style="margin-top: 10px; margin-bottom: 4px;"
+            >
+              Delete Account
+            </.button>
+          </:actions>
+        </.simple_form>
+      </div>
+      <p class="text-center" style="color: #a9c4dc; font-size: 0.95rem; margin-top: 12px;">
+        <.link navigate={~p"/privacy"} style="color: #d2e8f9; text-decoration: underline;">Privacy</.link>
+      </p>
     </div>
     """
   end
@@ -170,6 +213,10 @@ defmodule Website45sV3Web.UserSettingsLive do
       |> assign(:password_form, to_form(password_changeset))
       |> assign(:trigger_submit, false)
       |> assign(:post_auth_token, nil)
+      # A Google account's password is random and never shown.
+      |> assign(:has_password, not Accounts.google_account?(user))
+      |> assign(:delete_form, to_form(%{"confirmation" => ""}, as: :delete))
+      |> assign(:delete_error, nil)
 
     {:ok, socket}
   end
@@ -255,6 +302,31 @@ defmodule Website45sV3Web.UserSettingsLive do
            :error,
            "We could not send a confirmation link to the new address. Please try again later."
          )}
+    end
+  end
+
+  def handle_event("delete_account", params, socket) do
+    user = socket.assigns.current_user
+    confirmation = get_in(params, ["delete", "confirmation"])
+
+    with true <- Accounts.deletion_confirmed?(user, confirmation),
+         {:ok, _user} <- Accounts.delete_user(user) do
+      {:noreply,
+       socket
+       |> put_flash(:info, "Your account has been deleted.")
+       |> redirect(to: ~p"/")}
+    else
+      false ->
+        error =
+          if socket.assigns.has_password,
+            do: "Wrong password.",
+            else: "That is not your username."
+
+        {:noreply, assign(socket, :delete_error, error)}
+
+      {:error, reason} ->
+        Logger.error("Could not delete user #{user.id}: #{inspect(reason)}")
+        {:noreply, assign(socket, :delete_error, "Your account could not be deleted. Try again.")}
     end
   end
 

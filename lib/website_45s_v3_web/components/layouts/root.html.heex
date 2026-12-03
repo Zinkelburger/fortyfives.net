@@ -22,7 +22,7 @@
     <meta property="og:url" content={canonical_url(assigns)} />
     <meta
       property="og:title"
-      content={assigns[:page_title] || "Forty Fives | Play the 45s Card Game Online Free"}
+      content={assigns[:page_title] || "Play Forty Fives Online (45s)"}
     />
     <meta property="og:description" content={meta_description(assigns)} />
     <meta property="og:image" content="https://fortyfives.net/images/og-card.png" />
@@ -30,13 +30,13 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta
       name="twitter:title"
-      content={assigns[:page_title] || "Forty Fives | Play the 45s Card Game Online Free"}
+      content={assigns[:page_title] || "Play Forty Fives Online (45s)"}
     />
     <meta name="twitter:description" content={meta_description(assigns)} />
     <meta name="twitter:image" content="https://fortyfives.net/images/og-card.png" />
     <link rel="canonical" href={canonical_url(assigns)} />
     <.live_title>
-      {assigns[:page_title] || "Forty Fives | Play the 45s Card Game Online Free"}
+      {assigns[:page_title] || "Play Forty Fives Online (45s)"}
     </.live_title>
     <link phx-track-static rel="stylesheet" href={~p"/assets/app.css"} />
     <script

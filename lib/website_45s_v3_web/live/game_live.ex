@@ -1359,15 +1359,22 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
-  # Between hands the hand's bid sits under the headline, above the points.
-  # During one it is in the table's corner.
+  # Between hands the hand's bid, and what the bidders took, sits under the
+  # headline, above the points. During one it is in the table's corner.
   defp render_facts(%{game_state: %{phase: :scoring, winning_bid: {bid, bidder, suit}}} = assigns)
        when bid > 0 do
-    assigns = assign(assigns, bid: bid, bidder: who(assigns, bidder), suit: suit)
+    state = assigns.game_state
+    team = Rules.team_for(state.player_ids, bidder)
+    made = (state[:hand_points] || %{}) |> Map.get(team)
+
+    assigns = assign(assigns, bid: bid, bidder: who(assigns, bidder), suit: suit, made: made)
 
     ~H"""
     <p id="hand-bid" class="hand-bid" aria-live="polite">
-      <span class="facts-name">{@bidder}</span><span>bid {@bid}</span><.suit suit={@suit} />
+      <span class="facts-name">{@bidder}</span><span>bid {@bid}</span><.suit suit={@suit} /><span
+        :if={@made}
+        class="hand-made"
+      >, made {@made}</span>
     </p>
     """
   end
@@ -1560,6 +1567,7 @@ defmodule Website45sV3Web.GameLive do
         name: state.player_map[id],
         bot: id in state.bot_ids,
         on_turn: on_turn?(state, id),
+        bidder: :bidder in seat_status(state, id),
         status: seat_status(state, id)
       }
     end)
@@ -1573,8 +1581,8 @@ defmodule Website45sV3Web.GameLive do
   # What sits under a player's name. While bidding: their bid or pass, or
   # that they deal (the dealer bids last), or once the other three have
   # passed, that they are bagged. After it, Bidder in place of
-  # Dealer on whoever won the bid, and through the keep and the deal, how
-  # many cards
+  # Dealer on whoever won the bid (the other seats put it on the name line,
+  # as they do partner), and through the keep and the deal, how many cards
   # a player kept. The deal shows each count on the table once more; after
   # it, as at a real table, nobody's count is written down.
   defp seat_status(%{phase: :bidding} = state, id) do
@@ -1619,12 +1627,13 @@ defmodule Website45sV3Web.GameLive do
   defp seat_status_line(assigns) do
     ~H"""
     <span class="seat-status">
-      <%= for part <- @status do %>
+      <%= for {part, at} <- Enum.with_index(@status) do %>
+        <span :if={at > 0} class="seat-sep" aria-hidden="true">·</span>
         <%= case part do %>
           <% {:bid, bid, suit, high} -> %>
             <span class={["seat-bid", !high && "outbid"]}>{bid} <.suit suit={suit} /></span>
           <% :pass -> %>
-            <span>Pass</span>
+            <span class="seat-pass">Pass</span>
           <% :dealer -> %>
             <span class="seat-note">Dealer</span>
           <% :bagged -> %>
@@ -1637,7 +1646,7 @@ defmodule Website45sV3Web.GameLive do
               <span class="sr-only">High card</span>
             </span>
           <% {:kept, kept} -> %>
-            <span class="seat-note">Kept {kept}</span>
+            <span class="seat-kept">Kept {kept}</span>
           <% :waiting -> %>
             <span class="seat-waiting" aria-label="Not yet">–</span>
         <% end %>
@@ -1665,10 +1674,11 @@ defmodule Website45sV3Web.GameLive do
       >
         <p class="seat-name">
           <span class="seat-name-text" title={seat.name}>{seat.name}</span>
-          <span :if={seat.position == 2} class="seat-tag">· partner</span>
+          <span :if={seat.position == 2 and !seat.bidder} class="seat-tag">· partner</span>
           <span :if={seat.bot} class="seat-tag">· bot</span>
+          <span :if={seat.bidder} class="seat-tag">· bidder</span>
         </p>
-        <p class="seat-line"><.seat_status_line status={seat.status} /></p>
+        <p class="seat-line"><.seat_status_line status={seat.status -- [:bidder]} /></p>
       </div>
     </div>
     """

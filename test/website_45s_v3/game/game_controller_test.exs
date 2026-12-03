@@ -677,8 +677,8 @@ defmodule Website45sV3.Game.GameControllerTest do
 
       state = GameController.get_game_state(pid)
       assert {state.phase, state.current_player_id} == {:playing, nil}
-      # The hand has been scored already.
-      assert state.round_scores == %{team1: 0, team2: 0}
+      # The hand has been scored already; its points stay for the results.
+      assert state.round_scores == %{team1: 10, team2: 20}
       assert state.team_scores == %{team1: -15, team2: 20}
 
       view = GameController.player_view(state, "human_1")
@@ -687,7 +687,7 @@ defmodule Website45sV3.Game.GameControllerTest do
 
       state = drive!(pid, &(&1.phase == :scoring))
       view = GameController.player_view(state, "human_1")
-      assert {view.hand_points, view.high_trump} == {%{team1: 0, team2: 0}, nil}
+      assert {view.hand_points, view.high_trump} == {%{team1: 10, team2: 20}, nil}
     end
 
     test "pay no bonus when no trump has been played, as the scoring does" do

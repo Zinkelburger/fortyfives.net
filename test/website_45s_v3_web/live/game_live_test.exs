@@ -532,6 +532,48 @@ defmodule Website45sV3Web.GameLiveTest do
       assert render(view) =~ ~s(data-phase="Discard")
     end
 
+    test "three passes leave the dealer bagged, and the table says so", %{conn: conn} do
+      user = unique("glt_user_")
+      {game_name, pid} = start_game(user)
+      [_me, ann, ben, cat] = GameController.get_game_state(pid).player_ids
+
+      :sys.replace_state(pid, fn state ->
+        %{state | dealing_player_id: user, current_player_id: ann}
+      end)
+
+      for id <- [ann, ben, cat], do: send(pid, {:player_bid, id, "0", :pass})
+      wait_until(fn -> GameController.get_game_state(pid).bagged end)
+
+      {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert html =~ "Bagged · Choose trump"
+      assert html =~ ~r/class="hand-seat".*You.*Bagged/s
+      assert html =~ ~r/id="pass-bid-button"[^>]*disabled/
+      # 15 is the only bid, so the summary does not repeat it.
+      view |> element(~s(button[phx-value-bid-number="15"])) |> render_click()
+      refute render(view) =~ "15 · choose trump"
+
+      {:ok, _ann_view, ann_html} = build_conn() |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      assert ann_html =~ "Me is bagged"
+      assert ann_html =~ ~r/id="seat-chip-3".*Me.*Bagged/s
+
+      # The bids held up before the keep: a bagged dealer did not win the bid.
+      :sys.replace_state(pid, fn state ->
+        %{
+          state
+          | current_player_id: nil,
+            winning_bid: {15, user, :clubs},
+            bids: Map.put(state.bids, user, {15, :clubs}),
+            bids_placed: 4
+        }
+      end)
+
+      {:ok, _view, html} = build_conn() |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert html =~ "You were bagged · 15 ♣"
+      {:ok, _view, html} = build_conn() |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      assert html =~ "Me was bagged · 15 ♣"
+      refute html =~ "won the bid"
+    end
+
     test "a bid selected but not confirmed does not go in when the clock runs out",
          %{conn: conn} do
       user = unique("glt_user_")
@@ -706,7 +748,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ ~r/id="seat-chip-2".*Ben.*partner.*Pass/s
     end
 
-    test "Bidder replaces Dealer under the bidder's name once the bid is won", %{conn: conn} do
+    test "bidder goes on the bidder's name line once the bid is won", %{conn: conn} do
       user = unique("info_user_")
       {game_name, pid} = start_game(user)
       [_me, ann, ben, _cat] = GameController.get_game_state(pid).player_ids
@@ -717,7 +759,7 @@ defmodule Website45sV3Web.GameLiveTest do
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       assert html =~ ~s(data-phase="Discard")
-      assert html =~ ~r/id="seat-chip-1".*Ann.*Bidder.*id="seat-chip-2"/s
+      assert html =~ ~r/id="seat-chip-1".*Ann.*· bidder.*id="seat-chip-2"/s
       # Passes, bids and Dealer are not kept once the bidding is over.
       refute html =~ "Pass"
       refute html =~ ~r/seat-note">\s*Dealer/
@@ -733,12 +775,26 @@ defmodule Website45sV3Web.GameLiveTest do
       # While everyone keeps, a seat shows how many cards it kept.
       assert render(view) =~ ~r/id="seat-chip-2".*Ben.*Kept 5.*id="seat-chip-3"/s
 
-      # In the tricks only Bidder stays.
+      # In the tricks only bidder stays.
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert html =~ ~r/id="seat-chip-1".*Ann.*Bidder.*id="seat-chip-2"/s
+      assert html =~ ~r/id="seat-chip-1".*Ann.*· bidder.*id="seat-chip-2"/s
       refute html =~ "Kept"
+    end
+
+    test "a partner who wins the bid reads bidder in place of partner", %{conn: conn} do
+      user = unique("info_user_")
+      {game_name, pid} = start_game(user)
+      [_me, _ann, ben, _cat] = GameController.get_game_state(pid).player_ids
+
+      :sys.replace_state(pid, fn state -> %{state | current_player_id: ben} end)
+      send(pid, {:player_bid, ben, "20", :spades})
+      drive_to_discard(pid)
+
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert seat_chip(html, 2) =~ ~r/Ben.*· bidder/s
+      refute seat_chip(html, 2) =~ "partner"
     end
 
     test "Bidder shows above your hand when the bid is yours", %{conn: conn} do
@@ -1501,6 +1557,23 @@ defmodule Website45sV3Web.GameLiveTest do
       assert scoring_panel(html) =~ ~s(data-hand-result="lost")
     end
 
+    test "the results say what the bidders bid and what they made", %{conn: conn} do
+      user = unique("score_user_")
+      {game_name, pid} = start_game(user)
+      bot3 = Enum.at(GameController.get_game_state(pid).player_ids, 3)
+      name = GameController.get_game_state(pid).player_map[bot3]
+
+      end_hand(pid, :scoring, 3, 20, ["10 +10"], ["-20 -20"])
+      :sys.replace_state(pid, &%{&1 | round_scores: %{team1: 10, team2: 15}})
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert html =~ ~r/id="hand-bid".*#{name}.*bid 20.*, made 15/s
+
+      end_hand(pid, :scoring, 0, 15, ["20 +20"], ["5 +5"])
+      :sys.replace_state(pid, &%{&1 | round_scores: %{team1: 20, team2: 10}})
+      {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert html =~ ~r/id="hand-bid".*You.*bid 15.*, made 20/s
+    end
+
     test "a won hand is celebrated once, when the view sees the hand end", %{conn: conn} do
       user = unique("score_user_")
       {game_name, pid} = start_game(user)
@@ -1749,8 +1822,8 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_discard(pid)
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      # Before the keep: Bidder for the bidder, a dash for the others.
-      assert seat_chip(html, 1) =~ "Bidder"
+      # Before the keep: bidder on the bidder's name, a dash for the others.
+      assert seat_chip(html, 1) =~ "· bidder"
       assert seat_chip(html, 2) =~ ~s(aria-label="Not yet")
       refute html =~ "Kept"
 
@@ -1758,8 +1831,9 @@ defmodule Website45sV3Web.GameLiveTest do
       send(pid, {:confirm_discard, ann, Enum.map(keep, &Card.encode/1)})
       wait_until(fn -> ann in GameController.get_game_state(pid).received_discards_from end)
       html = render(view)
-      # One line: Bidder, then the count.
-      assert seat_chip(html, 1) =~ ~r/class="seat-line">.*Bidder.*Kept 2.*<\/p>/s
+      # bidder with the name, the count alone under it.
+      assert seat_chip(html, 1) =~ ~r/class="seat-name">.*· bidder.*class="seat-line">.*Kept 2/s
+      refute seat_chip(html, 1) =~ "Bidder"
       assert seat_chip(html, 2) =~ ~s(aria-label="Not yet")
 
       mine = GameController.get_game_state(pid).hands[user] |> Enum.take(3)
@@ -1771,7 +1845,7 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert seat_chip(html, 1) =~ "Bidder"
+      assert seat_chip(html, 1) =~ "· bidder"
       refute html =~ "Kept"
     end
 

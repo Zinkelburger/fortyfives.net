@@ -4261,6 +4261,8 @@ input[type='checkbox'], input[type='radio'] {
    as the points under it. */
 .hand-bid { display: flex; align-items: baseline; gap: .3em; min-width: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.25; color: #f0f7fc; white-space: nowrap; }
 .hand-bid .facts-name { flex: 0 1 auto; }
+/* ", made 20" sits against the suit, not a gap away. */
+.hand-made { margin-left: -.3em; }
 .suit { color: #fff; }
 .suit-red { color: var(--red-suit); }
 .connection-notice { font-size: .8125rem; font-weight: 700; color: var(--won); }
@@ -4289,12 +4291,19 @@ input[type='checkbox'], input[type='radio'] {
 span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; color: #f0f7fc; }
 .seat-note { font-size: .8125rem; font-weight: 400; color: var(--muted); }
 .seat-high { font-size: .8125rem; font-weight: 400; color: var(--muted); }
-/* A side seat on a 320px phone has no room for both words: the star alone,
-   the top bar saying High. */
-@media (max-width: 359px) { .seat-chip .seat-note + .seat-high .seat-high-word { display: none; } }
-/* A bid that has been beaten steps back; the one to beat stays bright. */
+.seat-status .seat-sep { font-weight: 400; color: var(--muted); }
+/* A bid that has been beaten steps back; the one to beat stays bright.
+   A pass is quieter than any bid. */
 .outbid { font-weight: 400; color: #86a4b8; }
 .outbid .suit { opacity: .7; }
+.seat-pass { font-weight: 400; color: #86a4b8; }
+/* How many a player kept: as bright as a bid, the number the thing to
+   read. */
+.seat-kept { font-size: 1rem; font-weight: 700; color: #f0f7fc; }
+@media (prefers-reduced-motion: no-preference) {
+  .seat-bid, .seat-pass, .seat-kept { animation: seat-bid-in .22s ease-out; }
+}
+@keyframes seat-bid-in { from { opacity: 0; transform: translateY(4px); } }
 .seat-chip.trick-winner { border-color: var(--won); }
 .seat-chip.trick-winner .seat-name { color: var(--won); font-weight: 700; }
 .hand-area .bidding-panel { align-self: end; }
@@ -4307,6 +4316,8 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .seat-name, .player-name { display: flex; justify-content: center; gap: 4px; min-width: 0; max-width: 100%; font-size: .8125rem; line-height: 1.4; color: var(--muted); }
 .seat-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat-tag { flex: none; color: var(--accent); }
+/* Room for "Bot3 · bidder" in a side seat on a 320px phone. */
+@media (max-width: 359px) { .game .seat-row .seat-chip { padding-inline: 2px; } }
 .seat-on-turn .seat-name, .seat-on-turn .player-name { color: #d2e8f9; font-weight: 700; }
 .seat-status { min-height: 22px; font-size: 1rem; font-weight: 700; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .seat-waiting { color: #86a4b8; font-weight: 400; }
@@ -4322,8 +4333,8 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 
 /* The live table's call: Pass, or a number and a suit. Pass is one tall key
    beside the two rows. Every key is the light chip trump is later shown in;
-   the one picked gets the ring and tick a selected card gets, and the ones
-   it rules out step back. */
+   the one picked gets the ring and tick a selected card gets. The others
+   stay bright until the bid is sent, since any of them can still be tapped. */
 .bid-keys { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 4fr); gap: 8px; }
 .bid-keys .pass-key { grid-row: 1 / 3; }
 .bid-keys .bid-numbers, .bid-keys .bid-suits { grid-column: 2; }
@@ -4335,10 +4346,6 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .bid-key.active { background: #fff; outline: 3px solid var(--accent); outline-offset: 0; }
 .key-check { display: none; position: absolute; right: -4px; top: -4px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #041624; font-size: 14px; font-weight: 700; line-height: 20px; }
 .bid-key.active .key-check { display: block; }
-.bid-keys:has(.pass-key.active) .bid-key:not(.active),
-.bid-keys:has(.bid-numbers .active, .bid-suits .active) .pass-key,
-.bid-numbers:has(.active) .bid-key:not(.active),
-.bid-suits:has(.active) .bid-key:not(.active) { background: #a9bccb; box-shadow: inset 0 -3px 0 #8ea4b4, 0 2px 4px #0006; }
 .bid-key:disabled, .bid-keys .bid-key:disabled { background: #132f43; color: #7f9db1; box-shadow: none; }
 .bid-key.red-suit:disabled { color: #bd6f7c; }
 @media (forced-colors: active) { .bid-key.active { outline-color: Highlight; } }

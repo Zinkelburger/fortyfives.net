@@ -378,7 +378,11 @@ defmodule Website45sV3.Game.GameController do
   defp high_trump(_state), do: nil
 
   # This hand's points so far: 5 a trick won, and 5 for the team holding the
-  # high trump. Zero outside the playing phase.
+  # high trump. On the results, the points the hand ended with; zero before
+  # the play.
+  defp hand_points(%{phase: phase} = state) when phase in [:scoring, :final_scoring],
+    do: state.round_scores
+
   defp hand_points(state) do
     points = %{team1: 0, team2: 0}
 
@@ -2576,7 +2580,8 @@ defmodule Website45sV3.Game.GameController do
       state
       | current_player_id: nil,
         team_scores: result.team_scores,
-        round_scores: %{team1: 0, team2: 0},
+        # round_scores keeps the hand's final points, the high trump's 5
+        # included, for the results; the next deal zeroes them.
         team_1_history:
           state.team_1_history ++
             [history_string(state.team_scores.team1, result.changes.team1)],

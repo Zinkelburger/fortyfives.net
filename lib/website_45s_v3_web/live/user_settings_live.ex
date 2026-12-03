@@ -198,11 +198,8 @@ defmodule Website45sV3Web.UserSettingsLive do
   def mount(%{"token" => token}, _session, socket) do
     socket =
       case Accounts.update_user_email(socket.assigns.current_user, token) do
-        :ok ->
-          put_flash(socket, :info, "Email changed successfully.")
-
-        :error ->
-          put_flash(socket, :error, "Email change link is invalid or it has expired.")
+        :ok -> socket
+        :error -> put_flash(socket, :error, "Email change link is invalid or it has expired.")
       end
 
     {:ok, push_navigate(socket, to: ~p"/users/settings")}
@@ -257,8 +254,7 @@ defmodule Website45sV3Web.UserSettingsLive do
       {:noreply,
        socket
        |> assign(current_user: user)
-       |> assign(username_form: to_form(Accounts.change_user_username(user)))
-       |> put_flash(:info, "Username changed to #{user.username}.")}
+       |> assign(username_form: to_form(Accounts.change_user_username(user)))}
     else
       {:error, :rate_limited} ->
         {:noreply,
@@ -326,10 +322,7 @@ defmodule Website45sV3Web.UserSettingsLive do
 
     with true <- Accounts.deletion_confirmed?(user, confirmation),
          {:ok, _user} <- Accounts.delete_user(user) do
-      {:noreply,
-       socket
-       |> put_flash(:info, "Your account has been deleted.")
-       |> redirect(to: ~p"/")}
+      {:noreply, redirect(socket, to: ~p"/")}
     else
       false ->
         error =

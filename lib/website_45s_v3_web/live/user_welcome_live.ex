@@ -90,11 +90,8 @@ defmodule Website45sV3Web.UserWelcomeLive do
     # Same order as the settings form: a typo does not spend the budget.
     with true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
          :ok <- RateLimiter.check_username_change(user.id),
-         {:ok, user} <- Accounts.update_user_username(user, user_params) do
-      {:noreply,
-       socket
-       |> put_flash(:info, "You're playing as #{user.username}.")
-       |> redirect(to: socket.assigns.return_to)}
+         {:ok, _user} <- Accounts.update_user_username(user, user_params) do
+      {:noreply, redirect(socket, to: socket.assigns.return_to)}
     else
       {:error, :rate_limited} ->
         {:noreply,

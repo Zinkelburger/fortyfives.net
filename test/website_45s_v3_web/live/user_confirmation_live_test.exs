@@ -33,8 +33,7 @@ defmodule Website45sV3Web.UserConfirmationLiveTest do
 
       assert {:ok, conn} = result
 
-      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~
-               "User confirmed successfully"
+      refute Phoenix.Flash.get(conn.assigns.flash, :info)
 
       assert Accounts.get_user!(user.id).confirmed_at
       refute get_session(conn, :user_token)

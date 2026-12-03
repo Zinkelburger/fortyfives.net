@@ -103,30 +103,16 @@ Hooks.Shuffle = Shuffle
 Hooks.CoachMemory = CoachMemory
 Hooks.Celebrate = Celebrate
 
-// Drains the progress bar of a flash message and then clicks it away. Only
-// real, visible flashes get this hook (see CoreComponents.flash/1); the
-// hidden connection-error flashes must not dismiss themselves.
+// Clicks a flash message away when its bar has drained. The bar is a CSS
+// animation (smooth, and paused while the pointer is over the notice), so
+// the notice closes on its animationend. Only real, visible flashes get
+// this hook (see CoreComponents.flash/1); the hidden connection notices
+// must not dismiss themselves.
 Hooks.AutoDismissFlash = {
   mounted() {
-    const progressBar = this.el.querySelector('.progress-bar');
-    let width = 100;
-    this.interval = setInterval(() => {
-      width -= 2;
-      if (progressBar) progressBar.style.width = width + '%';
-      if (width <= 0) {
-        this.stop();
-        this.el.click();
-      }
-    }, 120);
-  },
-  destroyed() {
-    this.stop();
-  },
-  stop() {
-    if (this.interval) {
-      clearInterval(this.interval);
-      this.interval = null;
-    }
+    const bar = this.el.querySelector('.progress-bar');
+    if (!bar) return;
+    bar.addEventListener('animationend', () => this.el.click(), { once: true });
   }
 };
 

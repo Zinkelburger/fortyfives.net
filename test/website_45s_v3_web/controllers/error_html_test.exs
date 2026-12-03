@@ -13,7 +13,7 @@ defmodule Website45sV3Web.ErrorHTMLTest do
     assert html =~ "<title>Page not found | Forty Fives</title>"
     assert html =~ "background: #041624"
     assert html =~ "/images/noBlue.png"
-    assert html =~ ~s(<a href="/">Home</a>)
+    assert html =~ ~r{<a href="/">\s*<svg[^>]*aria-hidden="true">.*?</svg>\s*Home\s*</a>}s
     assert html =~ ~s(href="/play")
     assert html =~ ~s(<meta name="robots" content="noindex")
   end
@@ -23,7 +23,7 @@ defmodule Website45sV3Web.ErrorHTMLTest do
 
     assert html =~ "<!DOCTYPE html>"
     assert html =~ "<title>Something went wrong | Forty Fives</title>"
-    assert html =~ ~s(<a href="/">Home</a>)
+    assert html =~ ~r{<a href="/">\s*<svg[^>]*aria-hidden="true">.*?</svg>\s*Home\s*</a>}s
     assert html =~ ~s(href="/play")
   end
 

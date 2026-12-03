@@ -5259,3 +5259,110 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
   .help-tab-ref::before { left: 8px; right: 8px; }
   .help-steps li { gap: 8px; padding: 6px 10px; }
 }
+
+/* Flash notices: a navy toast just under the header, lined up with the 45.
+   The group sticks to the top of the window, so a notice stays in view when
+   the page is scrolled. An icon gives the kind; the hairline at the bottom
+   drains while it waits to close itself (paused under the pointer). */
+#flash-group {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        height: 0;
+}
+.flash-notice {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        width: min(24rem, calc(100vw - 24px));
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 16px 56px 18px 16px;
+        overflow: hidden;
+        border: 1px solid #3d627a;
+        border-radius: 10px;
+        background-color: #102c40;
+        box-shadow: 0 14px 34px rgba(2, 11, 20, 0.65), 0 2px 6px rgba(2, 11, 20, 0.4);
+        color: #d2e8f9;
+        font-size: 0.95rem;
+        line-height: 1.4;
+        cursor: pointer;
+        animation: flash-enter 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@media (min-width: 640px) {
+        .flash-notice { left: 16px; padding: 18px 56px 20px 18px; }
+}
+.flash-notice:hover { border-color: #49677b; background-color: #13334a; }
+.flash-notice-error { border-color: rgba(245, 196, 81, 0.4); }
+.flash-notice-error:hover { border-color: rgba(245, 196, 81, 0.6); }
+.flash-notice-reconnecting { padding-right: 20px; cursor: default; }
+.flash-icon {
+        display: flex;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        margin-top: 1px;
+        color: #81cbf8;
+}
+.flash-notice-error .flash-icon { color: #f5c451; }
+.flash-notice-reconnecting .flash-icon { color: #f5c451; }
+.flash-message { flex: 1; margin: 0; overflow-wrap: break-word; }
+.flash-close {
+        position: absolute;
+        top: 50%;
+        right: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        border: none;
+        border-radius: 8px;
+        background: transparent;
+        color: #a9c7db;
+        cursor: pointer;
+        transform: translateY(-50%);
+        transition: background-color 0.15s ease, color 0.15s ease;
+}
+.flash-close:hover { background-color: rgba(210, 232, 249, 0.1); color: #fff; }
+.flash-close:focus-visible { outline: 2px solid #81cbf8; outline-offset: -2px; }
+.flash-notice .progress-bar {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        width: 100%;
+        height: 2px;
+        background-color: rgba(129, 203, 248, 0.55);
+        pointer-events: none;
+        transform-origin: left;
+        animation: flash-countdown 6s linear forwards;
+}
+.flash-notice:hover .progress-bar { animation-play-state: paused; }
+.flash-notice-error .progress-bar { background-color: rgba(169, 199, 219, 0.45); }
+.flash-spin { animation: flash-rotate 1.1s linear infinite; }
+@keyframes flash-enter {
+        from { opacity: 0; transform: translateY(-10px); }
+}
+@keyframes flash-countdown {
+        to { transform: scaleX(0); }
+}
+@keyframes flash-rotate {
+        to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+        /* The countdown keeps running: it is what closes the notice. */
+        .flash-notice, .flash-spin { animation: none; }
+        .flash-close { transition: none; }
+}
+
+/* A refused sign-in, in the form above the button, never also as a notice. */
+body:has(#login-error) #flash-error { display: none; }
+.login-error {
+        margin: 14px 0 0;
+        color: #ff8a9a;
+        font-size: 0.875rem;
+        font-weight: 600;
+        line-height: 1.4;
+}

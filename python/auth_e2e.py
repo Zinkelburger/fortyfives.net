@@ -73,7 +73,7 @@ def main():
         fill(d, "user[password]", password)
         wait_for(lambda: token_ready(d), "Turnstile token on /users/register")
         submit(d, "Create an account")
-        wait_for(lambda: "Account created" in page_text(d), "registration")
+        wait_for(lambda: "Log out" in page_text(d), "registration")
         print("PASS  registration signed the new account in")
 
         d.find_element(By.LINK_TEXT, "Log out").click()
@@ -82,7 +82,7 @@ def main():
         # A wrong password must reach the password check, which proves the
         # Turnstile token was posted with the form.
         for attempt, expected in ((password + "x", "Invalid username or password"),
-                                  (password, "Welcome back!")):
+                                  (password, "Log out")):
             d.get(f"{base}/users/log_in")
             fill(d, "user[username_or_email]", username)
             fill(d, "user[password]", attempt)

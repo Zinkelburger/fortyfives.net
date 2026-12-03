@@ -52,7 +52,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
         })
 
       assert redirected_to(conn) == "/foo/bar"
-      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "Welcome back!"
+      refute Phoenix.Flash.get(conn.assigns.flash, :info)
     end
 
     test "login following registration", %{conn: conn, user: user} do
@@ -69,7 +69,8 @@ defmodule Website45sV3Web.UserSessionControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/"
-      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "Account created successfully"
+      assert get_session(conn, :user_token)
+      refute Phoenix.Flash.get(conn.assigns.flash, :info)
     end
 
     test "login following password update", %{conn: conn, user: user} do
@@ -85,7 +86,8 @@ defmodule Website45sV3Web.UserSessionControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/users/settings"
-      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "Password updated successfully"
+      assert get_session(conn, :user_token)
+      refute Phoenix.Flash.get(conn.assigns.flash, :info)
     end
 
     test "redirects to login page with invalid credentials", %{conn: conn} do
@@ -419,14 +421,14 @@ defmodule Website45sV3Web.UserSessionControllerTest do
       conn = conn |> log_in_user(user) |> delete(~p"/users/log_out")
       assert redirected_to(conn) == ~p"/"
       refute get_session(conn, :user_token)
-      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "Logged out successfully"
+      refute Phoenix.Flash.get(conn.assigns.flash, :info)
     end
 
     test "succeeds even if the user is not logged in", %{conn: conn} do
       conn = delete(conn, ~p"/users/log_out")
       assert redirected_to(conn) == ~p"/"
       refute get_session(conn, :user_token)
-      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "Logged out successfully"
+      refute Phoenix.Flash.get(conn.assigns.flash, :info)
     end
   end
 

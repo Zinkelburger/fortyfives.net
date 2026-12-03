@@ -37,12 +37,10 @@ defmodule Website45sV3Web.UserSettingsLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/users/settings")
       new_name = "renamed_#{System.unique_integer([:positive])}"
 
-      result =
-        lv
-        |> form("#username_form", %{"user" => %{"username" => new_name}})
-        |> render_submit()
+      lv
+      |> form("#username_form", %{"user" => %{"username" => new_name}})
+      |> render_submit()
 
-      assert result =~ "Username changed to #{new_name}"
       assert Accounts.get_user!(user.id).username == new_name
     end
 
@@ -232,8 +230,7 @@ defmodule Website45sV3Web.UserSettingsLiveTest do
 
       assert get_session(new_password_conn, :user_token) != get_session(conn, :user_token)
 
-      assert Phoenix.Flash.get(new_password_conn.assigns.flash, :info) =~
-               "Password updated successfully"
+      refute Phoenix.Flash.get(new_password_conn.assigns.flash, :info)
 
       assert Accounts.get_user_by_email_and_password(user.email, new_password)
     end
@@ -333,10 +330,9 @@ defmodule Website45sV3Web.UserSettingsLiveTest do
     test "updates the user email once", %{conn: conn, user: user, token: token, email: email} do
       {:error, redirect} = live(conn, ~p"/users/settings/confirm_email/#{token}")
 
-      assert {:live_redirect, %{to: path, flash: flash}} = redirect
+      assert {:live_redirect, %{to: path} = opts} = redirect
       assert path == ~p"/users/settings"
-      assert %{"info" => message} = flash
-      assert message == "Email changed successfully."
+      refute opts[:flash]["info"]
       refute Accounts.get_user_by_email(user.email)
       assert Accounts.get_user_by_email(email)
 

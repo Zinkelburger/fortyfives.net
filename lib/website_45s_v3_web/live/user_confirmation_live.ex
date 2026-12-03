@@ -32,10 +32,7 @@ defmodule Website45sV3Web.UserConfirmationLive do
   def handle_event("confirm_account", %{"user" => %{"token" => token}}, socket) do
     case Accounts.confirm_user(token) do
       {:ok, _} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "User confirmed successfully.")
-         |> redirect(to: ~p"/")}
+        {:noreply, redirect(socket, to: ~p"/")}
 
       :error ->
         # If there is a current user and the account was already confirmed,

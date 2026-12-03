@@ -11,41 +11,34 @@ defmodule Website45sV3Web.CoreComponents do
   alias Phoenix.HTML.Form
   alias Phoenix.LiveView.JS
 
-  # Flashes that must stay on screen until the player dismisses them.
-  @persistent_messages [
-    "You took too long. A bot is playing for you.",
-    "Welcome back! A bot was playing for you when you left. Auto-play has been disabled."
-  ]
-
   @doc """
-  Renders flash notices.
+  Renders a flash notice: a navy toast under the header, at the left, with
+  an icon for its kind.
 
-  Visible flashes drain a progress bar and dismiss themselves (see the
-  `AutoDismissFlash` hook) unless the message is one a player must act on.
-  Pass `auto_dismiss={false}` for flashes that are shown and hidden by other
-  means, such as the connection-lost notices in `flash_group/1`.
+  Visible flashes drain a bar and dismiss themselves (see the
+  `AutoDismissFlash` hook). Pass `auto_dismiss={false}` for flashes that are
+  shown and hidden by other means, such as the reconnect notice in
+  `flash_group/1`.
 
   ## Examples
 
       <.flash kind={:info} flash={@flash} />
-      <.flash kind={:info} phx-mounted={show("#flash-info")}>Welcome Back!</.flash>
+      <.flash kind={:info} phx-mounted={show("#flash-info")}>Saved</.flash>
   """
   attr :id, :string, default: nil, doc: "the id of the flash container, defaults to flash-<kind>"
   attr :flash, :map, default: %{}, doc: "the map of flash messages to display"
-  attr :title, :string, default: nil
-  attr :kind, :atom, values: [:info, :error], doc: "used for styling and flash lookup"
+
+  attr :kind, :atom,
+    values: [:info, :error, :reconnecting],
+    doc: "used for styling and flash lookup"
+
   attr :auto_dismiss, :boolean, default: true, doc: "dismiss the flash after a short delay"
   attr :rest, :global, doc: "the arbitrary HTML attributes to add to the flash container"
 
   slot :inner_block, doc: "the optional inner block that renders the flash message"
 
   def flash(assigns) do
-    persistent? = Phoenix.Flash.get(assigns.flash, assigns.kind) in @persistent_messages
-
-    assigns =
-      assigns
-      |> assign(:id, assigns.id || "flash-#{assigns.kind}")
-      |> assign(:auto_dismiss, assigns.auto_dismiss and not persistent?)
+    assigns = assign(assigns, :id, assigns.id || "flash-#{assigns.kind}")
 
     ~H"""
     <div
@@ -55,52 +48,33 @@ defmodule Website45sV3Web.CoreComponents do
       phx-hook={@auto_dismiss && "AutoDismissFlash"}
       role="alert"
       class={[
-        "fixed top-2 left-2 w-80 sm:w-96 z-50 rounded-lg p-3 ring-1",
-        @kind == :info && "bg-emerald-50 ring-emerald-500 fill-cyan-900",
-        @kind == :error && "bg-rose-50 shadow-md ring-rose-500 fill-rose-900"
+        "flash-notice",
+        @kind == :error && "flash-notice-error",
+        @kind == :reconnecting && "flash-notice-reconnecting"
       ]}
       {@rest}
     >
-      <p
-        :if={@title}
-        class="flex items-center gap-1.5 text-sm font-semibold leading-6"
-        style={if @kind == :info, do: "color: rgb(6, 95, 70);", else: "color: rgb(190, 18, 60);"}
-      >
-        <.icon :if={@kind == :info} name="hero-information-circle-mini" class="h-4 w-4" />
-        <.icon :if={@kind == :error} name="hero-exclamation-circle-mini" class="h-4 w-4" />
-        {@title}
-      </p>
-      <p
-        class="mt-2 text-sm leading-5"
-        style={if @kind == :info, do: "color: rgb(6, 95, 70);", else: "color: rgb(190, 18, 60);"}
-      >
-        {msg}
-      </p>
+      <span class="flash-icon" aria-hidden="true">
+        <.icon :if={@kind == :error} name="hero-exclamation-circle" class="h-6 w-6" />
+        <.icon :if={@kind == :info} name="hero-information-circle" class="h-6 w-6" />
+        <.icon :if={@kind == :reconnecting} name="hero-arrow-path" class="h-6 w-6 flash-spin" />
+      </span>
+      <p class="flash-message">{msg}</p>
       <button
+        :if={@kind != :reconnecting}
         type="button"
-        class="group absolute top-1 right-1 p-2 border border-zinc-300 rounded-sm"
+        class="flash-close"
         aria-label={gettext("close")}
       >
-        <.icon
-          name="hero-x-mark-solid"
-          class="h-5 w-5 opacity-40 text-zinc-500 group-hover:opacity-70"
-        />
+        <.icon name="hero-x-mark" class="h-5 w-5" />
       </button>
-      <div
-        :if={@auto_dismiss}
-        class="progress-bar"
-        style={
-          "width: 100%; height: 4px; position: absolute; left: 0; right: 0; bottom: 0; background-color: " <>
-            if(@kind == :info, do: "rgba(0, 255, 0, 0.5)", else: "rgba(255, 0, 0, 0.5)")
-        }
-      >
-      </div>
+      <div :if={@auto_dismiss} class="progress-bar"></div>
     </div>
     """
   end
 
   @doc """
-  Shows the flash group with standard titles and content.
+  Shows the info and error flashes, and the notice for a lost connection.
 
   ## Examples
 
@@ -110,32 +84,30 @@ defmodule Website45sV3Web.CoreComponents do
 
   def flash_group(assigns) do
     ~H"""
-    <.flash kind={:info} title="Success" flash={@flash} />
-    <.flash kind={:error} title="Error" flash={@flash} />
-    <.flash
-      id="client-error"
-      kind={:error}
-      title="We can't find the internet"
-      phx-disconnected={show(".phx-client-error #client-error")}
-      phx-connected={hide("#client-error")}
-      auto_dismiss={false}
-      hidden
-    >
-      Attempting to reconnect <.icon name="hero-arrow-path" class="ml-1 h-3 w-3 animate-spin" />
-    </.flash>
-
-    <.flash
-      id="server-error"
-      kind={:error}
-      title="Something went wrong"
-      phx-disconnected={show(".phx-server-error #server-error")}
-      phx-connected={hide("#server-error")}
-      auto_dismiss={false}
-      hidden
-    >
-      Hang in there while we get back on track
-      <.icon name="hero-arrow-path" class="ml-1 h-3 w-3 animate-spin" />
-    </.flash>
+    <div id="flash-group">
+      <.flash kind={:info} flash={@flash} />
+      <.flash kind={:error} flash={@flash} />
+      <.flash
+        id="client-error"
+        kind={:reconnecting}
+        phx-disconnected={show(".phx-client-error #client-error")}
+        phx-connected={hide("#client-error")}
+        auto_dismiss={false}
+        hidden
+      >
+        Reconnecting
+      </.flash>
+      <.flash
+        id="server-error"
+        kind={:reconnecting}
+        phx-disconnected={show(".phx-server-error #server-error")}
+        phx-connected={hide("#server-error")}
+        auto_dismiss={false}
+        hidden
+      >
+        Reconnecting
+      </.flash>
+    </div>
     """
   end
 

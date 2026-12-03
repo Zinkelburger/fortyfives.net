@@ -37,6 +37,7 @@ defmodule Website45sV3Web.UserLoginLive do
             required
           />
           <.turnstile id="login-turnstile" />
+          <p :if={@error} id="login-error" class="login-error" role="alert">{@error}</p>
           <:actions>
             <.input field={@form[:remember_me]} type="checkbox" label="Keep me logged in" />
             <.link
@@ -69,11 +70,16 @@ defmodule Website45sV3Web.UserLoginLive do
   end
 
   # The form posts straight to the session controller; nothing is tracked
-  # live, so the password never reaches this process.
+  # live, so the password never reaches this process. A refused sign-in
+  # comes back as an error flash, shown in the form rather than as a notice.
+  # The flash is cleared only once connected: cleared in the static render,
+  # it would not reach the connected mount. Until then CSS hides the notice.
   def mount(_params, _session, socket) do
     username_or_email = Phoenix.Flash.get(socket.assigns.flash, :username_or_email) || ""
     form = to_form(%{"username_or_email" => username_or_email}, as: "user")
+    error = Phoenix.Flash.get(socket.assigns.flash, :error)
+    socket = if connected?(socket), do: clear_flash(socket, :error), else: socket
 
-    {:ok, assign(socket, form: form), temporary_assigns: [form: form]}
+    {:ok, assign(socket, form: form, error: error), temporary_assigns: [form: form]}
   end
 end

@@ -60,12 +60,15 @@ defmodule Website45sV3Web.ErrorHTML do
             color: #d2e8f9;
             font-family: 'Roboto', 'Helvetica', 'Arial', sans-serif;
           }
+          /* The site header's own size: the logo flush in the corner,
+             140px wide (112px on a phone). */
           .error-header {
             background: #071f31;
             border-bottom: 2px solid #d2e8f9;
-            padding: 0.5rem 1rem;
           }
-          .error-header img { display: block; width: min(260px, 60vw); height: auto; }
+          .error-header a { display: inline-block; vertical-align: top; }
+          .error-header img { display: block; width: 140px; height: auto; }
+          @media (max-width: 600px) { .error-header img { width: 112px; } }
           main {
             flex: 1;
             display: flex;
@@ -86,17 +89,26 @@ defmodule Website45sV3Web.ErrorHTML do
           .error-message { max-width: 32rem; margin: 0 0 1.5rem; font-size: 1.1rem; line-height: 1.5; }
           .error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; }
           .error-actions a {
-            display: inline-block;
-            padding: 0.6rem 1.4rem;
-            border: 2px solid #d2e8f9;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            min-height: 48px;
+            padding: 0 1.4rem 0 1.15rem;
+            border: 2px solid #49677b;
             border-radius: 10px;
-            background: #071f31;
+            background: #102c40;
             color: #d2e8f9;
+            font-size: 1.05rem;
             font-weight: 500;
             text-decoration: none;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
           }
+          .error-actions svg { width: 20px; height: 20px; flex: none; fill: currentColor; }
+          .error-actions a:hover { background: #1b3d54; border-color: #81cbf8; }
           .error-actions a.primary { background: #81cbf8; border-color: #81cbf8; color: #040b12; }
-          .error-actions a:hover, .error-actions a:focus-visible { text-decoration: underline; }
+          .error-actions a.primary:hover { background: #a3d9fa; border-color: #a3d9fa; }
+          .error-actions a:focus-visible { outline: 3px solid #81cbf8; outline-offset: 3px; }
+          @media (prefers-reduced-motion: reduce) { .error-actions a { transition: none; } }
         </style>
       </head>
       <body>
@@ -108,8 +120,22 @@ defmodule Website45sV3Web.ErrorHTML do
           <h1>{@title}</h1>
           <p class="error-message">{render_slot(@inner_block)}</p>
           <nav class="error-actions" aria-label="Error page">
-            <a href="/">Home</a>
-            <a class="primary" href="/play">Play 45s</a>
+            <a href="/">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path
+                  fill-rule="evenodd"
+                  clip-rule="evenodd"
+                  d="M9.293 2.293a1 1 0 0 1 1.414 0l7 7A1 1 0 0 1 17 11h-1v6a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-6H3a1 1 0 0 1-.707-1.707l7-7Z"
+                />
+              </svg>
+              Home
+            </a>
+            <a class="primary" href="/play">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 1.5C9.4 5.2 3.5 8.6 3.5 13.6c0 2.7 2.1 4.8 4.7 4.8 1.4 0 2.6-.6 3.3-1.4-.2 2-1.2 3.6-2.8 4.5h6.6c-1.6-.9-2.6-2.5-2.8-4.5.7.8 1.9 1.4 3.3 1.4 2.6 0 4.7-2.1 4.7-4.8 0-5-5.9-8.4-8.5-12.1Z" />
+              </svg>
+              Play 45s
+            </a>
           </nav>
         </main>
       </body>

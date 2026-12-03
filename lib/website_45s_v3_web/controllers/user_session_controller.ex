@@ -110,7 +110,7 @@ defmodule Website45sV3Web.UserSessionController do
     Logger.info("Password sign-in ok: user #{user.id}")
 
     conn
-    |> put_flash(:info, info)
+    |> maybe_put_info(info)
     |> UserAuth.log_in_user(user, user_params)
   end
 
@@ -118,7 +118,7 @@ defmodule Website45sV3Web.UserSessionController do
        when action in ["registered", "password_updated"] and is_binary(token) do
     case Phoenix.Token.verify(Website45sV3Web.Endpoint, "post-auth", token, max_age: 120) do
       {:ok, {:registered, user_id}} when action == "registered" and is_integer(user_id) ->
-        {:ok, conn, "Account created successfully!", user_id}
+        {:ok, conn, nil, user_id}
 
       {:ok, {:registered, user_id, :confirmation_email_failed}}
       when action == "registered" and is_integer(user_id) ->
@@ -127,7 +127,7 @@ defmodule Website45sV3Web.UserSessionController do
       {:ok, {:password_updated, user_id}}
       when action == "password_updated" and is_integer(user_id) ->
         conn = put_session(conn, :user_return_to, ~p"/users/settings")
-        {:ok, conn, "Password updated successfully!", user_id}
+        {:ok, conn, nil, user_id}
 
       _ ->
         {:error, :invalid_post_auth}
@@ -140,10 +140,15 @@ defmodule Website45sV3Web.UserSessionController do
 
   defp authorize_login(conn, params, remote_ip) do
     case Turnstile.verify(params["cf-turnstile-response"], remote_ip) do
-      :ok -> {:ok, conn, "Welcome back!", nil}
+      :ok -> {:ok, conn, nil, nil}
       error -> error
     end
   end
+
+  # Signing in says nothing unless there is news, such as a confirmation
+  # email that could not be sent.
+  defp maybe_put_info(conn, nil), do: conn
+  defp maybe_put_info(conn, info), do: put_flash(conn, :info, info)
 
   defp registered_without_email_message do
     "Account created, but we could not send your confirmation email. " <>
@@ -204,8 +209,6 @@ defmodule Website45sV3Web.UserSessionController do
   end
 
   def delete(conn, _params) do
-    conn
-    |> put_flash(:info, "Logged out successfully.")
-    |> UserAuth.log_out_user()
+    UserAuth.log_out_user(conn)
   end
 end

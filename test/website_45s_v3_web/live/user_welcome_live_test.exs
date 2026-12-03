@@ -54,7 +54,7 @@ defmodule Website45sV3Web.UserWelcomeLiveTest do
                |> render_submit()
                |> follow_redirect(conn, "/rules")
 
-      assert html_response(conn, 200) =~ "You&#39;re playing as #{name}."
+      assert html_response(conn, 200)
       user = Accounts.get_user!(user.id)
       assert user.username == name
       refute user.username_pending

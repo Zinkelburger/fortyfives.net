@@ -44,6 +44,18 @@ defmodule Website45sV3Web.UserLoginLiveTest do
 
       assert html =~ ~s(value="someone")
     end
+
+    test "shows a refused sign-in in the form, not as a notice", %{conn: conn} do
+      {:ok, lv, _html} =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> fetch_flash()
+        |> Phoenix.Controller.put_flash(:error, "Invalid username or password")
+        |> live(~p"/users/log_in")
+
+      assert lv |> element("#login-error") |> render() =~ "Invalid username or password"
+      refute has_element?(lv, "#flash-error")
+    end
   end
 
   describe "user login" do

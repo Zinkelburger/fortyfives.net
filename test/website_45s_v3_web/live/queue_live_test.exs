@@ -851,7 +851,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play")
 
       html = render_click(view, "abandon_game")
-      assert html =~ "You left your game."
+      refute html =~ "Rejoin Game"
 
       assert_receive {:DOWN, ^ref, :process, ^game_pid, :normal}, 500
       assert ActiveGames.find_game(user) == nil
@@ -1594,7 +1594,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
       assert_receive {:redirect, "/game/" <> next}
       on_exit(fn -> kill_game(next) end)
-      assert Task.await(tap) =~ "You left your game."
+      refute Task.await(tap) =~ "Rejoin Game"
 
       # Bots alone at the next game: it ends.
       assert ActiveGames.find_game(owner) == nil

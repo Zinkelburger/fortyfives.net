@@ -680,10 +680,7 @@ defmodule Website45sV3Web.QueueLive do
         # immediate "Join Queue" click must not be refused meanwhile.
         ActiveGames.remove_player(user_id, game_id)
 
-        {:noreply,
-         socket
-         |> assign(active_game: nil)
-         |> put_flash(:info, "You left your game.")}
+        {:noreply, assign(socket, active_game: nil)}
     end
   end
 

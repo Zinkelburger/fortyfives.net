@@ -1821,17 +1821,16 @@ defmodule Website45sV3Web.GameLive do
           role="group"
           aria-label="Bid amount"
         >
-          <TableHelp.step_mark
-            :if={{:bid, :bid} in @bid_marks}
-            id="step-bid"
-            flow={:bid}
-            step={:bid}
-            class={["step-above", "step-at-#{lowest_bid_col(@bid_values, @current_bid)}"]}
-          />
+          <%!-- A tap is lost if the patch between its press and release
+               takes the key out of the page, even to put it back: so
+               the keys have ids (or the patch builds new ones), and a
+               step mark comes after them (before them, its coming and
+               going moves them). --%>
           <%= for bid <- @bid_values do %>
             <% available = Rules.bid_allowed?(bid, @current_bid) and @can_control %>
             <button
               type="button"
+              id={"bid-number-#{bid}"}
               class={["bid-key", @selected_bid == Integer.to_string(bid) && "active"]}
               phx-click="set_bid_number"
               phx-value-bid-number={bid}
@@ -1841,23 +1840,23 @@ defmodule Website45sV3Web.GameLive do
               {bid}<span class="key-check" aria-hidden="true">✓</span>
             </button>
           <% end %>
+          <TableHelp.step_mark
+            :if={{:bid, :bid} in @bid_marks}
+            id="step-bid"
+            flow={:bid}
+            step={:bid}
+            class={["step-above", "step-at-#{lowest_bid_col(@bid_values, @current_bid)}"]}
+          />
         </div>
         <div
           class={["bid-suits", match?({_, :trump}, @bid_step) && "step-target"]}
           role="group"
           aria-label="Trump suit"
         >
-          <TableHelp.step_mark
-            :for={{flow, :trump} <- @bid_marks}
-            id="step-trump"
-            flow={flow}
-            step={:trump}
-            point="up"
-            class="step-below"
-          />
           <%= for {suit, symbol, color} <- @suit_symbols do %>
             <button
               type="button"
+              id={"bid-suit-#{suit}"}
               class={["bid-key", color == "red" && "red-suit", @selected_suit == suit && "active"]}
               phx-click="set_bid_suit"
               phx-value-bid-suit={suit}
@@ -1868,6 +1867,14 @@ defmodule Website45sV3Web.GameLive do
               {symbol}<span class="key-check" aria-hidden="true">✓</span>
             </button>
           <% end %>
+          <TableHelp.step_mark
+            :for={{flow, :trump} <- @bid_marks}
+            id="step-trump"
+            flow={flow}
+            step={:trump}
+            point="up"
+            class="step-below"
+          />
         </div>
       </div>
     </div>
@@ -2096,13 +2103,6 @@ defmodule Website45sV3Web.GameLive do
         <p class="selection-summary" aria-live="polite">{bid_summary(assigns)}</p>
         <div class={["hand-actions", @can_redeal && "with-redeal"]}>
           <.redeal_button :if={@can_redeal} id="redeal-button" class="redeal-side" />
-          <TableHelp.step_mark
-            :if={match?({_, :confirm}, bid_step(assigns))}
-            id="step-confirm"
-            flow={elem(bid_step(assigns), 0)}
-            step={:confirm}
-            class="step-above"
-          />
           <button
             type="button"
             id="confirm-bid-button"
@@ -2114,17 +2114,18 @@ defmodule Website45sV3Web.GameLive do
             phx-disable-with="Sending…"
             disabled={not @can_bid or not bid_selection_complete?(@selected_bid, @selected_suit)}
           >{if @selected_suit == "pass", do: "Confirm Pass", else: "Confirm Bid"}</button>
+          <%!-- After the button, as on the bid keys (render_bidding_buttons). --%>
+          <TableHelp.step_mark
+            :if={match?({_, :confirm}, bid_step(assigns))}
+            id="step-confirm"
+            flow={elem(bid_step(assigns), 0)}
+            step={:confirm}
+            class="step-above"
+          />
         </div>
       <% true -> %>
         <p id="selection-summary" class="selection-summary" aria-live="polite"></p>
         <div class="hand-actions">
-          <TableHelp.step_mark
-            :if={@coach in [:keep, :play]}
-            id="step-confirm"
-            flow={@coach}
-            step={:confirm}
-            class="step-above step-after-pick"
-          />
           <button
             :if={@game_state.phase == :discard}
             type="button"
@@ -2141,6 +2142,13 @@ defmodule Website45sV3Web.GameLive do
             data-hand-action="play-card"
             disabled
           >Play Card</button>
+          <TableHelp.step_mark
+            :if={@coach in [:keep, :play]}
+            id="step-confirm"
+            flow={@coach}
+            step={:confirm}
+            class="step-above step-after-pick"
+          />
         </div>
     <% end %>
     """

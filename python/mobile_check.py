@@ -10,6 +10,7 @@ import json
 import time
 from pathlib import Path
 
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
@@ -140,6 +141,32 @@ class MobileCheck:
             for other, name in [(g['trump'], 'trump'), (g['turn'], 'turn line')] + [(c, 'seat name') for c in g['seats']]:
                 assert not (other and overlap(slot, other)), (label, w, h, name, 'on card place', k, other, slot)
         return g
+
+    def held_tap(self, d):
+        """A tap whose press and release straddle a patch still counts.
+
+        The first hand shows the step marks at once. ♥ is pressed and held,
+        15 is picked meanwhile (the mark moves to the trump keys), then ♥ is
+        let go. A patch that takes a key out of the page between press and
+        release, even only to put it back, loses the tap without a trace:
+        Chrome sends no click. It used to, at random, when a tap met a mark
+        coming in front of the keys. Held with the mouse: a touch held this
+        long can turn into a long press, which never clicks.
+        """
+        self.wait(lambda: d.execute_script(
+            "return document.getElementById('bidding-panel').getAnimations().every(a => a.playState !== 'running')"))
+        d.execute_cdp_cmd('Emulation.setTouchEmulationEnabled', {'enabled': False})
+        try:
+            ActionChains(d).move_to_element(d.find_element(By.ID, 'bid-suit-hearts')).click_and_hold().perform()
+            d.execute_script("document.getElementById('bid-number-15').click()")
+            self.wait(lambda: d.find_elements(By.ID, 'step-trump'))
+            ActionChains(d).release().perform()
+        finally:
+            d.execute_cdp_cmd('Emulation.setTouchEmulationEnabled', {'enabled': True})
+        self.wait(lambda: d.find_element(By.ID, 'bid-suit-hearts').get_attribute('aria-pressed') == 'true')
+        assert d.find_element(By.ID, 'bid-number-15').get_attribute('aria-pressed') == 'true'
+        self.checked.add('held-tap')
+        print('PASS a tap held through a patch counts', flush=True)
 
     def matrix(self, d, phase):
         for w, h in SIZES:
@@ -305,8 +332,11 @@ class MobileCheck:
                 if state.get('currentBid') != '0' and 'bidding-standing' not in self.checked:
                     self.matrix(current, 'bidding-standing')
                 if state.get('currentBid') == '0' or state.get('bagged') == 'true':
-                    self.click(current, '[phx-value-bid-number="15"]')
-                    self.click(current, '[phx-value-bid-suit="hearts"]')
+                    if 'held-tap' not in self.checked and current.find_elements(By.ID, 'step-bid'):
+                        self.held_tap(current)
+                    else:
+                        self.click(current, '[phx-value-bid-number="15"]')
+                        self.click(current, '[phx-value-bid-suit="hearts"]')
                     if 'bidding-selected' not in self.checked:
                         self.wait(lambda: current.find_element(By.ID, 'confirm-bid-button').is_enabled())
                         self.matrix(current, 'bidding-selected')

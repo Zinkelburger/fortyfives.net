@@ -2187,6 +2187,23 @@ defmodule Website45sV3Web.GameLiveTest do
       assert marks(render(view)) == []
     end
 
+    # A patch that takes a key out of the page between a tap's press and
+    # release loses the tap, even if it puts the key back. A mark coming
+    # in front of keys does that (without ids it rebuilds them, with ids it
+    # moves them); a mark after them is only added or dropped.
+    test "the marks come after the keys they point at, which have ids", %{conn: conn} do
+      {view, _html, _pid} = my_bid(conn, unique("help_user_"))
+
+      send(view.pid, {:coach, :bid})
+      assert has_element?(view, ".bid-numbers > #bid-number-30 + #step-bid:last-child")
+
+      view |> element("#bid-number-20") |> render_click()
+      assert has_element?(view, ".bid-suits > #bid-suit-spades + #step-trump:last-child")
+
+      view |> element("#bid-suit-clubs") |> render_click()
+      assert has_element?(view, ".hand-actions > #confirm-bid-button + #step-confirm:last-child")
+    end
+
     test "the bid mark points at the lowest bid there is to make", %{conn: conn} do
       {view, _html, pid} = my_bid(conn, user = unique("help_user_"))
       :sys.replace_state(pid, &%{&1 | winning_bid: put_elem(&1.winning_bid, 0, 20)})

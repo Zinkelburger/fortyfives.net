@@ -746,10 +746,10 @@ defmodule Website45sV3Web.QueueLive do
         socket = if socket.assigns.in_queue, do: leave(socket), else: socket
 
         with :ok <- RateLimiter.check_queue_join(client_ip),
-             true <- RateLimiter.bot_spawn_room?(client_ip, 3) || {:error, :bots_rate_limited},
+             :ok <- bot_spawn_room(client_ip, 3),
              :ok <- NetworkSeats.claim(user_id, client_ip),
              :ok <- Matchmaking.start_game(bots_game_players(socket), queue: "bots") do
-          for _bot <- 1..3, do: RateLimiter.check_bot_spawn(client_ip)
+          charge_bots(client_ip, 3)
           SiteTracking.track(socket, "queue_join", %{data: %{queue: "bots", from: from}})
           assign(socket, tutorial_game: ActiveGames.find_game(user_id))
         else
@@ -757,6 +757,13 @@ defmodule Website45sV3Web.QueueLive do
         end
     end
   end
+
+  defp bot_spawn_room(client_ip, count) do
+    if RateLimiter.bot_spawn_room?(client_ip, count), do: :ok, else: {:error, :bots_rate_limited}
+  end
+
+  defp charge_bots(client_ip, count),
+    do: Enum.each(1..count, fn _bot -> RateLimiter.check_bot_spawn(client_ip) end)
 
   # The game Play vs bots started opens with its first hand coached
   # (GameLive's "Tutorial").

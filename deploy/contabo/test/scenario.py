@@ -216,7 +216,8 @@ class Rehearsal:
         self.connected(game)
         check(self.slot(game) == "blue", "seated player's lobby page is served by blue")
         game.click("#abandon-game-button")
-        eventually(lambda: "You left your game." in game.content(), "game abandoned")
+        # No notice confirms it: the page drops its Leave button.
+        eventually(lambda: game.query_selector("#abandon-game-button") is None, "game abandoned")
         game.goto(SITE + "/")
         self.connected(game)
         check(self.slot(game) == "green", "after the game, the player's next page is on green")

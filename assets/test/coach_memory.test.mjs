@@ -41,3 +41,10 @@ test('storage that throws is treated as empty and never breaks the table', () =>
   assert.deepEqual(read(broken), [])
   assert.doesNotThrow(() => remember(broken, 'bid'))
 })
+
+test('remembers that a hand was played here', () => {
+  const store = storage()
+  remember(store, 'hand')
+  remember(store, 'bid')
+  assert.deepEqual(read(store), ['bid', 'hand'])
+})

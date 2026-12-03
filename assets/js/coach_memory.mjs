@@ -1,10 +1,12 @@
 // Remembers, in this browser, which of the table's steps (bid, keep, play)
 // a player has been shown, so the numbered marks come up once and not in
-// every game. The server decides when to show them; this only tells it
-// what was shown before and keeps what it reports as done.
+// every game, and whether a hand has been played here ("hand"): the first
+// hand of a browser's first game shows every step. The server decides when
+// to show them; this only tells it what was shown before and keeps what it
+// reports as done.
 
 export const KEY = 'ff-steps-v1'
-const KINDS = ['bid', 'keep', 'play']
+const KINDS = ['bid', 'keep', 'play', 'hand']
 
 // What is stored, as a list of known kinds. Anything unreadable is nothing.
 export function read(storage) {
@@ -28,7 +30,9 @@ export function remember(storage, kind) {
 export const CoachMemory = {
   mounted() {
     this.report()
-    this.handleEvent('coach_done', ({kind}) => remember(this.storage(), kind))
+    this.handleEvent('coach_done', ({kind, kinds}) => {
+      for (const done of kinds || [kind]) remember(this.storage(), done)
+    })
   },
   reconnected() { this.report() },
   storage() { return window.localStorage },

@@ -47,7 +47,7 @@ defmodule Website45sV3Web.GameLive do
   }
 
   @impl true
-  def mount(%{"id" => game_id}, session, socket) do
+  def mount(%{"id" => game_id} = params, session, socket) do
     user_id =
       session["user_id"] ||
         raise "User ID not found in session and no current user assigned."
@@ -55,6 +55,7 @@ defmodule Website45sV3Web.GameLive do
     with [{game_pid, _}] <- Registry.lookup(Website45sV3.Registry, game_id),
          {:ok, game_state} <- fetch_view(game_pid, game_id, user_id, socket) do
       SiteTracking.track(socket, "game_view", %{game_name: game_id})
+      socket = assign(socket, tutorial_asked: params["tutorial"] == "1")
       {:ok, seat(socket, game_id, user_id, game_state)}
     else
       # Not seated (or abandoned), or the game is gone: back to the lobby,
@@ -130,6 +131,10 @@ defmodule Website45sV3Web.GameLive do
       coach_due: MapSet.new(),
       coach_ready: false,
       coach_timer: nil,
+      # The first hand of a browser's first game shows every step at once
+      # ("Tutorial" under "Steps").
+      tutorial: false,
+      played_before: connected?(socket) and played_before?(socket, game_id),
       # Session replay (see Website45sV3.Analytics). Only a connected socket
       # can receive chunks; the replay row is opened on the first one. A
       # network that has used its recording budget for the day does not
@@ -178,6 +183,7 @@ defmodule Website45sV3Web.GameLive do
       pause_limit: game_state[:pause_limit]
     )
     |> forget_stale_bid()
+    |> end_tutorial()
     |> sync_coach()
   end
 
@@ -238,6 +244,13 @@ defmodule Website45sV3Web.GameLive do
   # marks stay: every step at once, as what they would have tapped
   # (`review_kind/1`). Back at the table they get them again straight away
   # (`coach_due`).
+  #
+  # Tutorial: in the first hand of the first game a browser plays, or of a
+  # game started from the rules page's Play vs bots (`?tutorial=1`), every
+  # move's steps show as soon as it is the player's turn, each time, without
+  # the wait. The browser remembers that it has played a hand (`"hand"`,
+  # CoachMemory), and a visitor who opened another game before (site
+  # events) or has been shown any step is not new.
 
   # Milliseconds before the marks appear: on the first hand, and after it.
   @coach_delays %{solo: {20_000, 60_000}, shared: {10_000, 20_000}}
@@ -255,7 +268,7 @@ defmodule Website45sV3Web.GameLive do
   defp review_kind(%{coach_ready: true, auto_playing: bot, idle_paused: paused} = assigns)
        when bot or paused do
     kind = review_act(assigns)
-    if kind && kind not in assigns.coach_seen, do: kind
+    if kind && (tutorial_on?(assigns) or kind not in assigns.coach_seen), do: kind
   end
 
   defp review_kind(_assigns), do: nil
@@ -291,17 +304,24 @@ defmodule Website45sV3Web.GameLive do
 
   # The player made the move the marks were showing: not again. A bot
   # making it for them, or a pause, leaves the marks for when they are back.
+  # In the tutorial hand nothing is stored until the hand is scored
+  # (`end_tutorial/1`), so a page that reconnects mid-hand is still new.
   defp finish_coach(%{assigns: %{coach: coach}} = socket, coach) when coach != nil do
-    if socket.assigns.auto_playing or socket.assigns.paused do
-      socket
-    else
-      socket
-      |> assign(
-        coach_asked: false,
-        coach_seen: MapSet.put(socket.assigns.coach_seen, coach),
-        coach_due: MapSet.delete(socket.assigns.coach_due, coach)
-      )
-      |> push_event("coach_done", %{kind: Atom.to_string(coach)})
+    cond do
+      socket.assigns.auto_playing or socket.assigns.paused ->
+        socket
+
+      tutorial_on?(socket.assigns) ->
+        assign(socket, coach_asked: false)
+
+      true ->
+        socket
+        |> assign(
+          coach_asked: false,
+          coach_seen: MapSet.put(socket.assigns.coach_seen, coach),
+          coach_due: MapSet.delete(socket.assigns.coach_due, coach)
+        )
+        |> push_event("coach_done", %{kind: Atom.to_string(coach)})
     end
   end
 
@@ -311,7 +331,8 @@ defmodule Website45sV3Web.GameLive do
 
   defp start_coach(socket, act) do
     cond do
-      socket.assigns.coach_asked or act in socket.assigns.coach_due ->
+      socket.assigns.coach_asked or act in socket.assigns.coach_due or
+          tutorial_on?(socket.assigns) ->
         assign(socket, coach: act)
 
       not connected?(socket) or act in socket.assigns.coach_seen ->
@@ -335,9 +356,64 @@ defmodule Website45sV3Web.GameLive do
     if state.team_1_history == [], do: first, else: later
   end
 
+  defp tutorial_on?(%{tutorial: true, game_state: %{team_1_history: []}}), do: true
+  defp tutorial_on?(_assigns), do: false
+
+  # The first hand is scored: the browser has played one and been shown
+  # every step, and the steps go back to waiting for a player who sits on a
+  # move (`sync_coach/1` starts the move over).
+  defp end_tutorial(
+         %{assigns: %{tutorial: true, game_state: %{team_1_history: [_ | _]}}} = socket
+       ) do
+    socket
+    |> cancel_coach_timer()
+    |> assign(
+      tutorial: false,
+      act: nil,
+      coach: nil,
+      coach_seen: MapSet.new([:bid, :keep, :play]),
+      coach_due: MapSet.new()
+    )
+    |> push_event("coach_done", %{kinds: ~w(bid keep play hand)})
+  end
+
+  defp end_tutorial(socket), do: socket
+
+  defp played_before?(%{assigns: %{site_untracked: true}}, _game_id), do: false
+
+  defp played_before?(%{assigns: %{site_tracking: %{visitor_id: visitor_id}}}, game_id),
+    do: Analytics.played_before?(visitor_id, game_id)
+
+  defp played_before?(_socket, _game_id), do: false
+
   # Help was opened: the marks are on the table when it closes, now or on
   # this player's next move.
   defp ask_coach(socket), do: assign(socket, coach_asked: true, coach: socket.assigns.act)
+
+  # Whether this game's first hand is the tutorial (see "Steps"): asked for
+  # by the rules page's Play vs bots, or a browser that is new here.
+  defp tutorial?(%{game_state: %{team_1_history: [_ | _]}}, _reported), do: false
+  defp tutorial?(%{tutorial_asked: true}, _reported), do: true
+  defp tutorial?(assigns, reported), do: reported == [] and not assigns.played_before
+
+  defp show_reported_steps(socket, seen) do
+    cond do
+      tutorial_on?(socket.assigns) and socket.assigns.act ->
+        socket |> cancel_coach_timer() |> assign(coach: socket.assigns.act)
+
+      socket.assigns.act in seen and not socket.assigns.coach_asked ->
+        socket |> cancel_coach_timer() |> assign(coach: nil)
+
+      true ->
+        socket
+    end
+  end
+
+  # A browser that has played (a hand before, or another game) is told so
+  # once, unless it is about to play its tutorial hand.
+  defp remember_played(socket, true), do: socket
+  defp remember_played(%{assigns: %{tutorial: true}} = socket, false), do: socket
+  defp remember_played(socket, false), do: push_event(socket, "coach_done", %{kind: "hand"})
 
   @impl true
   # Views are sent to the player, not the page: one of another game (a
@@ -489,22 +565,25 @@ defmodule Website45sV3Web.GameLive do
   end
 
   # The steps this browser has already shown (the CoachMemory hook).
-  def handle_event("coach_seen", %{"seen" => seen}, socket) when is_list(seen) do
+  def handle_event("coach_seen", %{"seen" => reported}, socket) when is_list(reported) do
     seen =
-      for act <- [:bid, :keep, :play], Atom.to_string(act) in seen, into: MapSet.new(), do: act
+      for act <- [:bid, :keep, :play],
+          Atom.to_string(act) in reported,
+          into: MapSet.new(),
+          do: act
 
     socket =
       socket
       |> assign(
         coach_ready: true,
         coach_seen: MapSet.union(socket.assigns.coach_seen, seen),
-        coach_due: MapSet.difference(socket.assigns.coach_due, seen)
+        coach_due: MapSet.difference(socket.assigns.coach_due, seen),
+        tutorial: tutorial?(socket.assigns, reported)
       )
+      |> remember_played("hand" in reported)
       |> note_review()
 
-    if socket.assigns.act in seen and not socket.assigns.coach_asked,
-      do: {:noreply, socket |> cancel_coach_timer() |> assign(coach: nil)},
-      else: {:noreply, socket}
+    {:noreply, show_reported_steps(socket, seen)}
   end
 
   def handle_event("toggle_partners", _params, socket) do

@@ -258,6 +258,24 @@ defmodule Website45sV3.AnalyticsTest do
     end
   end
 
+  describe "played_before?/2" do
+    test "is true only for a browser that opened another game" do
+      view = fn visitor, game ->
+        %SiteEvent{}
+        |> SiteEvent.changeset(%{visitor_id: visitor, name: "game_view", game_name: game})
+        |> Repo.insert!()
+      end
+
+      view.("v-old", "GAME1")
+      view.("v-new", "GAME2")
+
+      assert Analytics.played_before?("v-old", "GAME2")
+      refute Analytics.played_before?("v-new", "GAME2")
+      refute Analytics.played_before?("v-none", "GAME2")
+      refute Analytics.played_before?(nil, "GAME2")
+    end
+  end
+
   describe "clicks_from_client/3" do
     test "shifts click times by the browser's clock skew" do
       # The browser thinks it is 40s earlier than the server.

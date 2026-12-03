@@ -814,6 +814,9 @@ defmodule Website45sV3.Analytics.Insights do
     public_joins =
       Enum.filter(site_events, &(&1.name == "queue_join" and &1.data["queue"] == "public"))
 
+    bots_games =
+      Enum.filter(site_events, &(&1.name == "queue_join" and &1.data["queue"] == "bots"))
+
     leaves = Enum.filter(site_events, &(&1.name == "queue_leave"))
     waits = leaves |> Enum.map(& &1.data["waited_ms"]) |> Enum.filter(&is_integer/1)
 
@@ -821,6 +824,7 @@ defmodule Website45sV3.Analytics.Insights do
       public_joins: length(public_joins),
       joined_empty_queue: Enum.count(public_joins, &(&1.data["waiting"] == 0)),
       bots_added: Enum.count(site_events, &(&1.name == "bot_added")),
+      bots_games: length(bots_games),
       private_created: Enum.count(site_events, &(&1.name == "private_created")),
       left_queue: length(leaves),
       median_wait_before_leaving_ms: median(waits),

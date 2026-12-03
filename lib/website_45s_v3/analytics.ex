@@ -523,6 +523,21 @@ defmodule Website45sV3.Analytics do
     Repo.one(from(r in Replay, select: type(coalesce(sum(r.bytes), 0), :integer)))
   end
 
+  @doc """
+  Whether the browser with `visitor_id` has opened a game other than
+  `game_name`, as its site events have it. The table uses this to tell a
+  newcomer, whose first hand shows every step, from a player whose browser
+  has simply never been shown one.
+  """
+  def played_before?(visitor_id, game_name) when is_binary(visitor_id) do
+    from(e in SiteEvent,
+      where: e.visitor_id == ^visitor_id and e.name == "game_view" and e.game_name != ^game_name
+    )
+    |> Repo.exists?()
+  end
+
+  def played_before?(_visitor_id, _game_name), do: false
+
   ## Game logs
 
   def list_game_logs(opts \\ []) do

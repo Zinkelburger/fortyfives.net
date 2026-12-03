@@ -2155,6 +2155,100 @@ defmodule Website45sV3Web.GameLiveTest do
       assert marks(render(view)) == []
     end
 
+    test "a browser's first hand shows every step at once, each turn, until it is scored",
+         %{conn: conn} do
+      {view, _html, pid} = my_bid(conn, user = unique("help_user_"))
+      render_hook(view, "coach_seen", %{"seen" => []})
+      refute_push_event(view, "coach_done", %{kind: "hand"}, 50)
+      assert marks(render(view)) == [["step-bid"]]
+
+      view |> element("#pass-bid-button") |> render_click()
+      view |> element("#confirm-bid-button") |> render_click()
+      # Nothing is stored yet: a page that reconnects mid-hand is still new.
+      refute_push_event(view, "coach_done", %{kind: "bid"}, 50)
+
+      # Their turn again in the same hand: the steps again, with no wait.
+      :sys.replace_state(pid, &%{&1 | current_player_id: user, bids: %{}})
+      assert marks(push_state(view, pid, user)) == [["step-bid"]]
+
+      # The hand is scored: the browser has played one and seen every step,
+      # and the steps wait for a player who sits on a move, as before.
+      :sys.replace_state(pid, &%{&1 | team_1_history: ["5 (+5)"], team_2_history: ["20 (+20)"]})
+      html = push_state(view, pid, user)
+      assert_push_event(view, "coach_done", %{kinds: ["bid", "keep", "play", "hand"]})
+      assert marks(html) == []
+      send(view.pid, {:coach, :bid})
+      assert marks(render(view)) == []
+    end
+
+    test "the tutorial shows the play's steps on every turn of the first hand",
+         %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_game(user)
+      drive_to_playing(pid)
+      hold_bots()
+      [other | _] = GameController.get_game_state(pid).player_ids -- [user]
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      render_hook(view, "coach_seen", %{"seen" => []})
+      assert has_element?(view, "#step-cards", "Tap a card")
+
+      :sys.replace_state(pid, &%{&1 | current_player_id: other})
+      assert marks(push_state(view, pid, user)) == []
+
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      push_state(view, pid, user)
+      assert has_element?(view, "#step-cards", "Tap a card")
+    end
+
+    test "a page that reconnects during the tutorial hand is still in it", %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      render_hook(view, "coach_seen", %{"seen" => []})
+      view |> element("#pass-bid-button") |> render_click()
+      view |> element("#confirm-bid-button") |> render_click()
+      :sys.replace_state(pid, &%{&1 | current_player_id: user, bids: %{}})
+
+      # The new page's browser has stored nothing during the hand.
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      render_hook(view, "coach_seen", %{"seen" => []})
+      assert marks(render(view)) == [["step-bid"]]
+    end
+
+    test "a game from the rules page's Play vs bots coaches the first hand for anyone",
+         %{conn: conn} do
+      user = unique("help_user_")
+      {game_name, pid} = start_game(user)
+      :sys.replace_state(pid, &%{&1 | current_player_id: user})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}?tutorial=1")
+      render_hook(view, "coach_seen", %{"seen" => ["bid", "keep", "play", "hand"]})
+      assert marks(render(view)) == [["step-bid"]]
+
+      :sys.replace_state(pid, &%{&1 | team_1_history: ["5 (+5)"], team_2_history: ["20 (+20)"]})
+      assert marks(push_state(view, pid, user)) == []
+    end
+
+    test "a browser that has played a hand, or been shown a step, gets no tutorial",
+         %{conn: conn} do
+      for seen <- [["hand"], ["play"]] do
+        {view, _html, _pid} = my_bid(conn, unique("help_user_"))
+        render_hook(view, "coach_seen", %{"seen" => seen})
+        assert marks(render(view)) == []
+      end
+    end
+
+    test "a new browser joining after the first hand gets no tutorial, and is remembered",
+         %{conn: conn} do
+      {view, _html, pid} = my_bid(conn, user = unique("help_user_"))
+      :sys.replace_state(pid, &%{&1 | team_1_history: ["5 (+5)"], team_2_history: ["20 (+20)"]})
+      push_state(view, pid, user)
+      render_hook(view, "coach_seen", %{"seen" => []})
+      assert_push_event(view, "coach_done", %{kind: "hand"})
+      assert marks(render(view)) == []
+    end
+
     test "the keep and the play have their own steps: the cards, then the button",
          %{conn: conn} do
       user = unique("help_user_")

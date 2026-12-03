@@ -25,6 +25,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.BotSupervisor
   alias Website45sV3.Game.GameController
+  alias Website45sV3.Game.Matchmaking
   alias Website45sV3.Game.NetworkSeats
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
@@ -422,10 +423,23 @@ defmodule Website45sV3Web.QueueLive do
   def handle_params(params, _uri, socket) do
     socket = assign(socket, tab: tab_from_params(params))
 
-    if connected?(socket) and (Map.has_key?(params, "h") or Map.has_key?(params, "r")) do
-      {:noreply, socket |> take_handoff() |> push_patch(to: page_path(socket), replace: true)}
-    else
-      {:noreply, socket}
+    cond do
+      not connected?(socket) ->
+        {:noreply, socket}
+
+      Map.has_key?(params, "h") or Map.has_key?(params, "r") ->
+        {:noreply, socket |> take_handoff() |> push_patch(to: page_path(socket), replace: true)}
+
+      # The rules page's Play button (`/play?start=bots`). Only a connected
+      # page starts the game, so a link preview or a prefetch never does,
+      # and the address loses the param so going back does not start
+      # another.
+      params["start"] == "bots" and socket.assigns.live_action != :private_game ->
+        {:noreply,
+         socket |> play_bots("rules") |> push_patch(to: page_path(socket), replace: true)}
+
+      true ->
+        {:noreply, socket}
     end
   end
 
@@ -689,6 +703,87 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
+  # A game against three bots at once, from the rules page's Play vs bots,
+  # never through the public queue: a person waiting there is not seated
+  # with a newcomer.
+  # The same limits as joining and adding three bots apply. The game's
+  # redirect comes on the player's topic, as from the queue.
+  defp play_bots(socket, from) do
+    %{user_id: user_id, client_ip: client_ip} = socket.assigns
+
+    cond do
+      Slot.draining?() ->
+        hand_off(socket)
+
+      ActiveGames.find_game(user_id) != nil ->
+        socket
+        |> track_refused("bots", :already_in_game)
+        |> assign(active_game: ActiveGame.fetch(user_id))
+        |> put_flash(:error, @active_game_message)
+
+      true ->
+        socket = if socket.assigns.in_queue, do: leave(socket), else: socket
+
+        with :ok <- RateLimiter.check_queue_join(client_ip),
+             :ok <- charge_bots(client_ip, 3),
+             :ok <- NetworkSeats.claim(user_id, client_ip),
+             :ok <- Matchmaking.start_game(bots_game_players(socket), queue: "bots") do
+          SiteTracking.track(socket, "queue_join", %{data: %{queue: "bots", from: from}})
+          assign(socket, tutorial_game: ActiveGames.find_game(user_id))
+        else
+          error -> bots_refused(socket, error)
+        end
+    end
+  end
+
+  # The game Play vs bots started opens with its first hand coached
+  # (GameLive's "Tutorial").
+  defp game_url(%{assigns: %{tutorial_game: game_name}}, game_name, url), do: url <> "?tutorial=1"
+  defp game_url(_socket, _game_name, url), do: url
+
+  defp bots_game_players(socket) do
+    me =
+      {Matchmaking.assign_display_name(socket.assigns.display_name, []), socket.assigns.user_id}
+
+    [me | for(n <- 1..3, do: {"Bot#{n}", "bot_" <> Ecto.UUID.generate()})]
+  end
+
+  defp charge_bots(_client_ip, 0), do: :ok
+
+  defp charge_bots(client_ip, count) do
+    case RateLimiter.check_bot_spawn(client_ip) do
+      :ok -> charge_bots(client_ip, count - 1)
+      _ -> {:error, :bots_rate_limited}
+    end
+  end
+
+  defp bots_refused(socket, {:error, :bots_rate_limited}) do
+    socket
+    |> track_refused("bots", :rate_limited)
+    |> put_flash(:error, "You've added a lot of bots recently. Try again in a few minutes.")
+  end
+
+  defp bots_refused(socket, {:error, :too_many_games}) do
+    NetworkSeats.release(socket.assigns.user_id)
+
+    socket
+    |> track_refused("bots", :server_full)
+    |> put_flash(:error, "Server full")
+  end
+
+  defp bots_refused(socket, {:error, {:network_limit, _limit} = reason}),
+    do: join_refused(socket, reason)
+
+  defp bots_refused(socket, {:error, :rate_limited}), do: join_refused(socket, :rate_limited)
+
+  defp bots_refused(socket, {:error, _reason}) do
+    NetworkSeats.release(socket.assigns.user_id)
+
+    socket
+    |> track_refused("bots", :failed)
+    |> put_flash(:error, "Could not start the game. Try again.")
+  end
+
   defp create_private_queue(socket) do
     private_id = Ecto.UUID.generate()
     %{user_id: user_id, client_ip: client_ip} = socket.assigns
@@ -828,7 +923,7 @@ defmodule Website45sV3Web.QueueLive do
   # card as their table moved on to it) is not followed.
   def handle_info({:redirect, "/game/" <> game_name = url}, socket) do
     if ActiveGames.find_game(socket.assigns.user_id) == game_name,
-      do: {:noreply, redirect(socket, to: url)},
+      do: {:noreply, redirect(socket, to: game_url(socket, game_name, url))},
       else: {:noreply, socket}
   end
 

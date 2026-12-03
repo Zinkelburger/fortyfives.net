@@ -399,6 +399,79 @@ defmodule Website45sV3Web.QueueLiveTest do
     end
   end
 
+  describe "Play vs bots on the rules page" do
+    setup do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      :ok
+    end
+
+    defp stop_after(game_name) do
+      on_exit(fn ->
+        case Registry.lookup(Website45sV3.Registry, game_name) do
+          [{pid, _}] -> Process.exit(pid, :kill)
+          _ -> :ok
+        end
+      end)
+    end
+
+    test "starts a game against three bots once the page is live, past a person waiting",
+         %{conn: conn} do
+      waiting = unique("qlt_user_")
+      me = unique("qlt_user_")
+      {:ok, theirs, _html} = conn |> anon_conn(waiting) |> live(~p"/play")
+      render_click(theirs, "join")
+      assert QueueStarter.player_count() == 1
+
+      conn = anon_conn(conn, me)
+
+      # A preview or prefetch only fetches the page.
+      assert conn |> get(~p"/play?start=bots") |> html_response(200)
+      assert ActiveGames.find_game(me) == nil
+
+      {:ok, view, _html} = live(conn, ~p"/play?start=bots")
+      game_name = ActiveGames.find_game(me)
+      assert is_binary(game_name)
+      stop_after(game_name)
+      assert_redirect(view, "/game/#{game_name}?tutorial=1")
+
+      state = GameController.get_game_state(game_pid(game_name))
+      assert [^me | bots] = state.player_ids
+      assert Enum.all?(bots, &String.starts_with?(&1, "bot_"))
+      assert state.player_map |> Map.values() |> Enum.sort() == ~w(Anonymous1 Bot1 Bot2 Bot3)
+
+      # The person waiting is still waiting, on their own.
+      assert QueueStarter.player_count() == 1
+      assert ActiveGames.find_game(waiting) == nil
+    end
+
+    test "a player in the queue leaves it for the bots game", %{conn: conn} do
+      me = unique("qlt_user_")
+      conn = anon_conn(conn, me)
+      {:ok, queued, _html} = live(conn, ~p"/play")
+      render_click(queued, "join")
+      assert QueueStarter.player_count() == 1
+
+      {:ok, view, _html} = live(conn, ~p"/play?start=bots")
+      game_name = ActiveGames.find_game(me)
+      stop_after(game_name)
+      assert_redirect(view, "/game/#{game_name}?tutorial=1")
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+    end
+
+    test "a player already seated in a game gets no second game", %{conn: conn} do
+      me = unique("qlt_user_")
+      {game_name, _pid} = start_active_game(me)
+      {:ok, _view, html} = conn |> anon_conn(me) |> live(~p"/play?start=bots")
+      assert html =~ "Rejoin or abandon your current game first."
+      assert ActiveGames.find_game(me) == game_name
+    end
+
+    test "the lobby has no Play vs bots button", %{conn: conn} do
+      {:ok, view, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play")
+      refute has_element?(view, "#play-bots-button")
+    end
+  end
+
   describe "a private lobby of the player expiring" do
     test "leaves their page on the public queue as it was", %{conn: conn} do
       wait_until(fn -> QueueStarter.player_count() == 0 end)

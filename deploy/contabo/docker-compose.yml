@@ -31,8 +31,8 @@ x-web: &web
 services:
   web-blue:
     <<: *web
-    image: docker.io/thwar/fortyfives.net@sha256:2221806810f08c474f3ea7b00d82debd90e248f1a4211208e2f1f8841a58be3f
-    scale: 0
+    image: docker.io/thwar/fortyfives.net@sha256:1dc6117e000e77f890ee700f6173f6b578eb6485614f018c6b9f39f270ba2e2e
+    scale: 1
     environment:
       DATABASE_PATH: /data/fortyfives.db
       ANALYSIS_WEIGHTS_DIR: /data/analysis
@@ -40,7 +40,7 @@ services:
   web-green:
     <<: *web
     image: docker.io/thwar/fortyfives.net@sha256:6d85d31808f0a6c0a274a5b0eca345115f1b565030fa413d33b0459adcae0830
-    scale: 1
+    scale: 0
     environment:
       DATABASE_PATH: /data/fortyfives.db
       ANALYSIS_WEIGHTS_DIR: /data/analysis
@@ -78,7 +78,7 @@ services:
       /var/www/certbot; sleep 12h & wait $${!}; done;'
     logging: *logging
   db_backup:
-    image: docker.io/thwar/fortyfives.net@sha256:6d85d31808f0a6c0a274a5b0eca345115f1b565030fa413d33b0459adcae0830
+    image: docker.io/thwar/fortyfives.net@sha256:1dc6117e000e77f890ee700f6173f6b578eb6485614f018c6b9f39f270ba2e2e
     restart: unless-stopped
     user: root
     environment:

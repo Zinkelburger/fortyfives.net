@@ -19,7 +19,7 @@ defmodule Website45sV3.Analysis.CtPolicy do
   @b_high 63
   @b_hrel 68
   @b_pv 74
-  @b_ps 99
+  # Inputs 99-113 are unused: they were earlier bidders' suits, which are not said.
   @b_tr 114
   @b_bag 118
   # Input 119 is unused: it was the dealer matching the high bid.
@@ -84,10 +84,8 @@ defmodule Website45sV3.Analysis.CtPolicy do
   defp feat_bid(v, b, t) do
     pos = pos(v)
 
-    prior =
-      for {k, {pv, ps}} <- prior(v, pos),
-          f <- [@b_pv + k * 5 + Slots.bi0(pv), @b_ps + k * 3 + same_suit(pv, ps, t)],
-          do: f
+    # Only a bid's number is said, so earlier bidders' suits are not inputs.
+    prior = for {k, {pv, _suit}} <- prior(v, pos), do: @b_pv + k * 5 + Slots.bi0(pv)
 
     Enum.map(v.hand, &Slots.slot(t, &1)) ++
       [
@@ -102,16 +100,12 @@ defmodule Website45sV3.Analysis.CtPolicy do
       if(v.bagged, do: [@b_bag], else: [])
   end
 
-  defp same_suit(0, _, _), do: 0
-  defp same_suit(_, t, t), do: 1
-  defp same_suit(_, _, _), do: 2
-
   defp feat_pass(v) do
     pos = pos(v)
 
     prior =
-      for {k, {pv, ps}} <- prior(v, pos) do
-        @p_pb + k * 17 + if(pv > 0, do: 1 + Slots.bi(pv) * 4 + ps, else: 0)
+      for {k, {pv, _suit}} <- prior(v, pos) do
+        @p_pb + k * 17 + if(pv > 0, do: 1 + Slots.bi(pv) * 4, else: 0)
       end
 
     v.hand ++

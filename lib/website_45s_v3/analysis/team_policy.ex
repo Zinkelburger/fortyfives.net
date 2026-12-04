@@ -19,7 +19,7 @@ defmodule Website45sV3.Analysis.TeamPolicy do
   @b_high 61
   @b_hrel 66
   @b_pv 69
-  @b_ps 84
+  # Inputs 84-92 are unused: they were earlier bidders' suits, which are not said.
   @b_tr 93
   @b_bag 97
   # Input 98 is unused: it was the dealer matching the high bid.
@@ -89,11 +89,12 @@ defmodule Website45sV3.Analysis.TeamPolicy do
   defp feat_bid(p, v, b, t) do
     pos = band(v.seat - v.dealer - 1, 3)
 
+    # Only a bid's number is said, so earlier bidders' suits are not inputs.
     prior =
-      for k <- 0..(pos - 1)//1,
-          {pv, ps} = Map.fetch!(v.bids, band(v.dealer + 1 + k, 3)),
-          f <- [@b_pv + k * 5 + Slots.bi0(pv), @b_ps + k * 3 + same_suit(pv, ps, t)],
-          do: f
+      for k <- 0..(pos - 1)//1 do
+        {pv, _suit} = Map.fetch!(v.bids, band(v.dealer + 1 + k, 3))
+        @b_pv + k * 5 + Slots.bi0(pv)
+      end
 
     Enum.map(v.hand, &Slots.slot(t, &1)) ++
       [
@@ -107,17 +108,13 @@ defmodule Website45sV3.Analysis.TeamPolicy do
       if(v.bagged, do: [@b_bag], else: []) ++ score_feats(p, v, @b_sc)
   end
 
-  defp same_suit(0, _, _), do: 0
-  defp same_suit(_, t, t), do: 1
-  defp same_suit(_, _, _), do: 2
-
   defp feat_pass(p, v) do
     pos = band(v.seat - v.dealer - 1, 3)
 
     prior =
       for k <- 0..(pos - 1)//1 do
-        {pv, ps} = Map.fetch!(v.bids, band(v.dealer + 1 + k, 3))
-        @p_pb + k * 17 + if(pv > 0, do: 1 + Slots.bi(pv) * 4 + ps, else: 0)
+        {pv, _suit} = Map.fetch!(v.bids, band(v.dealer + 1 + k, 3))
+        @p_pb + k * 17 + if(pv > 0, do: 1 + Slots.bi(pv) * 4, else: 0)
       end
 
     v.hand ++

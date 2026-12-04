@@ -425,7 +425,7 @@ defmodule Website45sV3.Analysis.Engine do
       seat: seat,
       dealer: s.dealer,
       hand: s.dealt[seat],
-      bids: s.bids,
+      bids: seen_bids(s, seat),
       high: s.high,
       high_seat: s.high_seat,
       bagged: bagged?(s),
@@ -442,7 +442,7 @@ defmodule Website45sV3.Analysis.Engine do
       bid: s.bid,
       trump: s.trump,
       min_keep: s.variant.min_keep,
-      bids: s.bids,
+      bids: seen_bids(s, seat),
       cards: s.dealt[seat],
       score: seat_scores(s)
     }
@@ -459,7 +459,7 @@ defmodule Website45sV3.Analysis.Engine do
       bidder: s.bidder,
       bid: s.bid,
       trump: s.trump,
-      bids: s.bids,
+      bids: seen_bids(s, seat),
       kept: for(p <- 0..(n - 1), do: length(s.kept[p])),
       hand: hand,
       order: Enum.map(s.order[seat], &if(&1 in hand, do: &1)),
@@ -470,6 +470,18 @@ defmodule Website45sV3.Analysis.Engine do
       tricks: List.to_tuple(s.tricks),
       score: seat_scores(s)
     }
+  end
+
+  @doc """
+  The bids as `seat` heard them: only a bid's number is said, so a seat
+  knows its own suit and, once the bidding is over, the winner's (it is
+  trump). Every other suit is nil.
+  """
+  def seen_bids(%__MODULE__{bids: bids, bidder: bidder}, seat) do
+    Map.new(bids, fn
+      {p, bid} when p == seat or p == bidder -> {p, bid}
+      {p, {value, _suit}} -> {p, {value, nil}}
+    end)
   end
 
   @doc "Each seat's game score (a partner's is their team's)."

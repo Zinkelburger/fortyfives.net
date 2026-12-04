@@ -1,6 +1,8 @@
 defmodule Website45sV3.Game.PrivateQueueManager do
   @moduledoc """
-  Private lobbies: invite-only queues identified by a UUID in a share link.
+  Private lobbies: invite-only queues identified by a four-letter code
+  (`TableCode`) in a share link, `/play/KWPX`. Lobbies made before codes
+  were named by a UUID, which is still accepted.
   A lobby starts its game when four players are seated and is swept when it
   expires or sits empty for too long.
 
@@ -32,6 +34,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   alias Website45sV3.Game.Matchmaking
   alias Website45sV3.Game.Partners
   alias Website45sV3.Game.QueueHolders
+  alias Website45sV3.Game.TableCode
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3Web.Presence
 
@@ -56,13 +59,18 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # game cap) tries again.
   @retry_start_ms 1_000
   @seats [0, 1, 2, 3]
+  # How long a code is remembered after it is handed out: it is not handed
+  # out again for that long, so an old link never opens a stranger's table,
+  # and someone opening it is told the table has closed rather than that
+  # there is no such table.
+  @issued_ttl_ms 24 * 60 * 60 * 1000
   @uuid_regex ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i
 
   # Client API
   def start_link(_args) do
     GenServer.start_link(
       __MODULE__,
-      %{queues: %{}, last_created: %{}, holders: QueueHolders.new(), away: %{}},
+      %{queues: %{}, last_created: %{}, holders: QueueHolders.new(), away: %{}, issued: %{}},
       name: __MODULE__
     )
   end
@@ -137,6 +145,22 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @doc """
+  A code for a new lobby (pass it to `create_queue/4`): none in use, and
+  none handed out in the last day.
+  """
+  def new_code do
+    GenServer.call(__MODULE__, :new_code)
+  end
+
+  @doc """
+  Whether `code` was handed out in the last day: a table with that code
+  existed, though it may have closed since.
+  """
+  def issued?(code) do
+    GenServer.call(__MODULE__, {:issued, code})
+  end
+
+  @doc """
   The lobby's four seats in order, each `nil` or `%{id:, name:, away:}`.
   Lobby pages are told to read it again by `:lobby_changed` on the lobby's
   topic.
@@ -169,8 +193,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   @doc """
   The short tag a lobby is recorded under in logs, site events and game
-  logs: the first 8 characters of its id. Enough to tell lobbies apart, not
-  enough to join one.
+  logs: its code, or the first 8 characters of an older lobby's UUID.
   """
   def lobby_tag(id) when is_binary(id), do: String.slice(id, 0, 8)
 
@@ -267,6 +290,16 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   def handle_call({:seating, id}, _from, state) do
     {:reply, seating(state, id), state}
+  end
+
+  def handle_call(:new_code, _from, state) do
+    code = unused_code(state)
+    now = System.monotonic_time(:millisecond)
+    {:reply, code, %{state | issued: Map.put(state.issued, code, now)}}
+  end
+
+  def handle_call({:issued, code}, _from, state) do
+    {:reply, Map.has_key?(state.issued, code), state}
   end
 
   def handle_call({:queue_exists, id}, _from, state) do
@@ -538,8 +571,11 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       |> Enum.filter(fn {_owner, at} -> at > cutoff end)
       |> Map.new()
 
+    issued = Map.filter(state.issued, fn {_code, at} -> now - at < @issued_ttl_ms end)
+
     schedule_sweep()
-    {:noreply, prune_holders(%{state | queues: live, last_created: last_created})}
+
+    {:noreply, prune_holders(%{state | queues: live, last_created: last_created, issued: issued})}
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
@@ -717,7 +753,20 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       else: queue
   end
 
-  defp valid_queue_id?(id) when is_binary(id), do: Regex.match?(@uuid_regex, id)
+  # A code that names no lobby, no table and nothing in the last day. With a
+  # few hundred codes in use at most, out of 160,000, a draw rarely misses.
+  defp unused_code(state) do
+    code = TableCode.generate()
+
+    if Map.has_key?(state.queues, code) or Map.has_key?(state.issued, code) or
+         Registry.lookup(Website45sV3.Registry, {:table, code}) != [],
+       do: unused_code(state),
+       else: code
+  end
+
+  defp valid_queue_id?(id) when is_binary(id),
+    do: TableCode.valid?(id) or Regex.match?(@uuid_regex, id)
+
   defp valid_queue_id?(_), do: false
 
   defp max_queues do

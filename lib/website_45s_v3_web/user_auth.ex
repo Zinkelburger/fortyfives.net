@@ -356,6 +356,10 @@ defmodule Website45sV3Web.UserAuth do
     if id =~ ~r/\A[A-Za-z0-9_-]{1,64}\z/, do: path
   end
 
+  def lobby_path("/play/" <> code = path) do
+    if code =~ ~r/\A[A-Za-z]{4}\z/, do: path
+  end
+
   def lobby_path(_path), do: nil
 
   @doc """

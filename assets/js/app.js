@@ -68,7 +68,7 @@ Hooks.CopyShareLink = {
       const shareLink = document.getElementById("share_link")
       if (!shareLink) return
 
-      copyText(shareLink.textContent.trim())
+      copyText(shareLink.dataset.url || shareLink.textContent.trim())
         .then(() => {
           this.el.classList.add("copied")
           this.timeout = setTimeout(() => this.el.classList.remove("copied"), 1500)
@@ -159,12 +159,18 @@ Hooks.GameDialog = {
   },
 }
 
+// The private table's whole address; the page shows it without the scheme.
+const shareUrl = () => {
+  const link = document.getElementById('share_link')
+  return link ? link.dataset.url || link.textContent.trim() : location.href
+}
+
 Hooks.ShareGame = {
   mounted() {
     this.el.hidden = !navigator.share
     this.share = async () => {
       try {
-        await navigator.share({title: 'Play Forty Fives', url: document.getElementById('share_link').textContent.trim()})
+        await navigator.share({title: 'Play Forty Fives', url: shareUrl()})
       } catch (_) { /* Dismissal leaves the Copy action available. */ }
     }
     this.el.addEventListener('click', this.share)

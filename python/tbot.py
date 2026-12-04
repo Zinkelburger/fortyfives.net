@@ -15,6 +15,7 @@ picks how it gets into a game and what it checks along the way:
 """
 
 import json
+import re
 import os
 import time
 from pathlib import Path
@@ -37,6 +38,8 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
 ACTION_TIMEOUT = 20
+# A private table's page: /play/KWPX (its four-letter code).
+TABLE_PATH = re.compile(r"/play/[A-Z]{4}(?:[?#]|$)")
 # How long to wait for the server to acknowledge a click before sending it
 # again. A click can be lost if it lands while LiveView is still wiring up
 # the page; that single lost Join click failed a whole CI run once.
@@ -306,7 +309,9 @@ class PhxWeb:
         self.click_until(
             "join-queue-button",
             lambda: self.in_game()
-            or len(self.driver.find_elements(By.ID, "leave-queue-button")) == 1,
+            or len(self.driver.find_elements(By.ID, "leave-queue-button")) == 1
+            # A private table seats whoever opens its link: no Join to tap.
+            or len(self.driver.find_elements(By.CSS_SELECTOR, ".seat-mine")) == 1,
             "queue join acknowledgement",
         )
         self.log("Joined the queue.")
@@ -333,7 +338,7 @@ class PhxWeb:
             EC.element_to_be_clickable((By.ID, "create-private-button"))
         ).click()
         self.wait_until(
-            lambda: "/play/private/" in self.driver.current_url,
+            lambda: TABLE_PATH.search(self.driver.current_url),
             ACTION_TIMEOUT,
             "private lobby navigation",
         )

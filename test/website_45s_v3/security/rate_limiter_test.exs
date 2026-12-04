@@ -19,6 +19,23 @@ defmodule Website45sV3.Security.RateLimiterTest do
     Application.put_env(:website_45s_v3, :security_rate_limits, limits)
   end
 
+  describe "table codes" do
+    test "each different wrong code counts once, and the budget then refuses every lookup" do
+      put_limits(table_codes: [max_network: 3])
+      ip = "203.0.113.40"
+
+      assert :ok = RateLimiter.check_table_code_miss(ip, "BBBB")
+      assert :ok = RateLimiter.check_table_code_miss(ip, "BBBB")
+      assert :ok = RateLimiter.check_table_code_miss(ip, "CCCC")
+      refute RateLimiter.table_codes_exhausted?(ip)
+
+      assert :ok = RateLimiter.check_table_code_miss(ip, "DDDD")
+      assert RateLimiter.table_codes_exhausted?(ip)
+      assert {:error, :rate_limited} = RateLimiter.check_table_code_miss(ip, "FFFF")
+      refute RateLimiter.table_codes_exhausted?("203.0.113.41")
+    end
+  end
+
   describe "configuration" do
     test "a partial override keeps the sibling defaults instead of nilling them" do
       # Previously the configured keyword list replaced the defaults wholesale,

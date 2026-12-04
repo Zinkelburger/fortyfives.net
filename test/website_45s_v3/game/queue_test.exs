@@ -649,7 +649,8 @@ defmodule Website45sV3.Game.QueueTest do
         },
         last_created: %{},
         holders: %{},
-        away: %{}
+        away: %{},
+        issued: %{}
       }
 
       {:noreply, state} = PrivateQueueManager.handle_info(:sweep, state)
@@ -904,7 +905,8 @@ defmodule Website45sV3.Game.QueueTest do
         },
         last_created: %{"someone" => 0},
         holders: %{},
-        away: %{}
+        away: %{},
+        issued: %{}
       }
 
       {:noreply, state} = PrivateQueueManager.handle_info(:sweep, state)
@@ -912,6 +914,27 @@ defmodule Website45sV3.Game.QueueTest do
       assert Map.keys(state.queues) == ["fresh"]
       assert state.last_created == %{}
       assert_receive :queue_closed
+    end
+
+    test "a code is not handed out twice, and is forgotten after a day" do
+      code = PrivateQueueManager.new_code()
+      assert PrivateQueueManager.issued?(code)
+      refute PrivateQueueManager.queue_exists?(code)
+      refute PrivateQueueManager.new_code() == code
+
+      now = System.monotonic_time(:millisecond)
+      day = 24 * 60 * 60 * 1000
+
+      state = %{
+        queues: %{},
+        last_created: %{},
+        holders: %{},
+        away: %{},
+        issued: %{"KWPX" => now - day - 1, "BCDF" => now - 1000}
+      }
+
+      {:noreply, state} = PrivateQueueManager.handle_info(:sweep, state)
+      assert Map.keys(state.issued) == ["BCDF"]
     end
   end
 end

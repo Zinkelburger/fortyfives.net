@@ -31,6 +31,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3.Game.NetworkSeats
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
+  alias Website45sV3.Game.TableCode
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3.Turnstile
@@ -38,6 +39,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3Web.Presence
   alias Website45sV3Web.SiteTracking
   alias Website45sV3Web.SlotRouting
+  alias Website45sV3Web.TableLink
 
   # A player only ever needs 3 bots to fill their game, so that is the cap on
   # bots one session can have waiting in a queue. The global process cap
@@ -62,7 +64,6 @@ defmodule Website45sV3Web.QueueLive do
 
   @public_title "Play 45s Online | Join a Forty Fives Card Game Free"
   @private_title "Private Game | Play 45s Online Free"
-  @invalid_link_message "That private game link is invalid or has expired."
   @active_game_message "Rejoin or abandon your current game first."
 
   def mount(params, session, socket) do
@@ -92,7 +93,9 @@ defmodule Website45sV3Web.QueueLive do
         table_lobby: nil,
         my_lobby: nil,
         tab: "public",
-        handoff: nil
+        handoff: nil,
+        code_input: "",
+        code_error: nil
       )
 
     handoff = handoff_from(params, user_id)
@@ -195,7 +198,35 @@ defmodule Website45sV3Web.QueueLive do
   defp put_lineup(socket, version, players, seats),
     do: assign(socket, players: players, queue_seats: seats, queue_version: version)
 
+  # A code written another way (`/play/kwpx`) goes to its proper address.
   defp mount_private(socket, private_id, handoff, rematch) do
+    code = TableCode.normalize(private_id)
+
+    cond do
+      code != private_id and TableCode.valid?(code) ->
+        to = if rematch, do: TableLink.path(code, r: rematch), else: TableLink.path(code)
+        {:ok, redirect(socket, to: to)}
+
+      codes_exhausted?(socket, private_id, handoff, rematch) ->
+        {:ok, no_table(socket, private_id, :rate_limited)}
+
+      true ->
+        open_private(socket, private_id, handoff, rematch)
+    end
+  end
+
+  # A network that has tried too many wrong codes is told so for any code,
+  # or a guess that found a table would show; but never at its own table.
+  defp codes_exhausted?(socket, private_id, handoff, rematch) do
+    %{client_ip: client_ip, user_id: user_id} = socket.assigns
+
+    RateLimiter.table_codes_exhausted?(client_ip) and handoff == nil and
+      Slot.verify_rematch(rematch, private_id) != :ok and
+      not PrivateQueueManager.seated?(private_id, user_id) and
+      game_from_lobby(user_id, private_id) == nil
+  end
+
+  defp open_private(socket, private_id, handoff, rematch) do
     handoff = if handoff && handoff.lobby == private_id, do: handoff
 
     if reopen_lobby?(private_id, handoff, rematch),
@@ -213,7 +244,7 @@ defmodule Website45sV3Web.QueueLive do
           handoff: handoff,
           queue: Presence.list(topic),
           active_game: ActiveGame.fetch(socket.assigns.user_id),
-          lobby_path: ~p"/play/private/#{private_id}",
+          lobby_path: TableLink.path(private_id),
           page_title: @private_title
         )
         |> retake_seat()
@@ -241,15 +272,76 @@ defmodule Website45sV3Web.QueueLive do
   defp mount_table(socket, private_id, %{} = table),
     do: {:ok, show_table(socket, private_id, table)}
 
+  # No table by that code: the page stays, as the Play a Friend tab with
+  # the code in its field to correct, and says why.
   defp mount_table(socket, private_id, nil) do
-    # The redirect happens on the first (disconnected) render, so the
-    # visitor never gets a tracked socket; the log is the only record.
-    Logger.info("Private lobby #{lobby_label(private_id)}: link opened but the lobby is gone")
+    {:ok, no_table(socket, private_id, missed_code(socket, private_id))}
+  end
 
-    {:ok,
-     socket
-     |> put_flash(:error, @invalid_link_message)
-     |> redirect(to: ~p"/play")}
+  defp no_table(socket, private_id, status) do
+    if connected?(socket) do
+      Logger.info("Private lobby #{lobby_label(private_id)}: link opened but #{status}")
+    end
+
+    shown = if TableCode.valid?(private_id), do: private_id, else: ""
+
+    socket
+    |> then(&if(connected?(&1), do: track_refused(&1, "code", status), else: &1))
+    |> assign(
+      private_id: nil,
+      queue: %{},
+      active_game: ActiveGame.fetch(socket.assigns.user_id),
+      lobby_path: ~p"/play",
+      page_title: @private_title,
+      code_input: shown,
+      code_error: code_error(status, private_id)
+    )
+  end
+
+  # Why a code opened nothing, having counted it against the network's
+  # wrong codes: `:closed` if its table was here in the last day.
+  defp missed_code(socket, private_id) do
+    status = if PrivateQueueManager.issued?(private_id), do: :closed, else: :no_table
+    _ = RateLimiter.check_table_code_miss(socket.assigns.client_ip, private_id)
+    status
+  end
+
+  defp code_error(:rate_limited, _code), do: "Too many codes tried. Wait 10 minutes."
+
+  defp code_error(status, code) do
+    cond do
+      not TableCode.valid?(code) and String.length(code) == 36 -> "That table has closed"
+      not TableCode.valid?(code) -> "Codes are #{TableCode.size()} letters"
+      status == :closed -> "Table #{code} has closed"
+      true -> "No table #{code}"
+    end
+  end
+
+  # A code typed on the Play a Friend tab: its table's page, with the
+  # player joining it, or why there is none.
+  defp find_code(socket, input) do
+    code = TableCode.normalize(input)
+    client_ip = socket.assigns.client_ip
+
+    cond do
+      not TableCode.valid?(code) ->
+        assign(socket, code_input: input, code_error: code_error(:no_table, code))
+
+      RateLimiter.table_codes_exhausted?(client_ip) ->
+        socket
+        |> track_refused("code", :rate_limited)
+        |> assign(code_input: code, code_error: code_error(:rate_limited, code))
+
+      PrivateQueueManager.queue_exists?(code) or GameController.table_game(code) != nil ->
+        push_navigate(socket, to: TableLink.path(code))
+
+      true ->
+        status = missed_code(socket, code)
+
+        socket
+        |> track_refused("code", status)
+        |> assign(code_input: code, code_error: code_error(status, code))
+    end
   end
 
   # The lobby's table is playing: its link shows the table.
@@ -273,7 +365,7 @@ defmodule Website45sV3Web.QueueLive do
       private_id: private_id,
       queue: %{},
       active_game: ActiveGame.fetch(socket.assigns.user_id),
-      lobby_path: ~p"/play/private/#{private_id}",
+      lobby_path: TableLink.path(private_id),
       page_title: @private_title
     )
     |> put_table(table)
@@ -355,11 +447,9 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
-  defp table_closed(socket) do
-    socket
-    |> put_flash(:error, @invalid_link_message)
-    |> push_navigate(to: ~p"/play")
-  end
+  # The table's own address now says it has closed.
+  defp table_closed(socket),
+    do: push_navigate(socket, to: TableLink.path(socket.assigns.private_id))
 
   # The lobby kept this player's seat: they made the table a moment ago, or
   # their page lost its connection (see `PrivateQueueManager`). Only a
@@ -400,6 +490,8 @@ defmodule Website45sV3Web.QueueLive do
   defp lobby_label(id) when is_binary(id) and byte_size(id) == 36,
     do: PrivateQueueManager.lobby_tag(id)
 
+  defp lobby_label(id) when is_binary(id) and byte_size(id) == 4, do: id
+
   defp lobby_label(_id), do: "(malformed link)"
 
   defp session_user_id(%{"user_id" => user_id}) when is_binary(user_id), do: user_id
@@ -425,29 +517,43 @@ defmodule Website45sV3Web.QueueLive do
   # The active tab lives in the URL (`/play?tab=private`) so it can be linked
   # to and survives a reload. Unknown values fall back to the public queue.
   def handle_params(params, _uri, socket) do
-    socket = socket |> assign(tab: tab_from_params(params)) |> refresh_lobby()
+    socket =
+      socket
+      |> assign(tab: tab_from_params(params))
+      |> refresh_lobby()
 
     cond do
       # The player's lobby is open: the tab is that lobby.
       lobby = open_lobby(socket) ->
-        {:noreply, push_navigate(socket, to: ~p"/play/private/#{lobby}")}
+        {:noreply, push_navigate(socket, to: TableLink.path(lobby))}
 
       not connected?(socket) ->
         {:noreply, socket}
 
+      true ->
+        {:noreply, act_on_params(params, socket)}
+    end
+  end
+
+  # What a connected page's address asks it to do once; the address then
+  # loses the param, so going back does not do it again.
+  defp act_on_params(params, socket) do
+    private = socket.assigns.live_action == :private_game
+
+    cond do
       Map.has_key?(params, "h") or Map.has_key?(params, "r") ->
-        {:noreply, socket |> take_handoff() |> push_patch(to: page_path(socket), replace: true)}
+        socket |> take_handoff() |> push_patch(to: page_path(socket), replace: true)
 
       # The rules page's Play button (`/play?start=bots`). Only a connected
-      # page starts the game, so a link preview or a prefetch never does,
-      # and the address loses the param so going back does not start
-      # another.
-      params["start"] == "bots" and socket.assigns.live_action != :private_game ->
-        {:noreply,
-         socket |> play_bots("rules") |> push_patch(to: page_path(socket), replace: true)}
+      # page starts the game, so a link preview or a prefetch never does.
+      params["start"] == "bots" and not private ->
+        socket |> play_bots("rules") |> push_patch(to: page_path(socket), replace: true)
+
+      private ->
+        sit_on_arrival(socket)
 
       true ->
-        {:noreply, socket}
+        socket
     end
   end
 
@@ -472,12 +578,24 @@ defmodule Website45sV3Web.QueueLive do
 
   defp take_handoff(socket), do: socket
 
+  # Whoever opens a lobby's link, or types its code, takes a seat: having
+  # the link means they came to play. There is no Join or Leave; going to
+  # another page gives the seat up. Only a lobby still filling seats them
+  # this way; a table that is playing shows its open seats to choose from.
+  defp sit_on_arrival(socket) do
+    %{private_id: id, table: table, in_queue: in_queue, active_game: game} = socket.assigns
+
+    if is_binary(id) and table == nil and not in_queue and game == nil and not Slot.draining?(),
+      do: join_queue(socket),
+      else: socket
+  end
+
   defp brings_bots?(socket) do
     key = {:handoff_bots, socket.assigns.user_id, queue_topic(socket)}
     match?({:ok, _pid}, Registry.register(Website45sV3.Registry, key, []))
   end
 
-  defp page_path(%{assigns: %{private_id: id}}) when is_binary(id), do: ~p"/play/private/#{id}"
+  defp page_path(%{assigns: %{private_id: id}}) when is_binary(id), do: TableLink.path(id)
   defp page_path(%{assigns: %{tab: "private"}}), do: ~p"/play?tab=private"
   defp page_path(_socket), do: ~p"/play"
 
@@ -646,6 +764,16 @@ defmodule Website45sV3Web.QueueLive do
   def handle_event("cancel_name", _params, socket),
     do: {:noreply, assign(socket, editing_name: false, name_error: nil)}
 
+  def handle_event("join_code", %{"code" => input}, socket) when is_binary(input) do
+    if socket.assigns.active_game,
+      do:
+        {:noreply,
+         socket
+         |> track_refused("code", :already_in_game)
+         |> put_flash(:error, @active_game_message)},
+      else: {:noreply, find_code(socket, input)}
+  end
+
   def handle_event("create_private", _params, socket) do
     cond do
       Slot.draining?() ->
@@ -805,7 +933,7 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   defp create_private_queue(socket) do
-    private_id = Ecto.UUID.generate()
+    private_id = PrivateQueueManager.new_code()
     %{user_id: user_id, client_ip: client_ip} = socket.assigns
 
     with :ok <- NetworkSeats.claim(user_id, client_ip),
@@ -837,7 +965,7 @@ defmodule Website45sV3Web.QueueLive do
       data: %{queue: "private", waiting: 0, lobby: tag}
     })
 
-    {:noreply, push_navigate(socket, to: ~p"/play/private/#{private_id}")}
+    {:noreply, push_navigate(socket, to: TableLink.path(private_id))}
   end
 
   defp create_error(:too_soon), do: "Please wait before creating another link"
@@ -885,8 +1013,7 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_info(:table_closed, %{assigns: %{table: %{}, table_lobby: lobby}} = socket)
       when is_binary(lobby) do
-    {:noreply,
-     SlotRouting.reload(socket, ~p"/play/private/#{lobby}?#{[r: Slot.rematch_token(lobby)]}")}
+    {:noreply, SlotRouting.reload(socket, TableLink.path(lobby, r: Slot.rematch_token(lobby)))}
   end
 
   def handle_info(:table_closed, %{assigns: %{table: %{}}} = socket),
@@ -1238,8 +1365,7 @@ defmodule Website45sV3Web.QueueLive do
     else
       socket
       |> track_refused("join", :queue_not_found)
-      |> put_flash(:error, @invalid_link_message)
-      |> push_navigate(to: ~p"/play")
+      |> table_closed()
     end
   end
 
@@ -1799,12 +1925,23 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
+  # The link without its scheme, so a phone shows all of it; the code at
+  # its end stands out, to be read out across a room. Copy and Share send
+  # the whole address (`data-url`).
   attr :private_id, :string, required: true
 
   defp share_link(assigns) do
+    url = TableLink.url(assigns.private_id)
+    shown = String.replace(url, ~r{\Ahttps?://}, "")
+    code = if TableCode.valid?(assigns.private_id), do: assigns.private_id, else: ""
+    assigns = assign(assigns, url: url, base: String.replace_suffix(shown, code, ""), code: code)
+
     ~H"""
     <div class="share-link-group">
-      <span id="share_link" class="share-link-url">{url(~p"/play/private/#{@private_id}")}</span>
+      <span id="share_link" class="share-link-url" data-url={@url}><span class="share-link-base">{@base}</span><span
+        :if={@code != ""}
+        class="share-link-code"
+      >{@code}</span></span>
       <button
         id="copy_button"
         type="button"
@@ -1846,6 +1983,87 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
+  # The Play a Friend tab: a new table, or a friend's by its code. While a
+  # code is typed, Join is the filled button and Create Private Game an
+  # outline (`app.css`).
+  attr :active_game, :any, required: true
+  attr :network_limit, :any, default: nil
+  attr :code_input, :string, default: ""
+  attr :code_error, :string, default: nil
+  attr :name, :map, required: true
+
+  defp friend_panel(assigns) do
+    ~H"""
+    <div id="friend-panel" class="queue-page queue-page-private">
+      <.lobby_head title="Play a Friend" hide_title info="Invite a friend" {@name} />
+      <.queue_seats
+        seats={[nil, nil, nil, nil]}
+        user_id=""
+        in_queue={false}
+        id="friend-seats"
+        seat_id="friend-seat"
+      />
+      <ActiveGame.card :if={@active_game} game={@active_game} />
+      <button
+        :if={!@active_game}
+        id="create-private-button"
+        type="button"
+        phx-click="create_private"
+        class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 green-button"
+      >
+        Create Private Game
+      </button>
+      <.code_form
+        :if={!@active_game}
+        code_input={@code_input}
+        code_error={@code_error}
+      />
+      <.network_limit :if={@network_limit} limit={@network_limit} />
+    </div>
+    """
+  end
+
+  # A friend's table by its code, on the Play a Friend tab and under a
+  # table's own seats: going to the friend's table gives up the seat here.
+  attr :code_input, :string, default: ""
+  attr :code_error, :string, default: nil
+
+  defp code_form(assigns) do
+    ~H"""
+    <form
+      id="code-form"
+      class="code-form"
+      phx-submit="join_code"
+      novalidate
+    >
+      <label for="code-input" class="code-or">or enter a friend's code</label>
+      <div class="code-row">
+        <input
+          id="code-input"
+          name="code"
+          type="text"
+          value={@code_input}
+          placeholder="4-letter code"
+          maxlength="64"
+          autocomplete="off"
+          autocapitalize="characters"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="go"
+          class="code-input"
+          phx-mounted={@code_error && JS.focus()}
+          aria-invalid={to_string(@code_error != nil)}
+          aria-describedby={@code_error && "code-error"}
+        />
+        <button type="submit" id="join-code-button" class="code-join" phx-disable-with="">
+          Join
+        </button>
+      </div>
+      <p :if={@code_error} id="code-error" class="code-error" role="alert">{@code_error}</p>
+    </form>
+    """
+  end
+
   def render(%{live_action: :private_game, table: %{}} = assigns) do
     ~H"""
     <div class="tabs-container">
@@ -1862,6 +2080,22 @@ defmodule Website45sV3Web.QueueLive do
         </p>
         <.network_limit :if={@network_limit} limit={@network_limit} />
       </div>
+    </div>
+    """
+  end
+
+  # A code that names no table: the Play a Friend tab, at that address.
+  def render(%{live_action: :private_game, private_id: nil} = assigns) do
+    ~H"""
+    <div class="tabs-container">
+      <.lobby_tabs tab="private" on_lobby />
+      <.friend_panel
+        active_game={@active_game}
+        network_limit={@network_limit}
+        code_input={@code_input}
+        code_error={@code_error}
+        name={name_assigns(assigns)}
+      />
     </div>
     """
   end
@@ -1889,14 +2123,16 @@ defmodule Website45sV3Web.QueueLive do
         />
 
         <.server_full :if={@in_queue and @server_full} />
-        <.queue_actions
-          in_queue={@in_queue}
-          active_game={@active_game}
-          join_label="Join Game"
-          leave_label="Leave"
-          seats={map_size(@queue)}
-        />
+        <ActiveGame.card :if={@active_game} game={@active_game} />
+        <div :if={!@active_game} class="queue-actions queue-actions-single">
+          <.add_bot_button seats={map_size(@queue)} />
+        </div>
         <.network_limit :if={@network_limit} limit={@network_limit} />
+        <.code_form
+          :if={!@active_game}
+          code_input={@code_input}
+          code_error={@code_error}
+        />
       </div>
     </div>
     """
@@ -1924,27 +2160,14 @@ defmodule Website45sV3Web.QueueLive do
         <.network_limit :if={@network_limit} limit={@network_limit} />
       </div>
 
-      <div :if={@tab == "private"} class="queue-page queue-page-private">
-        <.lobby_head title="Play a Friend" hide_title info="Invite a friend" {name_assigns(assigns)} />
-        <.queue_seats
-          seats={[nil, nil, nil, nil]}
-          user_id={@user_id}
-          in_queue={false}
-          id="friend-seats"
-          seat_id="friend-seat"
-        />
-        <ActiveGame.card :if={@active_game} game={@active_game} />
-        <button
-          :if={!@active_game}
-          id="create-private-button"
-          type="button"
-          phx-click="create_private"
-          class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 green-button"
-        >
-          Create Private Game
-        </button>
-        <.network_limit :if={@network_limit} limit={@network_limit} />
-      </div>
+      <.friend_panel
+        :if={@tab == "private"}
+        active_game={@active_game}
+        network_limit={@network_limit}
+        code_input={@code_input}
+        code_error={@code_error}
+        name={name_assigns(assigns)}
+      />
     </div>
     """
   end

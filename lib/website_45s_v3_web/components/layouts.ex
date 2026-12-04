@@ -25,13 +25,14 @@ defmodule Website45sV3Web.Layouts do
   def meta_description(assigns), do: assigns[:meta_description] || @default_description
 
   @doc """
-  The absolute canonical URL for the current request. Private lobby links
-  (`/play/private/<uuid>`) are per-game and canonicalise to `/play`.
+  The absolute canonical URL for the current request. Private table links
+  (`/play/KWPX`, and `/play/private/<uuid>` from before codes) are per-game
+  and canonicalise to `/play`.
   """
   def canonical_url(assigns), do: @site_url <> canonical_path(assigns[:canonical_path])
 
   defp canonical_path(nil), do: "/"
-  defp canonical_path("/play/private/" <> _id), do: "/play"
+  defp canonical_path("/play/" <> _id), do: "/play"
   defp canonical_path(path), do: path
 
   @doc """
@@ -41,7 +42,7 @@ defmodule Website45sV3Web.Layouts do
   def noindex?(assigns), do: noindex_path?(assigns[:canonical_path])
 
   defp noindex_path?("/play"), do: true
-  defp noindex_path?("/play/private/" <> _id), do: true
+  defp noindex_path?("/play/" <> _id), do: true
   # Sign-in, registration and password pages: nothing there to find by search.
   defp noindex_path?("/users/" <> _rest), do: true
   defp noindex_path?(_path), do: false

@@ -22,6 +22,7 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3Web.Presence
   alias Website45sV3Web.SiteTracking
   alias Website45sV3Web.TableHelp
+  alias Website45sV3Web.TableLink
 
   require Logger
 
@@ -68,7 +69,7 @@ defmodule Website45sV3Web.GameLive do
             {:ok, redirect(socket, to: ~p"/game/#{game}")}
 
           {_game, table_id} when is_binary(table_id) ->
-            {:ok, redirect(socket, to: ~p"/play/private/#{table_id}")}
+            {:ok, redirect(socket, to: TableLink.path(table_id))}
 
           _ ->
             Logger.info("User #{user_id} cannot join game #{game_id}, redirecting to /play")
@@ -789,10 +790,10 @@ defmodule Website45sV3Web.GameLive do
         nil
 
       Slot.draining?() ->
-        ~p"/play/private/#{id}?#{[r: Slot.rematch_token(id)]}"
+        TableLink.path(id, r: Slot.rematch_token(id))
 
       PrivateQueueManager.reopen_queue(id, socket.assigns.user_id) == :ok ->
-        ~p"/play/private/#{id}"
+        TableLink.path(id)
 
       true ->
         nil
@@ -2235,7 +2236,7 @@ defmodule Website45sV3Web.GameLive do
         class="blue-button pass-button"
         phx-hook="CopyPageLink"
         phx-update="ignore"
-        data-url={url(~p"/play/private/#{@table_id}")}
+        data-url={TableLink.url(@table_id)}
         data-track="link_copied"
       >Copy table link</button>
       <p :if={@seconds} class="game-hint">

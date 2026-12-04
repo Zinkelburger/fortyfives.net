@@ -203,7 +203,7 @@ defmodule Website45sV3Web.SlotRoutingTest do
       wait_until(fn -> length(PrivateQueueManager.queue_players(lobby)) == 2 end)
 
       {:ok, second, _html} = live(anon_conn(conn, user), path)
-      assert has_element?(second, "#leave-queue-button")
+      assert has_element?(second, ".seat-mine")
       Process.sleep(150)
 
       assert length(PrivateQueueManager.queue_players(lobby)) == 2
@@ -254,8 +254,10 @@ defmodule Website45sV3Web.SlotRoutingTest do
       lobby = Ecto.UUID.generate()
       token = Slot.handoff_token(%{user: "someone", lobby: lobby, join: true, bots: 0})
 
-      assert {:error, {:redirect, %{to: "/play"}}} =
-               live(anon_conn(conn, unique("anon_")), ~p"/play/private/#{lobby}?#{[h: token]}")
+      {:ok, view, _html} =
+        live(anon_conn(conn, unique("anon_")), ~p"/play/private/#{lobby}?#{[h: token]}")
+
+      assert render(view) =~ "That table has closed"
     end
 
     test "opens the lobby a finished game on the other slot offered", %{conn: conn} do

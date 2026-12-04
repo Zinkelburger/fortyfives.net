@@ -21,6 +21,7 @@ Usage: CHROMEDRIVER=... python python/private_table_check.py --url http://localh
 """
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -30,6 +31,9 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
+
+# A private table's page: /play/KWPX (its four-letter code).
+TABLE_PATH = re.compile(r"/play/[A-Z]{4}(?:[?#]|$)")
 
 PHONE = (390, 844)
 TIMEOUT = 15
@@ -97,10 +101,10 @@ def create_table(driver, url):
     driver.get(f"{url}/play?tab=private")
     connected(driver)
     tap(driver, "#create-private-button")
-    until(driver, lambda d: "/play/private/" in d.current_url, "the new table's page")
+    until(driver, lambda d: TABLE_PATH.search(d.current_url), "the new table's page")
     connected(driver)
-    # The link shows the site's public address; follow it on the server under test.
-    return url + urlparse(driver.find_element(By.ID, "share_link").text.strip()).path
+    # The link is the site's public address; follow it on the server under test.
+    return url + urlparse(driver.find_element(By.ID, "share_link").get_attribute("data-url")).path
 
 
 def switch_apps(driver):
@@ -136,29 +140,30 @@ def run(url: str, out: Path):
         creator, friend, third = player(), player(), player()
 
         link = create_table(creator, url)
-        until(creator, lambda d: present(d, "#leave-queue-button"), "the creator's seat")
+        until(creator, lambda d: present(d, ".seat-mine"), "the creator's seat")
         check("creator is seated on creating the table", cards(creator) == [("Anonymous", False)], str(cards(creator)))
         creator.save_screenshot(str(out / "1-created.png"))
 
         switch_apps(creator)
         friend.get(link)
         connected(friend)
-        until(friend, lambda d: cards(d) == [("Anonymous", True)], "the creator shown as away")
-        check("creator's seat is kept while they send the link", seats(friend) == "1/4", seats(friend))
+        until(friend, lambda d: any(away for _name, away in cards(d)), "the creator shown as away")
+        check("creator's seat is kept while they send the link",
+              [away for _name, away in cards(friend)].count(True) == 1, str(cards(friend)))
+        check("opening the link seats the friend", seats(friend) == "2/4" and present(friend, ".seat-mine"), seats(friend))
+        check("a friend table has no Join or Leave",
+              not present(friend, "#join-queue-button") and not present(friend, "#leave-queue-button"))
         friend.save_screenshot(str(out / "2-friend-sees-away.png"))
 
-        tap(friend, "#join-queue-button")
-        until(friend, lambda d: seats(d) == "2/4", "the friend's seat")
-
         come_back(creator)
-        until(creator, lambda d: present(d, "#leave-queue-button"), "the creator's seat after coming back")
+        until(creator, lambda d: present(d, ".seat-mine"), "the creator's seat after coming back")
         until(friend, lambda d: all(not away for _name, away in cards(d)), "the away mark to clear")
         check("creator still has the seat after coming back", seats(creator) == "2/4", seats(creator))
         creator.save_screenshot(str(out / "3-creator-back.png"))
 
         third.get(link)
         connected(third)
-        check("a player who has not joined sees Join and Add a bot", present(third, "#join-queue-button"))
+        until(third, lambda d: seats(d) == "3/4", "the third player's seat")
         tap(third, "#add-bot-button")
 
         games = {in_game(d) for d in (creator, friend, third)}
@@ -168,7 +173,7 @@ def run(url: str, out: Path):
         # Table 2: fills while its creator is away.
         creator2, friend2 = player(), player()
         link2 = create_table(creator2, url)
-        until(creator2, lambda d: present(d, "#leave-queue-button"), "the second creator's seat")
+        until(creator2, lambda d: present(d, ".seat-mine"), "the second creator's seat")
         switch_apps(creator2)
 
         friend2.get(link2)

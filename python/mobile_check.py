@@ -16,7 +16,7 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.common.exceptions import ElementClickInterceptedException, StaleElementReferenceException
 
-from tbot import get_driver, live_socket_connected
+from tbot import TABLE_PATH, get_driver, live_socket_connected
 
 SIZES = [(320, 480), (320, 568), (360, 640), (390, 844), (430, 932),
          (600, 800), (601, 800), (568, 320), (844, 390), (1400, 900)]
@@ -212,14 +212,12 @@ class MobileCheck:
             self.wait(lambda: live_socket_connected(d))
             if i == 0:
                 self.click(d, '#create-private-button')
-                self.wait(lambda: '/play/private/' in d.current_url)
+                self.wait(lambda: TABLE_PATH.search(d.current_url))
                 lobby = self.lobby = d.current_url
             # Navigation can resolve before the new view has mounted.
             time.sleep(.4)
-            # Creating the table seats its creator; everyone else joins.
-            if i > 0:
-                self.click(d, '#join-queue-button')
-            self.wait(lambda: '/game/' in d.current_url or bool(d.find_elements(By.ID, 'leave-queue-button')))
+            # Creating the table seats its creator; opening its link seats everyone else.
+            self.wait(lambda: '/game/' in d.current_url or bool(d.find_elements(By.CSS_SELECTOR, '.seat-mine')))
         for d in self.drivers:
             self.wait(lambda: '/game/' in d.current_url and self.state(d).get('phase'))
 

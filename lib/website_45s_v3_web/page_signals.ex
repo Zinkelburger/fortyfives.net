@@ -54,8 +54,8 @@ defmodule Website45sV3Web.PageSignals do
 
   @max_per_page 150
   @max_string 100
-  @watched ["/play", "/play/private/:id", "/game/:id"]
-  @lobby ["/play", "/play/private/:id"]
+  @watched ["/play", "/play/:id", "/play/private/:id", "/game/:id"]
+  @lobby ["/play", "/play/:id", "/play/private/:id"]
   @exits ~w(back forward back_forward reload link closed unknown)
 
   @doc """

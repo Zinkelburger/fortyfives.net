@@ -170,6 +170,7 @@ defmodule Website45sV3Web.Router do
       live "/privacy", PrivacyLive, :index
       live "/play", QueueLive, :new
       live "/play/private/:id", QueueLive, :private_game
+      live "/play/:id", QueueLive, :private_game
     end
 
     # separate session for “game” with its own root layout

@@ -13,6 +13,7 @@ A watcher requests / ten times a second throughout; any answer but 200 fails.
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -23,6 +24,10 @@ from playwright.sync_api import sync_playwright
 SITE = "https://fortyfives.net"
 # A seated player has the Leave button; the page has no line of text for it.
 SEATED = 'id="leave-queue-button"'
+# A private table has no Leave: the player's own seat is marked instead.
+LOBBY_SEATED = "seat-mine"
+# A private table's page: /play/KWPX (its four-letter code).
+TABLE_URL = re.compile(r".*/play/[A-Z]{4}$")
 
 failures = []
 
@@ -164,9 +169,9 @@ class Rehearsal:
         print("\n== Round 1: blue -> green, with a game on blue", flush=True)
         game = self.open(browser, "/play?tab=private")
         game.click("#create-private-button")
-        game.wait_for_url("**/play/private/**")
+        game.wait_for_url(TABLE_URL)
         self.connected(game)
-        eventually(lambda: SEATED in game.content(), "creator seated on creating the table")
+        eventually(lambda: LOBBY_SEATED in game.content(), "creator seated on creating the table")
         for n in (2, 3):
             self.add_bot(game, n)
         game.click("#add-bot-button")
@@ -182,10 +187,10 @@ class Rehearsal:
 
         lobby = self.open(browser, "/play?tab=private")
         lobby.click("#create-private-button")
-        lobby.wait_for_url("**/play/private/**")
+        lobby.wait_for_url(TABLE_URL)
         self.connected(lobby)
         lobby_path = lobby.url[len(SITE):]
-        eventually(lambda: SEATED in lobby.content(), "creator seated on creating the table")
+        eventually(lambda: LOBBY_SEATED in lobby.content(), "creator seated on creating the table")
         self.add_bot(lobby, 2)
 
         home = self.open(browser, "/")
@@ -200,7 +205,7 @@ class Rehearsal:
 
         self.lands(home, "green", "/", label="home")
         self.lands(queue, "green", "/play", SEATED, 2, label="queue")
-        self.lands(lobby, "green", lobby_path, SEATED, 2, label="lobby")
+        self.lands(lobby, "green", lobby_path, LOBBY_SEATED, 2, label="lobby")
         check(not self.reloaded(game) and self.slot(game) == "blue", "game: not reloaded, still on blue")
         game.reload()
         game.wait_for_selector("#game-container", timeout=20000)

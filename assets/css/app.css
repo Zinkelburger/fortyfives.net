@@ -3772,10 +3772,28 @@ input[type='checkbox'], input[type='radio'] {
         margin: 0 auto;
 }
 
+/* A private table's one button, "Add a bot": filled, centred, as wide as
+   its label. */
 .queue-actions.queue-actions-single {
-        display: inline-flex;
+        display: flex;
+        justify-content: center;
+}
+
+.queue-actions.queue-actions-single .bot-button-wrap,
+.queue-actions.queue-actions-single .request-bot-button {
         width: auto;
 }
+
+.queue-actions-single .request-bot-button {
+        justify-content: center;
+        padding-inline: 20px;
+        background-color: #2563eb;
+        box-shadow: none;
+        color: #fff;
+}
+
+.queue-actions-single .request-bot-button:hover { background-color: #2f6ff0; }
+.queue-actions-single .request-bot-button:active { background-color: #1d4ed8; }
 
 .queue-actions button {
         margin-bottom: 0;
@@ -4161,6 +4179,171 @@ input[type='checkbox'], input[type='radio'] {
 
 .share-link-copy.copied {
         color: #7be07b;
+}
+
+/* The private table's link: the address quiet, its code bright, to be
+   read out across a room. */
+/* On a narrow phone the address gives way, never the code. */
+#share_link:has(.share-link-code) {
+        display: flex;
+        text-overflow: clip;
+}
+
+#share_link:has(.share-link-code) {
+        font-family: inherit;
+        font-size: 1rem;
+        line-height: 1.4;
+}
+
+.share-link-base {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: #d2e8f9;
+}
+
+.share-link-code {
+        flex-shrink: 0;
+        color: #fff;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+}
+
+/* Play a Friend: a friend's table by its code, under Create Private Game,
+   as wide as the seats. Join and the field split the row like the lobby's
+   two buttons. */
+.code-form {
+        width: min(100%, 26rem);
+        margin: 0 auto;
+}
+
+.queue-actions ~ .code-form .code-or { margin-top: 28px; }
+
+.code-or {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 20px 0 14px;
+        color: #9fc3dc;
+        font-size: 1rem;
+        font-weight: 500;
+        line-height: 1;
+        white-space: nowrap;
+}
+
+.code-or::before, .code-or::after {
+        content: "";
+        flex: 1;
+        border-top: 1px solid #1d4562;
+}
+
+/* The field and Join in one bar, Join inside its right end. */
+.code-row {
+        display: flex;
+        gap: 4px;
+        padding: 4px;
+        border: 1px solid #2a4a63;
+        border-radius: 12px;
+        background: #071f31;
+        transition: border-color 120ms;
+}
+
+.code-row:focus-within { border-color: #81cbf8; }
+.code-form:has([aria-invalid="true"]) .code-row { border-color: #ff8a9a; }
+
+/* Over the site's own form fields (`input[type='text']`). */
+.code-row input.code-input {
+        flex: 1;
+        width: 100%;
+        min-width: 0;
+        min-height: 44px;
+        height: 44px;
+        margin: 0;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: #fff;
+        font: inherit;
+        font-size: 1.25rem;
+        text-align: left;
+        caret-color: #81cbf8;
+}
+
+.code-row input.code-input:not(:placeholder-shown) {
+        font-weight: 700;
+        letter-spacing: 0.25em;
+        text-transform: uppercase;
+}
+
+.code-row input.code-input::placeholder {
+        color: #7f9db1;
+        font-size: 1.125rem;
+        font-weight: 400;
+        letter-spacing: 0;
+        opacity: 1;
+}
+
+.code-row input.code-input:focus-visible { outline: none; }
+
+.code-join {
+        flex: 0 0 96px;
+        height: 44px;
+        margin: 0;
+        border: 0;
+        border-radius: 8px;
+        background: #16374e;
+        color: #9fc3dc;
+        font: inherit;
+        font-size: 1.125rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 120ms;
+}
+
+.code-join:hover { background-color: #1d4562; color: #d2e8f9; }
+
+/* A code in the field: Join is the next tap, so it is the filled button
+   and Create Private Game steps back to an outline. */
+.code-form:has(.code-input:not(:placeholder-shown)) .code-join {
+        background-color: #5e905a;
+        box-shadow: none;
+        color: #fff;
+}
+
+.code-form:has(.code-input:not(:placeholder-shown)) .code-join:hover { background-color: #52904f; }
+
+.queue-page-private:has(.code-input:not(:placeholder-shown)) #create-private-button {
+        background: transparent;
+        box-shadow: inset 0 0 0 1px #4d7491;
+        color: #d2e8f9;
+}
+
+.queue-page-private:has(.code-input:not(:placeholder-shown)) #create-private-button:hover {
+        background: rgba(129, 203, 248, 0.08);
+        box-shadow: inset 0 0 0 1px #81cbf8;
+}
+
+/* Under a table's seats, likewise "Add a bot" steps back. */
+.queue-page:has(.code-input:not(:placeholder-shown)) .queue-actions .request-bot-button,
+.queue-page:has(.code-input:not(:placeholder-shown)) .queue-actions:has(#leave-queue-button) .request-bot-button {
+        background-color: transparent;
+        box-shadow: inset 0 0 0 1px #4d7491;
+        color: #d2e8f9;
+}
+
+.code-join.phx-submit-loading,
+[data-phx-main]:not(.phx-connected) .code-join {
+        opacity: 0.6;
+        cursor: progress;
+}
+
+.code-error {
+        margin: 8px 0 0;
+        color: #ff8a9a;
+        font-size: 1rem;
+        line-height: 1.4;
+        text-align: left;
 }
 
 /* "You have a game in progress" banner on the lobby page */

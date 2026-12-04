@@ -29,6 +29,9 @@ defmodule Website45sV3.Security.RateLimiter do
   @default_bots [window_ms: 10 * 60 * 1000, max_ip: 30]
   @default_username [window_ms: 24 * 60 * 60 * 1000, max_account: 5]
   @default_seats [window_ms: 10 * 60 * 1000, max_player: 100]
+  # Wrong private-table codes a network may try (`check_table_code_miss/2`):
+  # each different code counts once, so a typo retyped costs nothing.
+  @default_table_codes [window_ms: 10 * 60 * 1000, max_network: 20]
   @default_signals [window_ms: 10 * 60 * 1000, max_visitor: 120]
   @default_page_signals [window_ms: 10 * 60 * 1000, max_visitor: 600]
   # Daily budgets. A window of a day starts at 00:00 UTC (the windows are
@@ -47,6 +50,7 @@ defmodule Website45sV3.Security.RateLimiter do
     bots: @default_bots,
     username: @default_username,
     seats: @default_seats,
+    table_codes: @default_table_codes,
     signals: @default_signals,
     page_signals: @default_page_signals,
     site_events: @default_site_events,
@@ -185,6 +189,50 @@ defmodule Website45sV3.Security.RateLimiter do
 
     hit(
       [{{:private_queue_create_network, network_key(remote_ip)}, config[:max_create_ip]}],
+      config[:window_ms]
+    )
+  end
+
+  @doc """
+  Records a private-table code from `remote_ip` that named no open table.
+  A code is all it takes to sit down at a table, and there are only
+  160,000 (`Website45sV3.Game.TableCode`), so a network gets
+  `max_network` different wrong codes a window; after that every code
+  lookup from it is refused (`table_codes_exhausted?/1`) until the window
+  ends, so guessing finds nothing. The same code twice counts once: people
+  retype their own typo.
+  """
+  def check_table_code_miss(remote_ip, code) when is_binary(code) do
+    config = limits(:table_codes)
+
+    case network_key(remote_ip) do
+      nil ->
+        {:error, :rate_limited}
+
+      network ->
+        if first_miss?(network, code, config[:window_ms]),
+          do: hit([{{:table_code_network, network}, config[:max_network]}], config[:window_ms]),
+          else: table_code_budget(remote_ip)
+    end
+  end
+
+  # Whether `network` has not tried `code` before in this window.
+  defp first_miss?(network, code, window_ms) do
+    bucket = Integer.floor_div(now_ms(), window_ms)
+    expires_at = (bucket + 1) * window_ms
+    :ets.insert_new(@table, {{{:table_code_seen, network, code}, bucket}, 1, expires_at})
+  end
+
+  defp table_code_budget(remote_ip),
+    do: if(table_codes_exhausted?(remote_ip), do: {:error, :rate_limited}, else: :ok)
+
+  @doc "Whether `remote_ip` has used up its wrong codes for this window."
+  def table_codes_exhausted?(remote_ip) do
+    config = limits(:table_codes)
+
+    exhausted?(
+      {:table_code_network, network_key(remote_ip)},
+      config[:max_network],
       config[:window_ms]
     )
   end

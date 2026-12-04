@@ -491,6 +491,8 @@ defmodule Website45sV3Web.AnalysisLiveTest do
     bot_hand(next, acc ++ [action])
   end
 
+  # "Thinking…" needs the network: without the weights there are no hints.
+  @tag weights: "team4"
   test "a tap on a seat shows its hand, and its choices when looking back", %{conn: conn} do
     setup = %Setup{variant: Variant.get!("team4"), seed: 31, dealer: 3}
     # You pass; the site bots bid after you.

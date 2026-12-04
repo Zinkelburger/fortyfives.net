@@ -353,7 +353,38 @@ defmodule Website45sV3.Game.GameControllerTest do
       refute_received {:update_state, _}
       join_presence(pid, [watcher])
 
-      assert_receive {:update_state, %{winning_bid: {15, _, :hearts}}}
+      # Only the number is said: the suit stays the bidder's until they win.
+      assert_receive {:update_state, %{winning_bid: {15, _, nil}}}
+    end
+
+    test "a bid's suit is the bidder's alone until the bidding is won" do
+      pid = start_test_game(@humans)
+      state = GameController.get_game_state(pid)
+      dealer = state.dealing_player_id
+      [first, second, third] = bidders_before_dealer(state)
+
+      bid!(pid, first, "15", :hearts)
+      bid!(pid, second, "20", :spades)
+
+      {:ok, mine} = GameController.get_player_view(pid, second)
+      assert mine.bids[second] == {20, :spades}
+      assert mine.bids[first] == {15, nil}
+      assert mine.winning_bid == {20, second, :spades}
+
+      {:ok, theirs} = GameController.get_player_view(pid, third)
+      assert theirs.bids[first] == {15, nil}
+      assert theirs.bids[second] == {20, nil}
+      assert theirs.winning_bid == {20, second, nil}
+
+      bid!(pid, third, "0", :pass)
+      bid!(pid, dealer, "0", :pass)
+
+      # Won: the winner's suit is trump and shown; the outbid suit never is.
+      {:ok, after_bids} = GameController.get_player_view(pid, third)
+      assert after_bids.winning_bid == {20, second, :spades}
+      assert after_bids.bids[second] == {20, :spades}
+      assert after_bids.bids[first] == {15, nil}
+      assert after_bids.bids[third] == {0, :pass}
     end
 
     test "strangers and abandoned players get no view" do
@@ -379,7 +410,10 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert view.hand == GameController.get_game_state(pid).hands["human_1"]
       refute Map.has_key?(view, :hands)
       refute Map.has_key?(view, :deck)
-      assert view.winning_bid == {15, state.current_player_id, :hearts}
+      # The suit is the bidder's alone while the bidding goes on.
+      bidder = state.current_player_id
+      suit = if bidder == "human_1", do: :hearts
+      assert view.winning_bid == {15, bidder, suit}
     end
   end
 

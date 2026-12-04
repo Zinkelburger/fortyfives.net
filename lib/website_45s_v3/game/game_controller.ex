@@ -321,6 +321,31 @@ defmodule Website45sV3.Game.GameController do
     :exit, _ -> {:error, :game_not_found}
   end
 
+  # Every bid names a suit, but at the table only the number is said: a
+  # player knows their own suit, and the winner's once the bidding is over
+  # (it is trump). Everyone else's stays unknown.
+  defp seen_bids(state, player_id) do
+    {_, winner, _} = state.winning_bid
+    over = bidding_over?(state)
+
+    Map.new(state.bids, fn
+      {id, {bid, suit}} when bid == 0 or id == player_id or (over and id == winner) ->
+        {id, {bid, suit}}
+
+      {id, {bid, _suit}} ->
+        {id, {bid, nil}}
+    end)
+  end
+
+  defp seen_winning_bid(%{winning_bid: {bid, winner, suit}} = state, player_id) do
+    if winner == player_id or bidding_over?(state),
+      do: {bid, winner, suit},
+      else: {bid, winner, nil}
+  end
+
+  defp bidding_over?(%{phase: :bidding, current_player_id: id}), do: id == nil
+  defp bidding_over?(_state), do: true
+
   @doc """
   Builds the per-seat view broadcast to players: only their own hand and
   legal moves, card counts for everyone, and the shared table state.
@@ -338,8 +363,8 @@ defmodule Website45sV3.Game.GameController do
       hand_counts: Map.new(state.hands, fn {id, hand} -> {id, length(hand)} end),
       legal_moves: Map.get(state.legal_moves, player_id, []),
       actions: state.actions,
-      winning_bid: state.winning_bid,
-      bids: state.bids,
+      winning_bid: seen_winning_bid(state, player_id),
+      bids: seen_bids(state, player_id),
       bagged: state.bagged,
       suit_led: state.suit_led,
       trump: state.trump,

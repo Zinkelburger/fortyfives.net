@@ -74,6 +74,7 @@ defmodule Website45sV3Web.AnalysisComponents do
   def suit_symbol(s), do: @symbols[s]
 
   def bid_label({0, _}), do: "Pass"
+  def bid_label({v, nil}), do: "#{v}"
   def bid_label({v, s}), do: "#{v} #{@symbols[s]}"
 
   def points(p) when is_float(p) do
@@ -139,10 +140,20 @@ defmodule Website45sV3Web.AnalysisComponents do
           >
             <%= case @state.phase do %>
               <% :bidding -> %>
-                <.seat_row state={@state} can_peek={@can_peek} peek={@peek} />
+                <.seat_row
+                  state={@state}
+                  can_peek={@can_peek}
+                  peek={@peek}
+                  show_suits={@reveal or @control_all or @finished}
+                />
                 <.bidding_panel {assigns} />
               <% phase when phase in [:discard, :playing] -> %>
-                <.seat_row state={@state} can_peek={@can_peek} peek={@peek} />
+                <.seat_row
+                  state={@state}
+                  can_peek={@can_peek}
+                  peek={@peek}
+                  show_suits={@reveal or @control_all or @finished}
+                />
                 <.trick_table state={@state} />
               <% _ -> %>
                 <.results state={@state} settings={@settings} live={@live} />
@@ -564,6 +575,7 @@ defmodule Website45sV3Web.AnalysisComponents do
   attr :state, :map, required: true
   attr :can_peek, :boolean, default: false
   attr :peek, :integer, default: nil
+  attr :show_suits, :boolean, default: false
 
   # The other seats in one row that holds its place for the whole hand, as
   # at the live table: left to right as they sit, each with their bid, then
@@ -580,7 +592,8 @@ defmodule Website45sV3Web.AnalysisComponents do
             seat: p,
             name: seat_name(s.variant, p),
             bidder: s.phase != :bidding and s.bidder == p,
-            status: seat_status(s, p, high),
+            status:
+              seat_status(s, p, high) |> veil_status(assigns.show_suits or p == assigns.peek),
             on_turn: p in Engine.to_act(s) and winner == nil
           }
 
@@ -628,6 +641,16 @@ defmodule Website45sV3Web.AnalysisComponents do
     <span class="seat-line"><.seat_status_line status={@seat.status} /></span>
     """
   end
+
+  # Another seat's bid shows its number only (see `veil/1`).
+  defp veil_status(status, true), do: status
+
+  defp veil_status(status, false),
+    do:
+      Enum.map(status, fn
+        {:bid, v, _suit, high} -> {:bid, v, nil, high}
+        part -> part
+      end)
 
   defp trick_winner(%{phase: :playing, trick: [], last_trick: {_, winner}}), do: winner
   defp trick_winner(_), do: nil
@@ -1514,6 +1537,53 @@ defmodule Website45sV3Web.AnalysisComponents do
     Map.new(nums)
   end
 
+  ## Bid suits: at the table only the number is said. You know your own
+  ## suit, and the winner's once the bidding is over (it is trump); the
+  ## others' show with every hand shown, moving for every seat, or once the
+  ## game is over.
+
+  defp veil(a) do
+    %{
+      show: a.reveal or a.control_all or a.finished,
+      won: winning_bids(a.tree, Tree.root(), Engine.new(a.setup), %{}, MapSet.new())
+    }
+  end
+
+  # The moves of the tree that won their bidding.
+  defp winning_bids(tree, id, state, bids, acc) do
+    Enum.reduce(Tree.children(tree, id), acc, fn kid, acc ->
+      action = Tree.action(tree, kid)
+      {:ok, next} = Engine.apply_action(state, action)
+
+      bids =
+        case action do
+          {:bid, seat, _} -> Map.put(bids, seat, kid)
+          :next_hand -> %{}
+          _ -> bids
+        end
+
+      acc =
+        if state.phase == :bidding and next.phase != :bidding,
+          do: MapSet.put(acc, bids[next.bidder]),
+          else: acc
+
+      winning_bids(tree, kid, next, bids, acc)
+    end)
+  end
+
+  defp veiled({:bid, seat, {value, _suit}} = action, id, veil) when seat != 0 and value > 0 do
+    if veil.show or MapSet.member?(veil.won, id), do: action, else: {:bid, seat, {value, nil}}
+  end
+
+  defp veiled(action, _id, _veil), do: action
+
+  defp cell_label(%{hidden: true} = m, _veil), do: m.label
+
+  defp cell_label(%{action: {:bid, _, _} = a} = m, veil),
+    do: action_label(veiled(a, m.id, veil), nil)
+
+  defp cell_label(m, _veil), do: m.label
+
   ## The move list: the game as played in one column per seat, one row for
   ## the bids, one for the keeps and one per trick, a block per hand. Under a
   ## row, what was played instead of its moves: the variations, inline, and
@@ -1522,7 +1592,9 @@ defmodule Website45sV3Web.AnalysisComponents do
   defp move_list(assigns) do
     v = assigns.setup.variant
     hands = group_moves(assigns.setup, assigns.tree, assigns.main, assigns.judgments)
-    assigns = assign(assigns, hands: hands, v: v, seats: Enum.to_list(0..(v.n - 1)))
+
+    assigns =
+      assign(assigns, hands: hands, v: v, seats: Enum.to_list(0..(v.n - 1)), veil: veil(assigns))
 
     ~H"""
     <section class="rail-sec rail-moves" aria-label="Moves">
@@ -1554,12 +1626,12 @@ defmodule Website45sV3Web.AnalysisComponents do
                     data-node={m.id}
                     phx-click="node"
                     phx-value-id={m.id}
-                    aria-label={"#{seat_name(@v, m.seat)}: #{m.label}"}
+                    aria-label={"#{seat_name(@v, m.seat)}: #{cell_label(m, @veil)}"}
                   >
                     <%= if m.hidden do %>
                       <span class="move-count">{m.label}</span>
                     <% else %>
-                      <.act action={m.action} trump={m.trump} />
+                      <.act action={veiled(m.action, m.id, @veil)} trump={m.trump} />
                     <% end %>
                     <span
                       :if={@judgments[m.id] && glyph(@judgments[m.id].class)}
@@ -1582,7 +1654,7 @@ defmodule Website45sV3Web.AnalysisComponents do
                   </p>
                   <div :if={b.lines != []} class="move-lines">
                     <div :for={items <- b.lines} class="move-line">
-                      <.inline_moves items={items} here={@here} judgments={@judgments} />
+                      <.inline_moves items={items} here={@here} judgments={@judgments} veil={@veil} />
                     </div>
                   </div>
                 </td>
@@ -1599,6 +1671,7 @@ defmodule Website45sV3Web.AnalysisComponents do
   attr :items, :list, required: true
   attr :here, :integer, required: true
   attr :judgments, :map, required: true
+  attr :veil, :map, required: true
 
   # A variation in a line of text: trick numbers, a seat letter before each
   # move, and its own variations in brackets.
@@ -1607,7 +1680,12 @@ defmodule Website45sV3Web.AnalysisComponents do
     <%= for item <- @items do %>
       <%= case item do %>
         <% {:vars, items} -> %>
-          <span class="move-paren"><.inline_moves items={items} here={@here} judgments={@judgments} /></span>
+          <span class="move-paren"><.inline_moves
+            items={items}
+            here={@here}
+            judgments={@judgments}
+            veil={@veil}
+          /></span>
         <% m -> %>
           <span :if={m.index} class="move-index">{m.index}</span>
           <button
@@ -1627,7 +1705,10 @@ defmodule Website45sV3Web.AnalysisComponents do
               <% m.hidden -> %>
                 <span class="move-seat">{m.tag}</span><span class="move-count">{m.label}</span>
               <% true -> %>
-                <span class="move-seat">{m.tag}</span><.act action={m.action} trump={m.trump} />
+                <span class="move-seat">{m.tag}</span><.act
+                  action={veiled(m.action, m.id, @veil)}
+                  trump={m.trump}
+                />
             <% end %>
             <span
               :if={@judgments[m.id] && glyph(@judgments[m.id].class)}
@@ -1811,7 +1892,7 @@ defmodule Website45sV3Web.AnalysisComponents do
         %{id: id, action: action, hidden: hidden, selected: id == next}
       end
 
-    assigns = assign(assigns, items: items)
+    assigns = assign(assigns, items: items, veil: veil(assigns))
 
     ~H"""
     <div :if={length(@items) > 1} class="move-fork" role="group" aria-label="Lines from here">
@@ -1832,7 +1913,7 @@ defmodule Website45sV3Web.AnalysisComponents do
             )}
           <% true -> %>
             <span class="move-seat">{seat_tag(@setup.variant, elem(f.action, 1))}</span><.act
-              action={f.action}
+              action={veiled(f.action, f.id, @veil)}
               trump={@state.trump}
             />
         <% end %>

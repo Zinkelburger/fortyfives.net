@@ -515,6 +515,25 @@ defmodule Website45sV3Web.AnalysisLiveTest do
     refute render(view) =~ "Thinking…"
   end
 
+  test "another seat's bid shows its number only, until every hand is shown", %{conn: conn} do
+    # You pass, Left bids 15 ♥, Partner outbids it: Left's suit is never said.
+    actions = [{:bid, 0, {0, nil}}, {:bid, 1, {15, 0}}, {:bid, 2, {20, 3}}]
+    {:ok, view, _} = live(conn, game_url("team4", actions))
+    render_click(view, "nav", %{"to" => "start"})
+    render_click(view, "nav", %{"to" => "forward"})
+    render_click(view, "nav", %{"to" => "forward"})
+
+    chip = view |> element("#seat-chip-1") |> render()
+    assert chip =~ "15"
+    refute chip =~ "♥"
+    refute view |> element(~s(#move-list [aria-label="Left: 15 ♥"])) |> has_element?()
+    assert view |> element(~s(#move-list [aria-label="Left: 15"])) |> has_element?()
+
+    render_click(view, "toggle", %{"what" => "reveal"})
+    assert view |> element("#seat-chip-1") |> render() =~ "♥"
+    assert view |> element(~s(#move-list [aria-label="Left: 15 ♥"])) |> has_element?()
+  end
+
   test "in Play the seats are not for tapping", %{conn: conn} do
     {:ok, view, _} = live(conn, game_url("team4", [], %Settings{mode: :play}))
     refute has_element?(view, "button#seat-chip-1")

@@ -29,6 +29,19 @@ defmodule Website45sV3.Game.ActiveGames do
     GenServer.call(__MODULE__, {:register_game, game_pid, game_name, human_ids})
   end
 
+  @doc """
+  Registers the human players of `game_name` only if none of them is seated
+  in another game: the check and the record are one step, so two games
+  taking the same person at the same moment cannot both have them. A record
+  that points at `game_name`, or at `replacing` (the game a private table's
+  next game takes over from), is not another game. Returns `:ok`, or
+  `{:error, {:already_in_game, user_ids}}` and records nothing.
+  """
+  def claim(game_pid, game_name, player_ids, replacing \\ nil) do
+    human_ids = Enum.reject(player_ids, &String.starts_with?(&1, "bot_"))
+    GenServer.call(__MODULE__, {:claim, game_pid, game_name, human_ids, replacing})
+  end
+
   @doc "Returns the game the user is currently seated in, or `nil`."
   def find_game(user_id) do
     case :ets.lookup(@table, user_id) do
@@ -61,6 +74,13 @@ defmodule Website45sV3.Game.ActiveGames do
     ref = Process.monitor(game_pid)
     :ets.insert(@table, Enum.map(player_ids, &{&1, game_name}))
     {:reply, :ok, put_in(state.games[ref], {game_name, player_ids})}
+  end
+
+  def handle_call({:claim, game_pid, game_name, player_ids, replacing}, from, state) do
+    case Enum.filter(player_ids, &(find_game(&1) not in [nil, game_name, replacing])) do
+      [] -> handle_call({:register_game, game_pid, game_name, player_ids}, from, state)
+      busy -> {:reply, {:error, {:already_in_game, busy}}, state}
+    end
   end
 
   def handle_call({:remove_player, user_id, game_name}, _from, state) do

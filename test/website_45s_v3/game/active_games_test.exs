@@ -89,4 +89,51 @@ defmodule Website45sV3.Game.ActiveGamesTest do
     wait_until(fn -> ActiveGames.find_game(sentinel) == nil end)
     assert ActiveGames.find_game(user) == new_game
   end
+
+  describe "claim/4" do
+    test "records the players when none is in another game" do
+      game = unique("ag_game_")
+      [a, b] = [unique("ag_user_"), unique("ag_user_")]
+
+      assert :ok = ActiveGames.claim(fake_game_process(), game, [a, b, "bot_x"])
+      assert ActiveGames.find_game(a) == game
+      assert ActiveGames.find_game(b) == game
+    end
+
+    test "records nobody when one is seated in another game" do
+      [first, second] = [unique("ag_game_"), unique("ag_game_")]
+      [busy, free] = [unique("ag_user_"), unique("ag_user_")]
+      :ok = ActiveGames.register_game(fake_game_process(), first, [busy])
+
+      assert {:error, {:already_in_game, [^busy]}} =
+               ActiveGames.claim(fake_game_process(), second, [free, busy])
+
+      assert ActiveGames.find_game(busy) == first
+      assert ActiveGames.find_game(free) == nil
+    end
+
+    test "a record of this game, or of the game it replaces, is no other game" do
+      [old, new] = [unique("ag_game_"), unique("ag_game_")]
+      user = unique("ag_user_")
+      pid = fake_game_process()
+      :ok = ActiveGames.register_game(pid, old, [user])
+
+      assert :ok = ActiveGames.claim(pid, old, [user])
+      assert :ok = ActiveGames.claim(fake_game_process(), new, [user], old)
+      assert ActiveGames.find_game(user) == new
+    end
+
+    test "of two games claiming one person at once, only one gets them" do
+      user = unique("ag_user_")
+      games = for _ <- 1..20, do: {unique("ag_game_"), fake_game_process()}
+
+      results =
+        games
+        |> Task.async_stream(fn {game, pid} -> ActiveGames.claim(pid, game, [user]) end)
+        |> Enum.map(fn {:ok, result} -> result end)
+
+      assert Enum.count(results, &(&1 == :ok)) == 1
+      assert ActiveGames.find_game(user) in Enum.map(games, &elem(&1, 0))
+    end
+  end
 end

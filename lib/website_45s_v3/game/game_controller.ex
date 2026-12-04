@@ -134,13 +134,17 @@ defmodule Website45sV3.Game.GameController do
     GameSupervisor.start_game(game_name, player_tuples, opts)
   end
 
-  def start_link({game_name, player_tuples}) do
-    GenServer.start_link(__MODULE__, {game_name, player_tuples})
+  # `opts`: `replacing:`, the game a private table's next game takes over
+  # from (see `ActiveGames.claim/4`).
+  def start_link({game_name, player_tuples}), do: start_link({game_name, player_tuples, []})
+
+  def start_link({_game_name, _player_tuples, _opts} = arg) do
+    GenServer.start_link(__MODULE__, arg)
   end
 
-  def child_spec({game_name, _player_tuples} = arg) do
+  def child_spec(arg) do
     %{
-      id: {__MODULE__, game_name},
+      id: {__MODULE__, elem(arg, 0)},
       start: {__MODULE__, :start_link, [arg]},
       restart: :temporary
     }
@@ -505,7 +509,9 @@ defmodule Website45sV3.Game.GameController do
   ## Server callbacks
 
   @impl true
-  def init({game_name, player_tuples}) do
+  def init({game_name, player_tuples}), do: init({game_name, player_tuples, []})
+
+  def init({game_name, player_tuples, opts}) do
     player_ids = Enum.map(player_tuples, fn {_name, id} -> id end)
     player_map = Map.new(player_tuples, fn {name, id} -> {id, name} end)
 
@@ -517,79 +523,88 @@ defmodule Website45sV3.Game.GameController do
         {:stop, {:already_registered, game_name}}
 
       true ->
-        # A supervisor shutdown (deploy, restart) must still reach
-        # terminate/2, so the game's log is written instead of lost.
-        Process.flag(:trap_exit, true)
-
-        state =
-          player_ids
-          |> setup_game(player_map, Enum.random(player_ids))
-          |> Map.merge(%{
-            team_scores: %{team1: 0, team2: 0},
-            team_1_history: [],
-            team_2_history: [],
-            # :team1 | :team2 once the game is decided (see score_hand/1).
-            winning_team: nil,
-            # The lobby a private table's players are offered for another
-            # game (see Matchmaking.start_game/2); nil for public games.
-            rematch_id: nil,
-            # Games each team has won at this table, this one included once
-            # it is decided. A private table carries it into its next game.
-            tally: %{team1: 0, team2: 0},
-            # Set once the players have been moved to the table's next game.
-            continued: false,
-            # The lobby id a private table's link opens.
-            table_id: nil,
-            # The next game's seat order, as this game's seats (0-3): its
-            # players change partners by trading places in it.
-            next_order: [0, 1, 2, 3],
-            # The players at a finished private table who have tapped Next
-            # game (`everyone_ready?/1`), and the last change of partners,
-            # which every player sees: who made it, when, and a count.
-            ready: MapSet.new(),
-            partners_changed: nil,
-            # When the lone player last asked for a new deal (`redeal/2`).
-            redealt_at: nil,
-            # The lone players who handed their seat to a bot to watch it
-            # (`watch/2`): a reload or reconnect leaves the bot playing.
-            watching: MapSet.new(),
-            # Newcomers from the table's link whose page is on its way
-            # (`sit/4`): their seat is not open meanwhile.
-            arriving: MapSet.new(),
-            # "public" until a private lobby's start message says otherwise;
-            # `lobby` is that lobby's tag (PrivateQueueManager.lobby_tag/1).
-            queue: "public",
-            lobby: nil,
-            game_name: game_name,
-            # Humans whose page has connected to this table at least once,
-            # and whether the others have had their time to (`:no_show_check`).
-            seen_players: MapSet.new(),
-            no_show_checked: false,
-            # Set while the game is paused (see `pause/2`).
-            pause: nil,
-            # The trick and score screens waiting to move on: [{ref, message}]
-            # (see `schedule_transition/2`).
-            transitions: []
-          })
-          |> Map.merge(GameEvents.init())
-          |> State.new()
-          |> log_deal()
-
-        Phoenix.PubSub.subscribe(Website45sV3.PubSub, game_name)
-        Phoenix.PubSub.subscribe(Website45sV3.PubSub, Slot.topic())
         # Register before any player is redirected, so the lobby can always
         # answer "which game is this user in?". Cleaned up by ActiveGames'
-        # monitor when this process exits.
-        ActiveGames.register_game(self(), game_name, player_ids)
-        Process.send_after(self(), :no_show_check, timing(:no_show_check))
-
-        state
-        |> schedule_termination_timer(timing(:game_max_lifetime))
-        |> ensure_timers()
-        |> reconcile_all_bot_controlled_timer()
-        |> reconcile_unattended_timer()
-        |> then(&{:ok, &1})
+        # monitor when this process exits. A player seated in another game
+        # since the queue or lobby looked (a friend's table, from its link)
+        # keeps that game: this one does not start, and the queue or lobby
+        # drops them on its retry.
+        case ActiveGames.claim(self(), game_name, player_ids, opts[:replacing]) do
+          :ok -> start(game_name, player_ids, player_map)
+          {:error, reason} -> {:stop, reason}
+        end
     end
+  end
+
+  defp start(game_name, player_ids, player_map) do
+    # A supervisor shutdown (deploy, restart) must still reach
+    # terminate/2, so the game's log is written instead of lost.
+    Process.flag(:trap_exit, true)
+
+    state =
+      player_ids
+      |> setup_game(player_map, Enum.random(player_ids))
+      |> Map.merge(%{
+        team_scores: %{team1: 0, team2: 0},
+        team_1_history: [],
+        team_2_history: [],
+        # :team1 | :team2 once the game is decided (see score_hand/1).
+        winning_team: nil,
+        # The lobby a private table's players are offered for another
+        # game (see Matchmaking.start_game/2); nil for public games.
+        rematch_id: nil,
+        # Games each team has won at this table, this one included once
+        # it is decided. A private table carries it into its next game.
+        tally: %{team1: 0, team2: 0},
+        # Set once the players have been moved to the table's next game.
+        continued: false,
+        # The lobby id a private table's link opens.
+        table_id: nil,
+        # The next game's seat order, as this game's seats (0-3): its
+        # players change partners by trading places in it.
+        next_order: [0, 1, 2, 3],
+        # The players at a finished private table who have tapped Next
+        # game (`everyone_ready?/1`), and the last change of partners,
+        # which every player sees: who made it, when, and a count.
+        ready: MapSet.new(),
+        partners_changed: nil,
+        # When the lone player last asked for a new deal (`redeal/2`).
+        redealt_at: nil,
+        # The lone players who handed their seat to a bot to watch it
+        # (`watch/2`): a reload or reconnect leaves the bot playing.
+        watching: MapSet.new(),
+        # Newcomers from the table's link whose page is on its way
+        # (`sit/4`): their seat is not open meanwhile.
+        arriving: MapSet.new(),
+        # "public" until a private lobby's start message says otherwise;
+        # `lobby` is that lobby's tag (PrivateQueueManager.lobby_tag/1).
+        queue: "public",
+        lobby: nil,
+        game_name: game_name,
+        # Humans whose page has connected to this table at least once,
+        # and whether the others have had their time to (`:no_show_check`).
+        seen_players: MapSet.new(),
+        no_show_checked: false,
+        # Set while the game is paused (see `pause/2`).
+        pause: nil,
+        # The trick and score screens waiting to move on: [{ref, message}]
+        # (see `schedule_transition/2`).
+        transitions: []
+      })
+      |> Map.merge(GameEvents.init())
+      |> State.new()
+      |> log_deal()
+
+    Phoenix.PubSub.subscribe(Website45sV3.PubSub, game_name)
+    Phoenix.PubSub.subscribe(Website45sV3.PubSub, Slot.topic())
+    Process.send_after(self(), :no_show_check, timing(:no_show_check))
+
+    state
+    |> schedule_termination_timer(timing(:game_max_lifetime))
+    |> ensure_timers()
+    |> reconcile_all_bot_controlled_timer()
+    |> reconcile_unattended_timer()
+    |> then(&{:ok, &1})
   end
 
   # The fields of `State` that every new hand starts over. `player_ids` keeps
@@ -1252,6 +1267,12 @@ defmodule Website45sV3.Game.GameController do
           ActiveGames.seated_count() >= GameSupervisor.max_players() ->
         {:reply, {:error, :server_full}, state}
 
+      # The seat record is claimed in one step with the check that the
+      # newcomer is in no other game: a queue or lobby dealing them in at
+      # this moment cannot have them too.
+      ActiveGames.claim(self(), state.game_name, [user_id]) != :ok ->
+        {:reply, {:error, :already_in_game}, state}
+
       true ->
         {:reply, {:ok, state.game_name}, sit(state, seat, name, user_id)}
     end
@@ -1358,7 +1379,6 @@ defmodule Website45sV3.Game.GameController do
         |> Map.put(:tally, %{team1: 0, team2: 0})
       end
 
-    ActiveGames.register_game(self(), state.game_name, [user_id])
     Process.send_after(self(), {:arrival_check, user_id}, timing(:no_show_check))
 
     state =
@@ -2168,7 +2188,7 @@ defmodule Website45sV3.Game.GameController do
            queue: "private",
            lobby: state.lobby,
            table: %{id: state.table_id, tally: next_tally(state, occupants), away: away},
-           replacing: true
+           replacing: state.game_name
          ) do
       :ok ->
         # Players not moved to the next game hear that this one is over
@@ -2190,7 +2210,13 @@ defmodule Website45sV3.Game.GameController do
 
         # A next game that started and was then stopped took its players'
         # seat records with it: the ones still seated here get theirs back.
-        here = for {_name, id} <- players, seated?(state, id), do: id
+        # Not one seated in another game since.
+        here =
+          for {_name, id} <- players,
+              seated?(state, id),
+              ActiveGames.find_game(id) in [nil, state.game_name],
+              do: id
+
         if here != [], do: ActiveGames.register_game(self(), state.game_name, here)
 
         # The table stays as it was; its players are told their tap did

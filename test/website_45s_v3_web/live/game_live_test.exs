@@ -41,6 +41,15 @@ defmodule Website45sV3Web.GameLiveTest do
     {game_name, pid}
   end
 
+  # A user is seated in one game at a time: the next `start_game/1` for
+  # them waits for this one to be gone.
+  defp stop_game(pid, user_id) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+    wait_until(fn -> ActiveGames.find_game(user_id) == nil end)
+  end
+
   defp wait_until(fun, tries \\ 200) do
     cond do
       fun.() ->
@@ -1067,6 +1076,7 @@ defmodule Website45sV3Web.GameLiveTest do
       refute has_element?(view, "#swap-partners")
 
       # A private table still playing.
+      stop_game(pid, user)
       {game_name, pid} = start_game(user)
       send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{}})
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
@@ -1193,6 +1203,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert has_element?(view, ~s(#game-dialog #copy-table-link[data-url="#{link}"]))
 
       # Not at a public game.
+      stop_game(pid, user)
       {game_name, _pid} = start_game(user)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       view |> element("#open-scores") |> render_click()
@@ -1220,11 +1231,9 @@ defmodule Website45sV3Web.GameLiveTest do
 
       # The table has moved on and the old game is gone; the redirect to the
       # next one has not reached this page yet.
-      {next, _next_pid} = start_game(user)
-      ref = Process.monitor(pid)
-      Process.exit(pid, :kill)
-      assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+      stop_game(pid, user)
       wait_until(fn -> Registry.lookup(Website45sV3.Registry, game_name) == [] end)
+      {next, _next_pid} = start_game(user)
 
       render_click(view, "next_game")
       assert {path, flash} = assert_redirect(view)

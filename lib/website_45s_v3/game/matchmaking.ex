@@ -65,8 +65,9 @@ defmodule Website45sV3.Game.Matchmaking do
   from. `queue:` names the queue in the log line. `table:` is what the game
   is told about its table: the `id` its link opens and, for a table's next
   game, what the game before it hands over (see `GameController`).
-  `replacing: true` marks that next game, which the game cap lets through
-  (see `GameSupervisor`). `retry: true` marks a start tried again after the
+  `replacing:` names the game that next game takes over from: the game cap
+  lets it through (see `GameSupervisor`), and its players' seat records may
+  point there (see `ActiveGames.claim/4`). `retry: true` marks a start tried again after the
   game cap refused it, so the refusal is not logged as a warning again. The
   first refusal sends each player's `user:<id>` topic `:server_full`.
   """
@@ -108,6 +109,15 @@ defmodule Website45sV3.Game.Matchmaking do
       {:error, :draining} ->
         Logger.debug("Game #{game_name} not started: the slot is draining")
         {:error, :draining}
+
+      # Retried like a full server; the retry drops the busy players.
+      {:error, {:already_in_game, ids}} ->
+        Logger.info(
+          "Game #{game_name} not started: seated in another game: " <>
+            Enum.map_join(ids, ", ", &QueueHolders.short_id/1)
+        )
+
+        {:error, :already_in_game}
 
       {:error, reason} ->
         Logger.error("Failed to start game #{game_name}: #{inspect(reason)}")

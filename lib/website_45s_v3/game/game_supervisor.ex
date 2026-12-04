@@ -36,7 +36,7 @@ defmodule Website45sV3.Game.GameSupervisor do
     DynamicSupervisor.init(strategy: :one_for_one)
   end
 
-  # `replacing: true` is a private table's next game: the game that starts
+  # `replacing:` (the game it takes over from) is a private table's next game: the game that starts
   # it stops as soon as it has, so nothing grows and the caps do not apply.
   # A slot being replaced (`Website45sV3.Slot.drain/0`) starts no game at
   # all: a queue's retry or a lobby filling just then waits for the slot to
@@ -52,7 +52,8 @@ defmodule Website45sV3.Game.GameSupervisor do
       true ->
         DynamicSupervisor.start_child(
           __MODULE__,
-          {Website45sV3.Game.GameController, {game_name, player_tuples}}
+          {Website45sV3.Game.GameController,
+           {game_name, player_tuples, Keyword.take(opts, [:replacing])}}
         )
     end
   end

@@ -31,6 +31,33 @@ defmodule Website45sV3.Game.MatchmakingTest do
     end
   end
 
+  describe "start_game/2 with a player seated in another game" do
+    # The queue or lobby looked and found them free, then they sat down at
+    # a friend's table before the game started.
+    test "starts no game, sends nobody, and keeps their seat where it is" do
+      players = for n <- 1..4, do: {"P#{n}", "mm_user_#{System.unique_integer([:positive])}"}
+      [{_name, busy}, {_name2, free} | _rest] = players
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{free}")
+      other = fake_game(busy)
+
+      log =
+        capture_log(fn -> assert {:error, :already_in_game} = Matchmaking.start_game(players) end)
+
+      refute log =~ "[error]"
+      refute_receive {:redirect, _}, 100
+      assert ActiveGames.find_game(busy) == other
+      assert ActiveGames.find_game(free) == nil
+    end
+  end
+
+  defp fake_game(user_id) do
+    game = "mm_other_#{System.unique_integer([:positive])}"
+    pid = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    :ok = ActiveGames.register_game(pid, game, [user_id])
+    game
+  end
+
   describe "start_game/2 for a private table" do
     # The lobby, or the table's previous game, is the caller: a new game
     # that fails to take its table must not take the caller down with it.

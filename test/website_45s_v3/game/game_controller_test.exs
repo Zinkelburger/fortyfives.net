@@ -1956,7 +1956,9 @@ defmodule Website45sV3.Game.GameControllerTest do
       finish_game(pid, %{team1: 1, team2: 0})
       join_presence(pid, [starter])
 
-      # They sat down at another table without this one hearing them leave.
+      # They sat down at another table without this one hearing them leave
+      # (their page here, on a slot being replaced, gave up their record).
+      ActiveGames.remove_player(moved, GameController.get_game_state(pid).game_name)
       [_ | others] = unique_players()
       other = start_test_game([{"Moved", moved} | others])
       other_name = GameController.get_game_state(other).game_name

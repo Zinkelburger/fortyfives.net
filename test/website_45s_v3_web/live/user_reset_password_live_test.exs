@@ -24,6 +24,18 @@ defmodule Website45sV3Web.UserResetPasswordLiveTest do
       assert html =~ "Reset Password"
     end
 
+    # The token would go on as the Referer of everything the page loads.
+    test "sends no Referer from the page; the form without a token still does", %{
+      conn: conn,
+      token: token
+    } do
+      conn = get(conn, ~p"/users/reset_password/#{token}")
+      assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
+
+      conn = get(build_conn(), ~p"/users/reset_password")
+      refute get_resp_header(conn, "referrer-policy") == ["no-referrer"]
+    end
+
     test "does not render reset password with invalid token", %{conn: conn} do
       {:error, {:redirect, to}} = live(conn, ~p"/users/reset_password/invalid")
 

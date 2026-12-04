@@ -21,6 +21,7 @@ defmodule Website45sV3Web.Router do
     }
 
     plug :put_content_security_policy
+    plug :no_referrer_from_token_pages
     # Loads `current_user` and the anonymous player id in one pass.
     plug :fetch_current_user
     plug Website45sV3Web.VisitorId
@@ -57,6 +58,17 @@ defmodule Website45sV3Web.Router do
   # name changes with its contents.
   scope "/analysis", Website45sV3Web do
     get "/weights/:file", AnalysisWeightsController, :show
+  end
+
+  # A page opened from an account email's link has its token in the address:
+  # the browser would send it on as the Referer of everything the page
+  # loads, into nginx's error log among other places.
+  @token_page ~r{^/users/(settings/confirm_email|confirm|reset_password)/[^/]+}
+
+  defp no_referrer_from_token_pages(conn, _opts) do
+    if conn.request_path =~ @token_page,
+      do: put_resp_header(conn, "referrer-policy", "no-referrer"),
+      else: conn
   end
 
   defp put_content_security_policy(conn, _opts) do

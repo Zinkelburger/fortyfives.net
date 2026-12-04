@@ -236,11 +236,14 @@ cmd_tag() {
 # --- deploy --------------------------------------------------------------
 
 site_check() { # <slot> [--direct]: one line per check, "FAIL" in front of a bad one; returns 1 if any failed.
-  # Without --direct each request carries X-FF-Slot, which nginx follows.
-  local slot=$1 p code got body bad=0 hdr=()
-  [ "${2:-}" = --direct ] || hdr=(-H "X-FF-Slot: $slot")
+  # Without --direct the requests go through nginx on the host with
+  # X-FF-Slot (slots.sh probe): nginx follows that header only from
+  # 127.0.0.1, so a slot that is not live yet cannot be reached from here.
+  # --direct asks the public site, as a visitor does.
+  [ "${2:-}" = --direct ] || { slots probe "$1"; return; }
+  local slot=$1 p code got body bad=0
   for p in /healthz /healthz/auth / /play /analysis; do
-    code=$(curl -s -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' --max-time 10 "${hdr[@]}" "$site$p" || true)
+    code=$(curl -s -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' --max-time 10 "$site$p" || true)
     got=$(tr -d '\r' < "$tmp/headers" | awk 'tolower($1) == "x-ff-slot:" {print $2}')
     body=$(head -c 300 "$tmp/body")
     if [ "$code" != 200 ] || [ "$got" != "$slot" ] ||
@@ -319,6 +322,17 @@ cmd_deploy() {
   l=$(live) || die "could not read the live slot on the host"
   slot=${l% *}; cur=${l#* }; idle=$(other "$slot")
   state=$(record "$v" 'if [ -e $R/retired ]; then echo retired; elif [ -e $R/activated ]; then echo activated; elif [ -e $R/started ]; then echo started; else echo none; fi')
+
+  # Cut off between the switch and writing `activated` (a dropped ssh): the
+  # host already serves vX from the slot it was started in, with the image
+  # before it draining or stopped. Record the switch and carry on.
+  if [ "$state" = started ] && [ "$cur" = "$new" ] &&
+    [ "$(record "$v" 'cat $R/previous-image')" != "$new" ]; then
+    echo "$v is live on $slot, but the switch was not recorded; recording it now"
+    [ $dry = 0 ] || { echo "dry run: stopping before any change"; slots state; return; }
+    record "$v" 'date -u +%Y-%m-%dT%H:%M:%SZ > $R/activated; chmod 600 $R/activated'
+    state=activated
+  fi
 
   if [ "$state" = retired ] || [ "$state" = activated ]; then
     [ "$cur" = "$new" ] || die "$v was deployed before and prod has since moved to another image (${cur#*@sha256:}). Tag a new version."
@@ -400,7 +414,7 @@ EOF
   echo "$checks"
 
   say "Switching"
-  slots switch || die "the switch did not finish (reason above). 'release.sh status' shows where prod is; 'release.sh deploy $v' tries again."
+  slots switch "$new" || die "the switch did not finish (reason above). 'release.sh status' shows where prod is; 'release.sh deploy $v' tries again."
   record "$v" 'date -u +%Y-%m-%dT%H:%M:%SZ > $R/activated; chmod 600 $R/activated'
   finish_deploy "$v" "$new" "$idle" "$wait_min"
 }
@@ -410,7 +424,11 @@ finish_deploy() { # <version> <image> <live slot> <wait minutes>: checks, waits 
   say "Checking the site"
   checks=$(site_check "$slot" --direct) || rc=$?
   echo "$checks"
-  [ $rc = 0 ] || echo "WARNING: prod is on $v, but the checks marked FAIL did not pass. To go back: release.sh rollback $v"
+  if [ $rc != 0 ] && [ "$(record "$v" 'test -e $R/retired && echo yes || true')" != yes ]; then
+    # The old slot is the way back: keep it running.
+    die "prod is on $v, but the checks marked FAIL did not pass, so the old slot keeps running. To go back at once: release.sh rollback $v. If the failure was passing (a network blip), 'release.sh deploy $v' checks again and then retires the old slot."
+  fi
+  [ $rc = 0 ] || echo "WARNING: the checks marked FAIL did not pass. To go back: release.sh rollback $v"
 
   if [ "$(record "$v" 'test -e $R/retired && echo yes || true')" != yes ]; then
     say "Waiting for the old slot's games (up to $wait_min minutes)"
@@ -511,14 +529,14 @@ cmd_rollback() {
     die "prod runs ${cur#*@sha256:}, which is neither $v's image nor the one before it. Look at 'release.sh status'."
   elif [ "$(draining_of "$st")" = "$old" ] && [ "$(running_image_of "$st" "$old")" = "$prev" ]; then
     say "Switching back to $old, which still runs the image before $v"
-    slots switch || die "the switch back did not finish (reason above)"
+    slots switch "$prev" || die "the switch back did not finish (reason above)"
     slot=$old
   else
     [ "$(draining_of "$st")" = - ] || die "$(draining_of "$st") is draining another image; wait for it ('release.sh status') first"
     say "Starting the image before $v in $old"
     slots start "$prev" || die "it did not come up (reason above); prod is unchanged on $slot"
     site_check "$old" || { slots retire >/dev/null || true; die "the old image fails the checks above; stopped it again, prod is unchanged on $slot"; }
-    slots switch || die "the switch back did not finish (reason above)"
+    slots switch "$prev" || die "the switch back did not finish (reason above)"
     slot=$old
   fi
   record "$v" 'test -e $R/rolled-back || { date -u +%Y-%m-%dT%H:%M:%SZ > $R/rolled-back; chmod 600 $R/rolled-back; }'
@@ -547,7 +565,7 @@ cmd_restart() { # the live image again, in the other slot
     say "Starting the live image in $(other "$slot")"
     slots start "$cur" || die "it did not come up (reason above); prod is unchanged on $slot"
     site_check "$(other "$slot")" || { slots retire >/dev/null || true; die "it fails the checks above; stopped it again, prod is unchanged on $slot"; }
-    slots switch || die "the switch did not finish (reason above)"
+    slots switch "$cur" || die "the switch did not finish (reason above)"
   else
     echo "$(draining_of "$st") is still draining from an earlier restart or deploy"
   fi

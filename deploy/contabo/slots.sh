@@ -6,19 +6,28 @@
 #   slots.sh state               live and draining slot, image and games of each
 #   slots.sh live                "<live slot> <its image>"
 #   slots.sh start IMAGE         run IMAGE in the idle slot; wait until it answers
-#                                and nginx reaches it
-#   slots.sh switch              nginx sends new visitors to the other running slot;
+#                                and nginx reaches it. Refuses if the idle slot
+#                                already runs another image (someone else's deploy)
+#   slots.sh probe SLOT [PATH..] GET each path through nginx with X-FF-Slot: SLOT,
+#                                one line per path, "FAIL" in front of a bad one
+#   slots.sh switch [IMAGE]      nginx sends new visitors to the other running slot;
 #                                the old one drains (its games go on, its other
-#                                pages reload onto the new slot)
+#                                pages reload onto the new slot). With IMAGE, only
+#                                if the other slot runs that image
 #   slots.sh wait MINUTES        until the draining slot has no games (exit 3 if not)
 #   slots.sh retire [--force]    stop the draining slot (or an idle running one);
-#                                refuses while it has games unless --force
+#                                a draining slot must answer that it has no games,
+#                                unless --force
 #   slots.sh take-compose FILE   install FILE as docker-compose.yml, keeping the
 #                                current images and scales of the slots and db_backup
 #   slots.sh rpc SLOT EXPR       run Elixir in a slot
 #
 # The live slot is the default in nginx/slot/live.conf; a slot is idle when
 # it is not running (scale 0). Environment: COMPOSE (default "docker compose").
+#
+# Commands that change anything take .slots.lock first, so two deploys (two
+# terminals, an agent and a person) cannot interleave their steps on the host;
+# the second one waits up to 10 minutes, then gives up without changing anything.
 set -euo pipefail
 
 COMPOSE=${COMPOSE:-docker compose}
@@ -54,14 +63,49 @@ set_key() { # <service> <key> <value> [file]: rewrites one line in place
 
 running() { [ -n "$(compose ps -q --status running "web-$1" 2>/dev/null)" ]; }
 
+running_image() { # <slot>: the image the slot's container was created from
+  local id
+  id=$(compose ps -q "web-$1" 2>/dev/null | head -1)
+  [ -n "$id" ] || return 0
+  docker inspect --format '{{.Config.Image}}' "$id" 2>/dev/null || podman inspect --format '{{.Config.Image}}' "$id" 2>/dev/null || true
+}
+
+lock() {
+  exec 8> .slots.lock
+  flock -w 600 8 || die "another slots.sh command has held .slots.lock for 10 minutes; nothing was changed"
+}
+
 rpc() { compose exec -T "web-$1" bin/website_45s_v3 rpc "$2"; }
 
 answers() { [ "$(compose exec -T "web-$1" wget -qO- http://127.0.0.1:4000/healthz 2>/dev/null)" = ok ]; }
 
+# X-FF-Slot is followed only on requests from 127.0.0.1 (site.conf), so
+# these run curl inside the nginx container.
 through_nginx() { # <slot>: nginx reaches that slot's container (X-FF-Slot picks it)
   compose exec -T nginx curl -sk -o /dev/null -D - --max-time 5 \
     --resolve fortyfives.net:443:127.0.0.1 -H "X-FF-Slot: $1" https://fortyfives.net/healthz 2>/dev/null |
     tr -d '\r' | grep -qix "x-ff-slot: $1"
+}
+
+cmd_probe() { # <slot> [path...]: release.sh's checks of a slot before it goes live
+  local slot=${1:?slot} p raw code got body bad=0
+  shift
+  [ $# -gt 0 ] || set -- /healthz /healthz/auth / /play /analysis
+  for p in "$@"; do
+    raw=$(compose exec -T nginx curl -sk -i --max-time 10 --resolve fortyfives.net:443:127.0.0.1 \
+      -H "X-FF-Slot: $slot" "https://fortyfives.net$p" 2>/dev/null | tr -d '\r' || true)
+    code=$(sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' <<<"$raw")
+    got=$(sed '/^$/q' <<<"$raw" | awk 'tolower($1) == "x-ff-slot:" {print $2}')
+    body=$(sed '1,/^$/d' <<<"$raw" | head -c 300)
+    if [ "$code" != 200 ] || [ "$got" != "$slot" ] ||
+      { [ "$p" = /healthz ] && [ "$body" != ok ]; } ||
+      { [ "$p" = /healthz/auth ] && ! grep -q '"status":"ok"' <<<"$body"; }; then
+      echo "FAIL $p ${code:-no answer} from ${got:-no slot}${body:+: ${body:0:120}}"; bad=1
+    else
+      echo "$p 200 from $slot"
+    fi
+  done
+  return $bad
 }
 
 slot_status() { # "<games> <queued> <live|draining>", empty if the slot does not answer
@@ -75,9 +119,9 @@ write_map() { # <live> [draining]: rewrites live.conf and reloads nginx
   before=$(cat "$map")
   {
     echo "# Written by deploy/contabo/slots.sh. A browser that a draining slot"
-    echo "# served stays there (ff_slot cookie); X-FF-Slot picks a slot."
+    echo "# served stays there (ff_slot cookie); X-FF-Slot from the host picks a slot."
     echo "# live=$1 draining=${2:--}"
-    echo 'map "$http_x_ff_slot:$cookie_ff_slot" $ff_upstream {'
+    echo 'map "$ff_slot_header:$cookie_ff_slot" $ff_upstream {'
     echo "    default web-$1;"
     echo '    "~^blue:" web-blue;'
     echo '    "~^green:" web-green;'
@@ -121,6 +165,11 @@ cmd_start() {
   l=$(live); idle=$(other "$l")
   [ "$(draining)" != "$idle" ] || die "$idle is still draining; 'slots.sh wait' and 'slots.sh retire' first"
   running "$l" || die "the live slot $l is not running"
+  # Another deploy's candidate, waiting for its switch: replacing it would
+  # put this image live under that deploy's name.
+  if running "$idle" && [ "$(running_image "$idle")" != "$image" ]; then
+    die "$idle already runs $(running_image "$idle") (another deploy in progress?); 'slots.sh retire' it first if it is a leftover"
+  fi
   cp -p "$file" "$file.before-start"
   set_key "web-$idle" image "$image"
   set_key "web-$idle" scale 1
@@ -158,9 +207,13 @@ fail_start() { # <slot> <reason>: stops the slot and puts the compose file back
 }
 
 cmd_switch() {
-  local l new s
+  local want=${1:-} l new s
   l=$(live); new=$(other "$l")
   running "$new" && answers "$new" || die "$new is not running and answering; nothing switched"
+  if [ -n "$want" ]; then
+    [ "$(get_key "web-$new" image)" = "$want" ] && [ "$(running_image "$new")" = "$want" ] ||
+      die "$new runs $(running_image "$new"), not $want; nothing switched"
+  fi
   # A rollback flips back to a slot that was draining.
   s=$(rpc "$new" 'IO.write(Website45sV3.Slot.undrain())') || die "$new did not answer rpc; nothing switched"
   if running "$l"; then
@@ -207,16 +260,18 @@ cmd_retire() {
   [ "${1:-}" != --force ] || force=1
   l=$(live); d=$(draining)
   [ -n "$d" ] || d=$(other "$l")
-  if running "$d"; then
+  # A draining slot had visitors: stop it only once it says it has no games
+  # left. One that does not answer may still be holding tables.
+  if running "$d" && [ $force = 0 ] && [ -n "$(draining)" ]; then
     s=$(slot_status "$d")
-    if [ -n "$s" ] && [ "${s%% *}" != 0 ] && [ $force = 0 ]; then
-      die "$d still has ${s%% *} game(s); 'slots.sh wait', or retire --force to end them"
-    fi
+    [ -n "$s" ] || die "$d did not say how many games it has; nothing stopped. 'slots.sh retire --force' stops it anyway"
+    [ "${s%% *}" = 0 ] || die "$d still has ${s%% *} game(s); 'slots.sh wait', or retire --force to end them"
   fi
   [ -z "$(draining)" ] || write_map "$l"
   set_key "web-$d" scale 0
   compose stop "web-$d" >/dev/null 2>&1 || true
   compose rm -f "web-$d" >/dev/null 2>&1 || true
+  ! running "$d" || die "$d is still running after 'docker compose stop'; nginx no longer sends anyone to it"
   echo "$d stopped; $l serves everyone"
   img=$(get_key "web-$l" image)
   if [ "$(get_key db_backup image)" != "$img" ]; then
@@ -244,11 +299,12 @@ cmd_take_compose() { # <file>: the repo's compose file, with the host's images a
 case ${1:-} in
   state) cmd_state ;;
   live) l=$(live); echo "$l $(get_key "web-$l" image)" ;;
-  start) shift; cmd_start "$@" ;;
-  switch) cmd_switch ;;
+  start) shift; lock; cmd_start "$@" ;;
+  probe) shift; cmd_probe "$@" ;;
+  switch) shift; lock; cmd_switch "$@" ;;
   wait) shift; cmd_wait "$@" ;;
-  retire) shift; cmd_retire "$@" ;;
-  take-compose) shift; cmd_take_compose "$@" ;;
+  retire) shift; lock; cmd_retire "$@" ;;
+  take-compose) shift; lock; cmd_take_compose "$@" ;;
   rpc) shift; rpc "$@" ;;
-  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,/^set /p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

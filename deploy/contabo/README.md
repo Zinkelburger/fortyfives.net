@@ -124,8 +124,9 @@ How it works:
 - `nginx/slot/live.conf` (written by `slots.sh`) maps each request to an
   upstream: the live slot by default; the draining slot for a browser whose
   `ff_slot` cookie names it; any slot for a request with an `X-FF-Slot`
-  header (the deploy's checks use that to try the new slot before the
-  switch). The app sets the cookie on every page it serves, and a draining
+  header sent from inside the nginx container (the deploy's checks use that
+  to try the new slot before the switch; `site.conf` ignores the header from
+  any other address, so visitors cannot reach a slot that is not live). The app sets the cookie on every page it serves, and a draining
   slot sets it only for players seated in one of its games
   (`Website45sV3Web.SlotRouting`).
 - At the switch `slots.sh` reloads nginx and calls `Website45sV3.Slot.drain/0`
@@ -137,12 +138,24 @@ How it works:
 
 `release.sh deploy` in order: back up the database, start vX in the idle
 slot, check `/healthz`, `/healthz/auth`, `/`, `/play` and `/analysis` on it
-through nginx (`X-FF-Slot`), switch, check again without the header, wait up
+through nginx on the host (`slots.sh probe`, with `X-FF-Slot`), switch (only
+if the new slot runs vX's image), check again through the public site, wait up
 to `--wait` minutes (default 60) for the old slot's games, stop the old slot,
 copy the compose file and slot map back, write the notes.
 
 - **If the new slot fails to start or fails a check before the switch**, it
   is stopped again and prod is unchanged.
+- **If a check fails after the switch**, the old slot keeps running and
+  `deploy` exits non-zero: `rollback vX` goes back at once, `deploy vX` again
+  checks once more and carries on if it passes.
+- **The old slot is stopped only once it answers that it has no games.** If
+  it does not answer, `retire` refuses; `slots.sh retire --force` stops it
+  anyway. `retire` also fails if the container is still running afterwards.
+- **One deploy at a time.** `slots.sh` commands that change anything take
+  `.slots.lock` on the host, `start` refuses to replace a candidate another
+  deploy started in the idle slot, and `switch` checks the image it switches to.
+  A `deploy` cut off right after the switch (before `activated` was written)
+  records the switch on the next run and carries on.
 - **Migrations** run when the new slot starts, while the old one still uses
   the database. `deploy` lists the migrations vX adds and stops unless
   `--migrations-ok` says they are safe for the old version: new tables and
@@ -221,9 +234,10 @@ that touches the deploy or the slot code. Run it before changing
 ```sh
 slots.sh state              # live=green draining=-, image and games of each slot
 slots.sh start IMAGE        # IMAGE in the idle slot; waits for /healthz, then for nginx to reach it
-slots.sh switch             # nginx to the other running slot; the old one drains
+slots.sh probe green        # GET /healthz, /, /play... through nginx with X-FF-Slot: green
+slots.sh switch [IMAGE]     # nginx to the other running slot (if it runs IMAGE); the old one drains
 slots.sh wait 60            # until the draining slot has no games
-slots.sh retire             # stop it (--force: even with games)
+slots.sh retire             # stop it once it says it has no games (--force: even with games, or silent)
 ```
 
 Take a backup first:
@@ -254,7 +268,10 @@ ssh twic-vps 'cd /home/fortyfives && docker compose exec -T web-$(sed -n "s/^# l
 Since v2.0.1.29 every container logs to the host's journald (persistent, in
 `/var/log/journal`), tagged with its container name. The logs survive
 deploys and container recreation; before that, each deploy wiped them.
-`docker logs` still shows the current container's lines. For older runs:
+`docker logs` still shows the current container's lines. Requests that carry
+a secret are logged without it: nginx's `ff` format drops query strings and
+the token in account-email links (also from the Referer), and the app does
+not log those links at all (`Endpoint.log_level/1`). For older runs:
 
 ```sh
 ssh twic-vps 'journalctl -t fortyfives-web-blue-1 -t fortyfives-web-green-1 --utc --since "2026-11-10 06:00" --until "2026-11-10 07:00" --no-pager'
@@ -430,17 +447,23 @@ compose file does. To pick up security fixes:
 3. Create the volumes: `docker volume create fortyfives_app_data`, and the
    same for `fortyfives_sqlite_backups` and `fortyfives_db_data`.
 4. Restore the database: copy the latest `fortyfives-*.db` backup into
-   `fortyfives_app_data` as `fortyfives.db`, owned by the image's `app` user
-   (`docker run --rm --entrypoint id IMAGE app`; uid 100, gid 101 today).
-   Copy the analysis weights into the same volume as `analysis/`
-   (see [Analysis weights](#analysis-weights)).
-5. Certificates: copy `/etc/letsencrypt` from the old host, or get a new one
+   `fortyfives_app_data` as `fortyfives.db`. Copy the analysis weights into
+   the same volume as `analysis/` (see [Analysis weights](#analysis-weights)).
+   Then give the volume's directory to the image's `app` user, not just the
+   file: SQLite creates `fortyfives.db-wal` and `-shm` next to the database
+   and cannot open it for writing without them:
+   `docker run --rm -v fortyfives_app_data:/data --user root --entrypoint sh IMAGE -c 'chown -R app:app /data'`.
+5. Point Cloudflare's DNS at the new IP (keep it proxied). Let's Encrypt's
+   HTTP-01 challenge asks for `http://fortyfives.net/.well-known/...`, which
+   must reach the new host, so this comes before the certificate.
+6. Certificates: copy `/etc/letsencrypt` from the old host, or get a new one
    before nginx can start (it needs the files):
    `docker run --rm -p 80:80 -v /etc/letsencrypt:/etc/letsencrypt certbot/certbot certonly --standalone -d fortyfives.net -d www.fortyfives.net`.
-   Renewals then use the webroot.
-6. `docker compose up -d`, point Cloudflare's DNS at the new IP, and check
-   `curl https://fortyfives.net/healthz` (expect `ok`) and `/healthz/auth`.
-7. `deploy/contabo/host/apply.sh <ssh-host>` for auditing, alerts, the
+   Renewals then use the webroot. Until nginx starts, visitors get
+   Cloudflare's error page.
+7. `docker compose up -d` and check `curl https://fortyfives.net/healthz`
+   (expect `ok`) and `/healthz/auth`.
+8. `deploy/contabo/host/apply.sh <ssh-host>` for auditing, alerts, the
    firewall and SSH hardening (see [Auditing and alerts](#auditing-and-alerts)),
    then `deploy/contabo/check-drift.sh`. Update `ORIGIN` in
    `.github/workflows/uptime.yml` when the IP changes.
@@ -455,8 +478,9 @@ it session replays, which the app stores gzipped and keeps 60 days).
 repository at `~/Backups/fortyfives.net/restic` on the machine it runs on,
 after `PRAGMA integrity_check`. restic stores each piece of data once, so a
 weekly snapshot only adds what changed rather than another full copy. It
-keeps one snapshot per week for a year and one per month for five years, so
-replays outlive production's 60 days. The repository has no password (the
+keeps one snapshot per week and one per month for a year, so replays outlive
+production's 60 days by a year. No longer: `/privacy` promises that backups,
+and the deleted accounts in them, are gone within a year. The repository has no password (the
 laptop disk is encrypted). Log: `~/Backups/fortyfives.net/pull.log`.
 
 Restore the newest snapshot:

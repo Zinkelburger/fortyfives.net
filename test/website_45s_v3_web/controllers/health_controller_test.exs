@@ -14,10 +14,21 @@ defmodule Website45sV3Web.HealthControllerTest do
     assert get_resp_header(conn, "content-security-policy") == []
   end
 
-  test "the healthcheck is left out of the request log; everything else is logged" do
+  test "the healthcheck and account-email links are left out of the request log; everything else is logged" do
     assert Website45sV3Web.Endpoint.log_level(%Plug.Conn{path_info: ["healthz"]}) == false
     assert Website45sV3Web.Endpoint.log_level(%Plug.Conn{path_info: ["healthz", "auth"]}) == :info
     assert Website45sV3Web.Endpoint.log_level(%Plug.Conn{path_info: []}) == :info
+
+    for path <- [
+          ["users", "reset_password", "tok"],
+          ["users", "confirm", "tok"],
+          ["users", "settings", "confirm_email", "tok"]
+        ] do
+      assert Website45sV3Web.Endpoint.log_level(%Plug.Conn{path_info: path}) == false
+    end
+
+    assert Website45sV3Web.Endpoint.log_level(%Plug.Conn{path_info: ["users", "confirm"]}) ==
+             :info
   end
 
   describe "GET /healthz/auth" do

@@ -35,8 +35,11 @@ from tbot import get_driver
 TURNSTILE_FORMS = ["/users/log_in", "/users/register", "/users/reset_password"]
 BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) fortyfives-live-check"
 LIVE_CHECK_TOKEN = os.getenv("LIVE_CHECK_TOKEN", "")
+# The token gets past Cloudflare's bot checks for the whole zone, so it goes
+# to the production site only: with any other --url it is not sent (main).
+TOKEN_HOST = "fortyfives.net"
 # Only for requests to the site itself; never sent to Google.
-SITE_HEADERS = {"X-Live-Check": LIVE_CHECK_TOKEN} if LIVE_CHECK_TOKEN else {}
+SITE_HEADERS = {}
 
 
 def check_healthz(base):
@@ -136,6 +139,13 @@ def main():
     parser.add_argument("--skip-browser", action="store_true")
     args = parser.parse_args()
     base = args.url.rstrip("/")
+    parsed = urlparse(base)
+    if LIVE_CHECK_TOKEN:
+        if parsed.scheme == "https" and parsed.hostname == TOKEN_HOST and parsed.port is None:
+            SITE_HEADERS["X-Live-Check"] = LIVE_CHECK_TOKEN
+        else:
+            print(f"LIVE_CHECK_TOKEN is not sent to {parsed.hostname}; only to https://{TOKEN_HOST}",
+                  flush=True)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
 
@@ -157,7 +167,7 @@ def main():
         driver = get_driver()
         if SITE_HEADERS:
             # Sent with every request the page makes; it loads only this site
-            # and challenges.cloudflare.com.
+            # and challenges.cloudflare.com (Cloudflare, which checks it).
             driver.execute_cdp_cmd("Network.enable", {})
             driver.execute_cdp_cmd("Network.setExtraHTTPHeaders", {"headers": SITE_HEADERS})
         try:

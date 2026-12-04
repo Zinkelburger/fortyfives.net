@@ -82,8 +82,19 @@ class Rehearsal:
         return p.stdout
 
     def slot_by_header(self, slot):
+        """X-FF-Slot is followed only from the host (inside nginx), as
+        slots.sh and release.sh send it."""
+        p = subprocess.run(["bash", "slots.sh", "probe", slot, "/healthz"], cwd=self.dir, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return p.returncode == 0
+
+    def public_header_slot(self, slot):
+        """The slot a visitor's request that names `slot` in X-FF-Slot lands on."""
         headers = self.curl("/healthz", "-H", f"X-FF-Slot: {slot}").lower()
-        return f"x-ff-slot: {slot}" in headers
+        for line in headers.splitlines():
+            if line.startswith("x-ff-slot:"):
+                return line.split(":", 1)[1].strip()
+        return None
 
     def watch(self):
         self.watching = True
@@ -200,8 +211,13 @@ class Rehearsal:
 
         self.slots("start", self.image_b)
         check(self.slot_by_header("green"), "X-FF-Slot: green reaches the new slot before the switch")
+        check(self.public_header_slot("green") == "blue", "a visitor's X-FF-Slot: green is ignored")
+        out = self.slots("start", self.image_a, ok_codes=(1,))
+        check("already runs" in out, "start refuses to replace a candidate running another image")
+        out = self.slots("switch", self.image_a, ok_codes=(1,))
+        check("nothing switched" in out, "switch refuses when the other slot runs another image")
         check(self.slot(home) == "blue", "visitors still go to blue before the switch")
-        self.slots("switch")
+        self.slots("switch", self.image_b)
 
         self.lands(home, "green", "/", label="home")
         self.lands(queue, "green", "/play", SEATED, 2, label="queue")

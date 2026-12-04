@@ -61,8 +61,17 @@ defmodule Website45sV3Web.Endpoint do
   The level a request is logged at (`Plug.Telemetry`'s `:log` option);
   `false` logs nothing. The container healthcheck asks for `/healthz` every
   30 seconds, which would otherwise be most of the log.
+
+  The links in account emails carry their token in the path, and anyone
+  holding a log line could use it to reset a password or confirm an email:
+  those requests are not logged at all. The journal is copied off the host
+  daily (scripts/pull-prod-logs.sh). nginx leaves them out as well
+  (deploy/contabo/nginx/conf.d/site.conf, `log_format ff`).
   """
   def log_level(%Plug.Conn{path_info: ["healthz"]}), do: false
+  def log_level(%Plug.Conn{path_info: ["users", "reset_password", _]}), do: false
+  def log_level(%Plug.Conn{path_info: ["users", "confirm", _]}), do: false
+  def log_level(%Plug.Conn{path_info: ["users", "settings", "confirm_email", _]}), do: false
   def log_level(_conn), do: :info
 
   # Which blue/green copy answered (see Website45sV3.Slot); the deploy

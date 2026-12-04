@@ -41,23 +41,20 @@ defmodule Website45sV3.Analysis.Equivalent do
 
       same_kind
       |> Enum.sort_by(&strength(&1, trump), :desc)
-      |> Enum.chunk_while(
-        [],
-        fn c, acc ->
-          case acc do
-            [] ->
-              {:cont, [c]}
-
-            [prev | _] ->
-              if Enum.any?(between, &strictly_between?(&1, c, prev, trump)),
-                do: {:cont, Enum.reverse(acc), [c]},
-                else: {:cont, [c | acc]}
-          end
-        end,
-        fn acc -> {:cont, Enum.reverse(acc), []} end
-      )
+      |> Enum.chunk_while([], &chunk(&1, &2, between, trump), fn acc ->
+        {:cont, Enum.reverse(acc), []}
+      end)
     end)
     |> Enum.filter(&match?([_, _ | _], &1))
+  end
+
+  # A run of cards breaks where an unseen card ranks between two of them.
+  defp chunk(c, [], _between, _trump), do: {:cont, [c]}
+
+  defp chunk(c, [prev | _] = acc, between, trump) do
+    if Enum.any?(between, &strictly_between?(&1, c, prev, trump)),
+      do: {:cont, Enum.reverse(acc), [c]},
+      else: {:cont, [c | acc]}
   end
 
   # A trump with or without the right to renege, or a plain suit.

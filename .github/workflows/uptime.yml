@@ -5,6 +5,11 @@ name: Uptime check
 # A failed run emails whoever last edited this schedule. GitHub pauses
 # scheduled workflows after 60 days without repository activity.
 #
+# Each run also pings healthchecks.io (secret HEALTHCHECKS_PING_URL, the
+# check's https://hc-ping.com/<uuid> URL): "up" after a passing run, "/fail"
+# after a failing one. healthchecks.io emails when a ping is late, so a
+# schedule GitHub skips for hours is caught too, not only a failed run.
+#
 # The requests go straight to the server, not through Cloudflare, which
 # challenges GitHub's runners (see live-check.yml). That still covers the
 # host, nginx, the app, the database and the certificate nginx serves.
@@ -46,3 +51,14 @@ jobs:
           cert=$(echo | openssl s_client -connect "$ORIGIN:443" -servername "$SITE" 2>/dev/null)
           echo "$cert" | openssl x509 -noout -enddate
           echo "$cert" | openssl x509 -noout -checkend $((14 * 86400))
+
+      - name: Tell healthchecks.io
+        if: always()
+        env:
+          PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          [ -n "$PING_URL" ] || { echo "HEALTHCHECKS_PING_URL not set"; exit 0; }
+          suffix=""
+          [ "$OUTCOME" = success ] || suffix=/fail
+          curl -fsS -m 10 --retry 3 -o /dev/null "$PING_URL$suffix" || true

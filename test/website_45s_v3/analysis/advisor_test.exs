@@ -77,6 +77,24 @@ defmodule Website45sV3.Analysis.AdvisorTest do
     end
   end
 
+  @tag weights: "team4"
+  test "equivalent cards share the best value, and playing any of them is best" do
+    # 25 clubs made with 5C JC AH 10C 10S in hand, to lead.
+    alias Website45sV3.Analysis.Codec
+    {:ok, setup, _, actions} = Codec.decode("AgABBggTKbwCAAAAAAACCAsAAQECBAMNADY")
+    {:ok, state} = Engine.replay(setup, actions)
+    options = Advisor.options(state, 0)
+    top = for %{action: {:play, 0, c}, points: p} <- options, c in [30, 36, 0], do: p
+
+    assert length(top) == 3 and length(Enum.uniq(top)) == 1
+    assert hd(options).points == hd(top)
+    # The bot still plays the card its network picked.
+    assert hd(options).action == {:play, 0, 30}
+    assert %{class: :best, loss: +0.0} = Advisor.judge(options, {:play, 0, 36})
+    assert %{class: c} = Advisor.judge(options, {:play, 0, 48})
+    assert c != :best
+  end
+
   test "no plan without a decision or a network" do
     {:ok, state} = Engine.replay(%Setup{variant: Variant.get!("team4"), seed: 7, dealer: 3}, [])
     # Seat 1 is not to bid yet.

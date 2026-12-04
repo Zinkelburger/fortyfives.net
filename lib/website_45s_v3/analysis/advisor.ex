@@ -17,6 +17,7 @@ defmodule Website45sV3.Analysis.Advisor do
   """
   alias Website45sV3.Analysis.CtPolicy
   alias Website45sV3.Analysis.Engine
+  alias Website45sV3.Analysis.Equivalent
   alias Website45sV3.Analysis.Heuristic
   alias Website45sV3.Analysis.Net
   alias Website45sV3.Analysis.TeamPolicy
@@ -27,8 +28,11 @@ defmodule Website45sV3.Analysis.Advisor do
   @typedoc "An action with its value in points."
   @type option :: %{action: Engine.action(), points: float()}
 
-  @typedoc "The network inputs for every legal choice of one seat (see `Net.values/2`)."
-  @type plan :: %{variant: String.t(), groups: [map()]}
+  @typedoc """
+  The network inputs for every legal choice of one seat (see `Net.values/2`),
+  and the groups of equivalent cards for a play (see `Equivalent`).
+  """
+  @type plan :: %{variant: String.t(), groups: [map()], same: [[Engine.action()]]}
 
   @doc "Whether a trained network exists for the variant."
   def available?(variant), do: policy(variant) != nil
@@ -56,7 +60,11 @@ defmodule Website45sV3.Analysis.Advisor do
   def plan(%Engine{} = state, seat) do
     with policy when policy != nil <- policy(state.variant),
          decision when decision != nil <- Engine.decision(state, seat) do
-      %{variant: state.variant.id, groups: groups(state, policy, seat, decision)}
+      %{
+        variant: state.variant.id,
+        groups: groups(state, policy, seat, decision),
+        same: same(state, seat, decision)
+      }
     else
       _ -> nil
     end
@@ -96,6 +104,17 @@ defmodule Website45sV3.Analysis.Advisor do
     keyed(plan, &{:play, seat, &1})
   end
 
+  # Equivalent plays, judged from what the seat can see.
+  defp same(state, seat, {:play, legal}) do
+    out =
+      Enum.map(state.hist, &elem(&1, 1)) ++ state.hands[seat] ++ Map.get(state.discards, seat, [])
+
+    for group <- Equivalent.groups(legal, out, state.trump),
+        do: Enum.map(group, &{:play, seat, &1})
+  end
+
+  defp same(_state, _seat, _decision), do: []
+
   # Keys each candidate by its action, dropping those `to_action` returns nil
   # for, and groups left with no candidate.
   defp keyed(plan, to_action) do
@@ -117,7 +136,7 @@ defmodule Website45sV3.Analysis.Advisor do
   numbers per group), best first; `:error` when they do not fit the plan.
   """
   @spec options_from(plan(), term()) :: {:ok, [option()]} | :error
-  def options_from(%{groups: groups}, values)
+  def options_from(%{groups: groups} = plan, values)
       when is_list(values) and length(values) == length(groups) do
     groups
     |> Enum.zip(values)
@@ -132,7 +151,7 @@ defmodule Website45sV3.Analysis.Advisor do
     end)
     |> case do
       :error -> :error
-      valued -> {:ok, valued |> Enum.reverse() |> Enum.concat() |> ranked()}
+      valued -> {:ok, valued |> Enum.reverse() |> Enum.concat() |> ranked(plan)}
     end
   end
 
@@ -146,14 +165,28 @@ defmodule Website45sV3.Analysis.Advisor do
   def options(%Engine{} = state, seat) do
     case plan(state, seat) do
       nil -> []
-      plan -> state.variant |> policy() |> Net.values(plan.groups) |> ranked()
+      plan -> state.variant |> policy() |> Net.values(plan.groups) |> ranked(plan)
     end
   end
 
-  defp ranked(valued) do
+  # Best first. Equivalent cards all take the best value among them; the
+  # network's own value breaks the tie, so a bot still plays its own pick.
+  defp ranked(valued, plan) do
+    best =
+      for group <- Map.get(plan, :same, []),
+          q = valued |> Enum.filter(&(elem(&1, 0) in group)) |> Enum.map(&elem(&1, 1)),
+          q != [],
+          top = Enum.max(q),
+          action <- group,
+          into: %{},
+          do: {action, top}
+
     valued
-    |> Enum.map(fn {action, q} -> %{action: action, points: q * @scale} end)
-    |> Enum.sort_by(& &1.points, :desc)
+    |> Enum.map(fn {action, q} ->
+      {%{action: action, points: Map.get(best, action, q) * @scale}, q}
+    end)
+    |> Enum.sort_by(fn {o, q} -> {o.points, q} end, :desc)
+    |> Enum.map(&elem(&1, 0))
   end
 
   # The partnership network reads team totals.
@@ -202,7 +235,8 @@ defmodule Website45sV3.Analysis.Advisor do
 
     if chosen do
       loss = max(best.points - chosen.points, 0.0)
-      %{best: best, chosen: chosen, loss: loss, class: class(loss, chosen == best)}
+      best? = chosen == best or chosen.points >= best.points
+      %{best: best, chosen: chosen, loss: loss, class: class(loss, best?)}
     end
   end
 

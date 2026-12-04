@@ -74,6 +74,7 @@ defmodule Website45sV3Web.AnalysisLive do
        evals: %{},
        eval_seq: 0,
        weights_url: nil,
+       values_url: nil,
        finished: false,
        link_cut: false,
        form: default_form()
@@ -140,7 +141,8 @@ defmodule Website45sV3Web.AnalysisLive do
       judged: MapSet.new(),
       options: nil,
       options_key: nil,
-      weights_url: Advisor.weights_path(setup.variant)
+      weights_url: Advisor.weights_path(setup.variant),
+      values_url: Advisor.values_path(setup.variant)
     )
   end
 
@@ -519,7 +521,8 @@ defmodule Website45sV3Web.AnalysisLive do
     |> assign(eval_seq: id, evals: evals)
     |> push_event("analysis:eval", %{
       id: id,
-      weights: a.weights_url,
+      # The bots play with their own nets; hints and the review show the board's values.
+      weights: if(match?({:bot, _, _, _}, purpose), do: a.weights_url, else: a.values_url),
       plans: Enum.map(plans, &Advisor.query/1)
     })
   end

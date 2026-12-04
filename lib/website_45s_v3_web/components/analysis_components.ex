@@ -123,7 +123,14 @@ defmodule Website45sV3Web.AnalysisComponents do
       phx-hook="AnalysisKeys"
       data-switch-lines={to_string(@switch_lines)}
     >
-      <div id="analysis-net" phx-hook="AnalysisNet" data-weights={@weights_url} hidden></div>
+      <div
+        id="analysis-net"
+        phx-hook="AnalysisNet"
+        data-weights={@weights_url}
+        data-values={@values_url}
+        hidden
+      >
+      </div>
       <div
         id="game-container"
         class="game game-live board-game"

@@ -7,9 +7,15 @@ defmodule Website45sV3.Analysis.Net do
   `policy/1` loads `<weights_dir>/<variant>.bin` on first use and keeps it in
   `:persistent_term`; it returns nil when the variant has no weights, so callers
   can fall back to `Website45sV3.Analysis.Heuristic`.
+
+  A variant may also have `<variant>_values.bin`: the same nets trained on
+  measured values for every option (Frank-45s-Opus `build/distill`), which the
+  board shows as its hints and review, while the bots play with `<variant>.bin`.
+  Both load by name here: "team4" or "team4_values".
   """
 
   @variants ~w(team4 ct2 ct3 ct4 ct5 ct6)
+  @names @variants ++ Enum.map(@variants, &(&1 <> "_values"))
   @ct_magic 0x43543435
 
   @type net :: %{
@@ -27,13 +33,13 @@ defmodule Website45sV3.Analysis.Net do
           nets: %{atom() => net()}
         }
 
-  @doc ~s[The weights for a variant ("team4", "ct2".."ct6"), loaded once; nil if absent.]
+  @doc ~s[The weights for a variant ("team4", "ct2".."ct6", or one of those with "_values"), loaded once; nil if absent.]
   @spec policy(String.t()) :: policy() | nil
-  def policy(variant) when variant in @variants do
-    key = {__MODULE__, variant}
+  def policy(name) when name in @names do
+    key = {__MODULE__, name}
 
     case :persistent_term.get(key, :unloaded) do
-      :unloaded -> :global.trans({key, self()}, fn -> load_once(key, variant) end, [node()])
+      :unloaded -> :global.trans({key, self()}, fn -> load_once(key, name) end, [node()])
       p -> p
     end
   end
@@ -53,8 +59,9 @@ defmodule Website45sV3.Analysis.Net do
     end
   end
 
-  defp load_variant(variant) do
-    path = Path.join(weights_dir(), variant <> ".bin")
+  defp load_variant(name) do
+    path = Path.join(weights_dir(), name <> ".bin")
+    variant = String.replace_suffix(name, "_values", "")
 
     cond do
       not File.regular?(path) ->
@@ -77,12 +84,12 @@ defmodule Website45sV3.Analysis.Net do
   file's contents so it can be cached for good. Read once, like `policy/1`;
   nil when the variant has no weights.
   """
-  def weights_file(variant) when variant in @variants do
-    key = {__MODULE__, :file, variant}
+  def weights_file(name) when name in @names do
+    key = {__MODULE__, :file, name}
 
     case :persistent_term.get(key, :unloaded) do
       :unloaded ->
-        file = read_weights_file(variant)
+        file = read_weights_file(name)
         :persistent_term.put(key, file)
         file
 

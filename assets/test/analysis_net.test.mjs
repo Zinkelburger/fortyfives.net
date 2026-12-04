@@ -93,7 +93,7 @@ test('an input outside the net or an unknown net is an error', () => {
   assert.throws(() => evalGroup(nets, {net: 'belief', base: [], cands: [[]]}), /no belief net/)
 })
 
-function mountHook(t, {fetchResults, weights = '/analysis/weights/team4-aa.bin'}) {
+function mountHook(t, {fetchResults, weights = '/analysis/weights/team4-aa.bin', values}) {
   const fetched = []
   const fetchImpl = async url => {
     fetched.push(url)
@@ -105,7 +105,7 @@ function mountHook(t, {fetchResults, weights = '/analysis/weights/team4-aa.bin'}
   const handlers = {}
   const hook = {
     ...createAnalysisNet(fetchImpl),
-    el: {dataset: {weights}},
+    el: {dataset: {weights, values}},
     handleEvent(name, fn) { handlers[name] = fn },
     pushEvent(name, payload) { pushed.push([name, payload]) },
   }
@@ -165,4 +165,26 @@ test('a question the weights cannot answer is an error answer, and the next one 
   assert.match(pushed[0][1].error, /bad input 99/)
   assert.equal(pushed[1][1].id, 2)
   assert.ok(Array.isArray(pushed[1][1].values))
+})
+
+test('mounting starts both downloads, the bots\' weights and the board\'s values, once each', async t => {
+  const {buffer} = weightFile()
+  const {fetched, pushed, ask, settle} = mountHook(t, {
+    values: '/analysis/weights/team4_values-bb.bin',
+    fetchResults: [ok(buffer), ok(buffer)],
+  })
+  assert.deepEqual(fetched, ['/analysis/weights/team4-aa.bin', '/analysis/weights/team4_values-bb.bin'])
+
+  const plan = [{net: 'play', base: [0], cands: [[1]]}]
+  ask({id: 1, weights: '/analysis/weights/team4_values-bb.bin', plans: [plan]})
+  ask({id: 2, weights: '/analysis/weights/team4-aa.bin', plans: [plan]})
+  await settle()
+  assert.equal(fetched.length, 2)
+  assert.deepEqual(pushed.map(([, p]) => p.id), [1, 2])
+})
+
+test('when the values are the bots\' own file, it is fetched once', async t => {
+  const {buffer} = weightFile()
+  const {fetched} = mountHook(t, {values: '/analysis/weights/team4-aa.bin', fetchResults: [ok(buffer)]})
+  assert.deepEqual(fetched, ['/analysis/weights/team4-aa.bin'])
 })

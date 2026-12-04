@@ -120,10 +120,12 @@ export function createAnalysisNet(fetchImpl = (...args) => fetch(...args)) {
       })
     },
     updated() { this.warm() },
-    // Starts the download for the game's variant before the first hint is asked for.
+    // Starts the downloads for the game's variant (the bots' weights and the
+    // board's values, which may be the same file) before the first hint is asked for.
     warm() {
-      const url = this.el.dataset.weights
-      if (url) load(url).catch(() => {})
+      for (const url of new Set([this.el.dataset.weights, this.el.dataset.values])) {
+        if (url) load(url).catch(() => {})
+      }
     },
   }
 }

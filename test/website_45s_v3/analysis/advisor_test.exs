@@ -9,7 +9,7 @@ defmodule Website45sV3.Analysis.AdvisorTest do
 
   # The browser's answer, made here the way analysis_net.mjs makes it.
   defp browser_values(plan) do
-    policy = Net.policy(plan.variant)
+    policy = Net.policy(plan.variant <> "_values") || Net.policy(plan.variant)
 
     for %{net: net, base: base, cands: cands} <- Advisor.query(plan) do
       net = Map.fetch!(policy.nets, String.to_existing_atom(net))

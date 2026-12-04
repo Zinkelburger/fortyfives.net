@@ -91,7 +91,8 @@ defmodule Website45sV3Web.AnalysisLiveTest do
     test "hints wait for its answer and show its numbers", %{conn: conn} do
       {:ok, view, _} = live(conn, game_url("team4"))
       assert_push_event(view, "analysis:eval", %{id: id, weights: url, plans: [plan]})
-      assert url == Advisor.weights_path(Variant.get!("team4"))
+      # Hints use the board's values: the display nets when there are some.
+      assert url == Advisor.values_path(Variant.get!("team4"))
       assert [%{net: "pass", base: [], cands: [_]}, %{net: "bid", cands: bids}] = plan
       assert length(bids) == 16
       assert render(view) =~ "Thinking…"
@@ -123,13 +124,21 @@ defmodule Website45sV3Web.AnalysisLiveTest do
       {:ok, view, _} = live(conn, ~p"/analysis")
       start(view, %{variant: "team4", mode: "analysis", dealer: "me"})
       assert_push_event(view, "analysis:eval", %{weights: url})
-      assert url == Advisor.weights_path(Variant.get!("team4"))
+      assert url == Advisor.values_path(Variant.get!("team4"))
     end
 
     test "a strong bot plays the browser's best choice", %{conn: conn} do
       # Dealer 0: Bot 1 bids first.
       view = strong_game(conn)
-      assert_push_event(view, "analysis:eval", %{id: id, plans: [[_pass, %{cands: bids}]]})
+
+      assert_push_event(view, "analysis:eval", %{
+        id: id,
+        weights: url,
+        plans: [[_pass, %{cands: bids}]]
+      })
+
+      # A bot plays with the bots' own nets, whatever the board shows.
+      assert url == Advisor.weights_path(Variant.get!("team4"))
 
       # Values rising through the bids: 30 in the last suit is best.
       values = [[0.0], Enum.map(Enum.with_index(bids), fn {_, i} -> i / 10 end)]

@@ -44,13 +44,25 @@ defmodule Website45sV3.Analysis.Advisor do
     end
   end
 
-  @doc "Where the browser fetches the variant's weights, or nil when it has none."
-  def weights_path(variant) do
-    case Net.weights_file(variant.id) do
-      %{name: name} -> "/analysis/weights/" <> name
+  @doc "Where the browser fetches the weights the bots play with, or nil when the variant has none."
+  def weights_path(variant), do: path(variant.id)
+
+  @doc """
+  Where the browser fetches the weights for the board's own values (hints and
+  review): the variant's display nets (`<variant>_values.bin`, see `Net`) when
+  there are some, else the bots' weights. Both take the same plans.
+  """
+  def values_path(variant), do: path(variant.id <> "_values") || weights_path(variant)
+
+  defp path(name) do
+    case Net.weights_file(name) do
+      %{name: file} -> "/analysis/weights/" <> file
       nil -> nil
     end
   end
+
+  @doc "The policy behind `values_path/1`, for valuing on the server."
+  def values_policy(variant), do: Net.policy(variant.id <> "_values") || policy(variant)
 
   @doc """
   The network inputs for every legal choice of `seat`, keyed by action, or
@@ -165,7 +177,7 @@ defmodule Website45sV3.Analysis.Advisor do
   def options(%Engine{} = state, seat) do
     case plan(state, seat) do
       nil -> []
-      plan -> state.variant |> policy() |> Net.values(plan.groups) |> ranked(plan)
+      plan -> state.variant |> values_policy() |> Net.values(plan.groups) |> ranked(plan)
     end
   end
 

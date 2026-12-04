@@ -294,6 +294,42 @@ defmodule Website45sV3.Analytics.InsightsTest do
                build([old, current], []).rules
     end
 
+    test "while a release is replaced, visitors of the other layout are not its readers" do
+      at = fn event, time -> %{event | inserted_at: time} end
+      first = at.(read("current", 2, 15, "deal"), ~N[2026-12-04 10:00:00])
+      first = put_in(first.data["layout"], 2)
+
+      view = fn visitor, data, time ->
+        at.(event(visitor, "page_view", %{path: "/rules", data: data}), time)
+      end
+
+      site_events = [
+        first,
+        view.("current", %{"layout" => 2}, ~N[2026-12-04 09:59:50]),
+        # This layout, from before page views said which layout they were.
+        view.("untagged-new", %{}, ~N[2026-12-04 10:05:00]),
+        view.("tagged-new", %{"layout" => 2}, ~N[2026-12-04 10:10:00]),
+        # The release rolled back: the old page, with no layout on its view,
+        # and its reads and jumps.
+        view.("old-view", %{}, ~N[2026-12-04 10:20:00]),
+        view.("old-reader", %{}, ~N[2026-12-04 10:21:00]),
+        at.(read("old-reader", 2, 10, "cards"), ~N[2026-12-04 10:21:10]),
+        at.(
+          event("old-reader", "rules_jump", %{data: %{"section" => "s4", "from" => "bar"}}),
+          ~N[2026-12-04 10:21:20]
+        ),
+        # A page view from a newer layout is not this one's either.
+        view.("newer", %{"layout" => 3}, ~N[2026-12-04 10:30:00])
+      ]
+
+      rules = build(site_events, []).rules
+
+      assert rules.readers == 3
+
+      assert [%{index: 1, reached: 3}, %{index: 2, section: "deal", reached: 1} | _] =
+               rules.sections
+    end
+
     test "counts unique starts and completions of the hand replay" do
       start = event("viewer", "rules_replay", %{data: %{"stage" => "started"}})
       done = event("viewer", "rules_replay", %{data: %{"stage" => "done"}})

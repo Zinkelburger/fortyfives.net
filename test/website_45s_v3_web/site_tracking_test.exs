@@ -66,7 +66,8 @@ defmodule Website45sV3Web.SiteTrackingTest do
       {:ok, _view, _html} = conn |> put_connect_params(params) |> live(~p"/rules")
     end
 
-    assert Enum.map(events(), & &1.data) == [
+    # /rules also says which layout of the page it is.
+    assert Enum.map(events(), &Map.delete(&1.data, "layout")) == [
              %{"nav" => "navigate"},
              %{"nav" => "back", "redirects" => 1},
              %{"nav" => "back_forward"},
@@ -88,7 +89,8 @@ defmodule Website45sV3Web.SiteTrackingTest do
       {:ok, _view, _html} = conn |> put_connect_params(params) |> live(~p"/rules")
     end
 
-    assert Enum.map(events(), & &1.data) == [
+    # /rules also says which layout of the page it is.
+    assert Enum.map(events(), &Map.delete(&1.data, "layout")) == [
              %{"nav" => "navigate", "connect_ms" => 412},
              %{"nav" => "navigate"},
              %{"nav" => "link"}

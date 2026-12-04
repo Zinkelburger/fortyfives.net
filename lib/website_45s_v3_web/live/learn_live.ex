@@ -8,7 +8,10 @@ defmodule Website45sV3Web.LearnLive do
 
   def mount(_params, _session, socket) do
     {:ok,
-     assign(socket,
+     socket
+     |> SiteTracking.put_data(%{layout: RulesGuide.layout()})
+     |> assign(
+       rules_layout: RulesGuide.layout(),
        page_title: "Forty Fives Rules (45s)",
        meta_description:
          "Forty Fives (45s) is played by four people in two teams. Each player gets five cards, the high bidder names trump, and the first team to 120 points wins.",
@@ -37,6 +40,15 @@ defmodule Website45sV3Web.LearnLive do
 
       scene ->
         {:noreply, assign(socket, play_open: if(scene != socket.assigns.play_open, do: scene))}
+    end
+  end
+
+  # A link to an exercise, or the page opened at one (rules_nav.mjs), opens
+  # it; it never closes the one already open, unlike the toggle.
+  def handle_event("play_along_open", %{"scene" => name}, socket) do
+    case scene(name) do
+      nil -> {:noreply, socket}
+      scene -> {:noreply, assign(socket, play_open: scene)}
     end
   end
 

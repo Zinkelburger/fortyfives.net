@@ -115,7 +115,8 @@ defmodule Website45sV3Web.TrackingRegionTest do
 
       for event <- [one, two] do
         assert %{player_id: nil, viewport_w: nil, viewport_h: nil, referrer: nil} = event
-        assert event.data == %{}
+        # Only the server's own: which layout of /rules it served.
+        assert Map.delete(event.data, "layout") == %{}
       end
     end
 

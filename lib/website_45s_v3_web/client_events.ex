@@ -39,7 +39,7 @@ defmodule Website45sV3Web.ClientEvents do
       "section" => :string,
       "index" => {:integer, @max_section},
       "of" => {:integer, @max_section},
-      "layout" => {:one_of, [2]},
+      "layout" => {:one_of, [Website45sV3Web.RulesGuide.layout()]},
       "seconds" => :integer
     },
     "rules_jump" => %{"section" => :string, "from" => :string},

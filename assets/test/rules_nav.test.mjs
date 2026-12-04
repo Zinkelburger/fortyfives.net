@@ -39,6 +39,7 @@ function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = ''
   const label = {textContent: 'At a glance'}
   const list = {hidden: true, style: {}}
   const el = {
+    dataset: {layout: '2'},
     querySelectorAll: selector => ({
       '[data-rules-section]': sections,
       'a[data-section]': links,
@@ -366,6 +367,46 @@ test('the server-driven next exercise opens its disclosure and focuses the scene
   assert.equal(window.location.hash, '#play-reneging')
   assert.equal(focused, true)
 })
+
+// An exercise as the page has it: `.play` holding its toggle, open or not.
+function exercise(name, open) {
+  const scrolls = []
+  const scene = {
+    classList: {contains: name => name === 'play-open' && open},
+    querySelector: selector => selector === '.play-toggle'
+      ? {getAttribute: attr => attr === 'phx-value-scene' ? name : null}
+      : null,
+  }
+  const target = {
+    parentElement: null, closest: selector => selector === '.play' ? scene : null,
+    getBoundingClientRect: () => ({top: 0}), scrollIntoView: () => scrolls.push(true),
+  }
+  return {target, scrolls}
+}
+
+test('opened at a closed exercise, the page asks for it and goes to it once open', t => {
+  const {target, scrolls} = exercise('reneging', false)
+  const pushed = []
+  mountWithPush(t, {hash: '#play-reneging', targets: {'play-reneging': target}}, pushed)
+  assert.deepEqual(pushed.map(([name, payload]) => [name, payload]),
+    [['play_along_open', {scene: 'reneging'}]])
+  pushed[0][2]()
+  assert.equal(scrolls.length, 1)
+})
+
+test('an exercise already open is not asked for again', t => {
+  const {target} = exercise('reneging', true)
+  const pushed = []
+  mountWithPush(t, {hash: '#play-reneging', targets: {'play-reneging': target}}, pushed)
+  assert.deepEqual(pushed.filter(([name]) => name === 'play_along_open'), [])
+})
+
+// `fixture` with the hook's pushEvent recorded from the first moment.
+function mountWithPush(t, options, pushed) {
+  RulesNav.pushEvent = (...args) => pushed.push(args)
+  t.after(() => { delete RulesNav.pushEvent })
+  return fixture(t, {tops: [400, 1200, 3000], ...options}).hook
+}
 
 test('leaving the page removes the marks and stops laying out', t => {
   const {hook, idle, head, listeners} = fixture(t, {tops: [400, 1200, 3000], deferred: ['cards', 'online']})

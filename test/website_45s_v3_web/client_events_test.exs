@@ -23,8 +23,42 @@ defmodule Website45sV3Web.ClientEventsTest do
     assert [%SiteEvent{name: "rules_read", path: "/rules", data: data, visitor_id: visitor}] =
              events()
 
-    assert data == %{"section" => "bid", "index" => 7, "of" => 13, "seconds" => 41}
+    assert data == %{
+             "section" => "bid",
+             "index" => 7,
+             "of" => 13,
+             "seconds" => 41,
+             "layout" => Website45sV3Web.RulesGuide.layout()
+           }
+
     assert is_binary(visitor)
+  end
+
+  # The rules report counts the readers of one layout of the page: while a
+  # release is replaced, the other one is served too.
+  test "the rules page view says which layout of the page it is", %{conn: conn} do
+    {:ok, _view, html} = live(conn, ~p"/rules")
+
+    layout = Website45sV3Web.RulesGuide.layout()
+    assert html =~ ~s(data-layout="#{layout}")
+
+    assert [%SiteEvent{data: %{"layout" => ^layout}}] =
+             Repo.all(from(e in SiteEvent, where: e.name == "page_view" and e.path == "/rules"))
+  end
+
+  test "a link to an exercise, or the page opened at one, opens it and closes none", %{
+    conn: conn
+  } do
+    {:ok, view, _html} = live(conn, ~p"/rules")
+
+    render_hook(view, "play_along_open", %{"scene" => "bidding"})
+    assert has_element?(view, "#play-bidding.play-open")
+
+    render_hook(view, "play_along_open", %{"scene" => "bidding"})
+    assert has_element?(view, "#play-bidding.play-open")
+
+    render_hook(view, "play_along_open", %{"scene" => "no_such_scene"})
+    assert has_element?(view, "#play-bidding.play-open")
   end
 
   test "only the known fields are kept, and strings are cut short", %{conn: conn} do
@@ -55,7 +89,7 @@ defmodule Website45sV3Web.ClientEventsTest do
     render_hook(view, "site_track", %{"name" => "rules_jump", "data" => "not a map"})
 
     assert [%SiteEvent{name: "rules_jump", data: data}] = events()
-    assert data == %{}
+    assert data == %{"layout" => Website45sV3Web.RulesGuide.layout()}
     # The page is still up.
     assert render(view) =~ "45s Rules"
   end
@@ -90,7 +124,7 @@ defmodule Website45sV3Web.ClientEventsTest do
       tap(view, "bidding", "bid", "15")
       tap(view, "bidding", "bid", "20")
       assert [%SiteEvent{name: "play_along", path: "/rules", data: started}] = events()
-      assert started == %{"scene" => "bidding", "stage" => "started"}
+      assert %{"scene" => "bidding", "stage" => "started"} = started
 
       tap(view, "bidding", "suit", "spades")
       tap(view, "bidding", "confirm")
@@ -98,7 +132,7 @@ defmodule Website45sV3Web.ClientEventsTest do
       tap(view, "bidding", "bid", "20")
 
       assert [_started, %SiteEvent{name: "play_along", data: done}] = events()
-      assert done == %{"scene" => "bidding", "stage" => "done"}
+      assert %{"scene" => "bidding", "stage" => "done"} = done
     end
 
     test "only one exercise opens and Next waits until after the result", %{conn: conn} do

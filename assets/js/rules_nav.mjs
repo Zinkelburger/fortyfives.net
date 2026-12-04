@@ -15,8 +15,6 @@ const READING_LINE = 24
 // How long the reader stays on a section before it counts as read to:
 // scrolling past does not.
 const DWELL_MS = 1500
-// The report compares section positions within the same page layout.
-const RULES_LAYOUT = 2
 // The parts app.css leaves unlaid-out until the reader nears them
 // (content-visibility: auto) are laid out after the page opens, one at a
 // time while the browser is idle (see reveal).
@@ -77,6 +75,7 @@ export const RulesNav = {
         else {
           target = this.target(anchor.hash)
           revealDisclosures(target)
+          this.openExercise(target)
           this.layOut()
         }
       }
@@ -116,6 +115,7 @@ export const RulesNav = {
       const target = this.target()
       const before = target?.getBoundingClientRect().top
       const opened = revealDisclosures(target)
+      this.openExercise(target)
       const laidOut = this.layOut()
       if (opened) return target.scrollIntoView({behavior: 'instant'})
       if (!laidOut || !target) return
@@ -223,6 +223,19 @@ export const RulesNav = {
     target.querySelector('.play-toggle')?.focus({preventScroll: true})
   },
 
+  // An exercise (a play-along) is opened by the server: a link to one, or
+  // the page opened at one (a shared link, a reload), asks for it, and the
+  // page is brought back to it once it has opened, in case the one it closed
+  // was above it.
+  openExercise(target) {
+    const scene = target?.closest?.('.play')
+    const name = scene?.querySelector?.('.play-toggle')?.getAttribute('phx-value-scene')
+    if (!name || scene.classList?.contains('play-open')) return
+    try {
+      this.pushEvent?.('play_along_open', {scene: name}, () => target.scrollIntoView?.())
+    } catch (_error) {}
+  },
+
   track(name, data) {
     try { this.pushEvent?.('site_track', {name, data}) } catch (_error) {}
   },
@@ -232,7 +245,9 @@ export const RulesNav = {
     if (index <= this.furthest) return
     this.furthest = index
     this.track('rules_read', {
-      layout: RULES_LAYOUT,
+      // The report compares section positions within one page layout
+      // (RulesGuide.layout/0).
+      layout: Number(this.el.dataset?.layout) || 1,
       section: this.sections[index].id,
       index: index + 1,
       of: this.sections.length,

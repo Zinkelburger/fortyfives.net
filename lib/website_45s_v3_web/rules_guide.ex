@@ -14,6 +14,13 @@ defmodule Website45sV3Web.RulesGuide do
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.Rules
 
+  @doc """
+  The page's layout, one up whenever its sections move: the rules report
+  compares how far readers get within one layout only. /rules page views
+  and the page's section reads carry it (`LearnLive`, `rules_nav.mjs`).
+  """
+  def layout, do: 2
+
   # The five steps of a hand, as `{anchor, title}`. The same five words
   # name them wherever the page goes through a hand: At a glance, the
   # numbered steps and the example hand.

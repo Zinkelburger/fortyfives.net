@@ -721,15 +721,7 @@ defmodule Website45sV3.Analytics.Insights do
     since = if layout > 1, do: hd(reads).inserted_at, else: first.inserted_at
     active = Enum.reject(reported, &before?(&1, since))
 
-    readers =
-      site_events
-      |> Enum.filter(&(&1.name == "page_view" and &1.path == "/rules" and not before?(&1, since)))
-      |> MapSet.new(& &1.visitor_id)
-      |> MapSet.union(
-        active
-        |> Enum.reject(&(&1.name == "rules_read" and (&1.data["layout"] || 1) != layout))
-        |> MapSet.new(& &1.visitor_id)
-      )
+    readers = rules_readers(site_events, active, layout, since)
 
     %{
       since: since,
@@ -747,6 +739,44 @@ defmodule Website45sV3.Analytics.Insights do
   end
 
   defp before?(event, time), do: NaiveDateTime.compare(event.inserted_at, time) == :lt
+
+  # The visitors who opened this layout of the page. While a release is
+  # replaced or rolled back, both layouts are served: a page view tagged
+  # with another layout, or with none once page views carry one (a release
+  # from before that), was of the other page, and so was a section read of
+  # another layout. Those visitors are left out unless they also opened this
+  # one: counted, they would read as people who stopped at the top.
+  defp rules_readers(site_events, active, layout, since) do
+    views =
+      Enum.filter(
+        site_events,
+        &(&1.name == "page_view" and &1.path == "/rules" and not before?(&1, since))
+      )
+
+    tagged = Enum.find(views, &rules_layout(&1))
+    {views, other_views} = Enum.split_with(views, &this_layout_view?(&1, layout, tagged))
+
+    {reads, others} = Enum.split_with(active, &(&1.name == "rules_read"))
+    {reads, other_reads} = Enum.split_with(reads, &((rules_layout(&1) || 1) == layout))
+
+    readers = MapSet.new(views ++ reads, & &1.visitor_id)
+    other_page = MapSet.new(other_views ++ other_reads, & &1.visitor_id)
+
+    others
+    |> Enum.reject(&MapSet.member?(other_page, &1.visitor_id))
+    |> MapSet.new(& &1.visitor_id)
+    |> MapSet.union(readers)
+  end
+
+  defp rules_layout(%{data: %{} = data}), do: data["layout"] || data[:layout]
+  defp rules_layout(_event), do: nil
+
+  defp this_layout_view?(view, layout, tagged) do
+    case rules_layout(view) do
+      nil -> tagged == nil or before?(view, tagged.inserted_at)
+      view_layout -> view_layout == layout
+    end
+  end
 
   # One row per section of the page: the readers who stopped on it or on a
   # later one (`reached`; everyone who opened the page is at the first), those

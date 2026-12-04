@@ -5,7 +5,7 @@
      ones), which is over the page from the start, stays at the top of the
      window and names the section being read (assets/js/rules_nav.mjs). On paper the page is the rules alone (see "Rules
      page on paper" in app.css). --%>
-<div id="learn-page" class="learn-page" phx-hook="RulesNav">
+<div id="learn-page" class="learn-page" phx-hook="RulesNav" data-layout={@rules_layout}>
   <div id="learn-bar" class="learn-bar" phx-update="ignore">
     <button
       type="button"

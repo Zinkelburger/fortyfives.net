@@ -8,7 +8,10 @@ defmodule Website45sV3Web.AccountDeletionTest do
   alias Website45sV3.Accounts
   alias Website45sV3.Accounts.User
   alias Website45sV3.Accounts.UserToken
+  alias Website45sV3.Analytics
   alias Website45sV3.Analytics.Replay
+  alias Website45sV3.Analytics.ReplayChunk
+  alias Website45sV3.Analytics.ReplayClick
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
   alias Website45sV3.Repo
@@ -32,6 +35,29 @@ defmodule Website45sV3Web.AccountDeletionTest do
       player_id: Ecto.UUID.generate(),
       display_name: name
     })
+  end
+
+  # A recording of one chunk, its sizes counted as `Analytics` counts them.
+  defp recording(game_name, name, events, clicks \\ []) do
+    json = Jason.encode!(events)
+    data = :zlib.gzip(json)
+
+    replay =
+      Repo.insert!(%Replay{
+        game_name: game_name,
+        player_id: Ecto.UUID.generate(),
+        display_name: name,
+        bytes: byte_size(data),
+        raw_bytes: byte_size(json),
+        chunk_count: 1
+      })
+
+    Repo.insert!(%ReplayChunk{replay_id: replay.id, seq: 0, data: data})
+
+    for click <- clicks,
+        do: Repo.insert!(%ReplayClick{replay_id: replay.id, at_ms: 1, data: click})
+
+    replay
   end
 
   defp player_names(%GameLog{events: events}) do
@@ -76,6 +102,75 @@ defmodule Website45sV3Web.AccountDeletionTest do
       assert {:ok, _} = Accounts.delete_user(user)
       assert Repo.get!(GameLog, old.id).player_usernames == ["Sam", "Bot1", "Bot2", "Bot3"]
       assert Repo.get(Replay, old_replay.id)
+    end
+
+    test "the others' recordings of the account's games show Deleted player" do
+      user = user_fixture(%{username: "Mary"})
+      shared = game_log(["Mary", "Bot1", "Ann", "Bot3"])
+
+      events = [
+        %{
+          "type" => 2,
+          "timestamp" => 1,
+          "data" => %{
+            "node" => %{
+              "type" => 2,
+              "tagName" => "div",
+              "attributes" => %{"class" => "Mary", "title" => "Mary"},
+              "childNodes" => [
+                %{"type" => 3, "id" => 1, "textContent" => "Mary is bagged"},
+                %{"type" => 3, "id" => 2, "textContent" => "Mary2"},
+                %{"type" => 3, "id" => 3, "textContent" => ".Mary{}", "isStyle" => true}
+              ]
+            }
+          }
+        },
+        %{
+          "type" => 3,
+          "timestamp" => 2,
+          "data" => %{
+            "source" => 0,
+            "texts" => [%{"id" => 1, "value" => "Mary bid 20"}],
+            "attributes" => [
+              %{"id" => 4, "attributes" => %{"aria-label" => "Mary has not played"}}
+            ],
+            "adds" => [%{"parentId" => 0, "node" => %{"type" => 3, "textContent" => "Mary"}}]
+          }
+        }
+      ]
+
+      # Ann's at the shared table; Ann's at a table Mary was still playing,
+      # which has no log yet but Mary's own recording; one of another table.
+      theirs = recording(shared.game_name, "Ann", events, [%{"text" => "Mary", "el" => "button"}])
+      _mine = recording("del_live", "Mary", events)
+      live = recording("del_live", "Ann", events)
+      other = recording("del_other", "Ann", events)
+
+      assert {:ok, _} = Accounts.delete_user(user)
+
+      for replay <- [theirs, live] do
+        json = Analytics.replay_events_json(replay)
+        [snapshot, mutation] = Jason.decode!(json)
+        node = snapshot["data"]["node"]
+        assert node["attributes"] == %{"class" => "Mary", "title" => "Deleted player"}
+
+        assert Enum.map(node["childNodes"], & &1["textContent"]) ==
+                 ["Deleted player is bagged", "Mary2", ".Mary{}"]
+
+        assert [%{"value" => "Deleted player bid 20"}] = mutation["data"]["texts"]
+
+        assert [%{"attributes" => %{"aria-label" => "Deleted player has not played"}}] =
+                 mutation["data"]["attributes"]
+
+        assert [%{"node" => %{"textContent" => "Deleted player"}}] = mutation["data"]["adds"]
+
+        assert Repo.get!(Replay, replay.id).raw_bytes == byte_size(json)
+      end
+
+      assert [%{data: %{"text" => "Deleted player"}}] =
+               Repo.all(from(c in ReplayClick, where: c.replay_id == ^theirs.id))
+
+      assert Analytics.replay_events_json(other) == Jason.encode!(events)
     end
 
     test "a name that only contains the username is left alone" do

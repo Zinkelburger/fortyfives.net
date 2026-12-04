@@ -7,9 +7,12 @@
 #
 # restic stores each piece of data once, so a weekly snapshot only adds what
 # changed (mostly new replays, which the app already gzips) instead of another
-# full copy. Snapshots: one per week for a year, one per month for five years.
-# Production keeps replays for 60 days, so every replay is in some kept
-# snapshot. The repository has no password; this disk is encrypted.
+# full copy. Snapshots: one per week and one per month, for a year. The
+# privacy page (/privacy) promises backups up to a year old and no older, so
+# a deleted account is gone from them within a year: do not lengthen this
+# without changing that page. Production keeps replays for 60 days, so every
+# replay is in some kept snapshot for a year. The repository has no password;
+# this disk is encrypted.
 #
 # Restore: restic -r ~/Backups/fortyfives.net/restic --insecure-no-password \
 #            restore latest --target /tmp/restore
@@ -52,6 +55,6 @@ else
   log "saved $name"
 fi
 
-restic forget --host fortyfives.net --keep-weekly 52 --keep-monthly 60 --prune
+restic forget --host fortyfives.net --keep-weekly 52 --keep-monthly 12 --prune
 log "done, $(restic snapshots --json | grep -o '"id"' | wc -l) snapshots, $(du -sh "$RESTIC_REPOSITORY" | cut -f1)"
 trap - EXIT

@@ -20,7 +20,7 @@ Reviewers: please check the reasoning in "Approach", the open questions at the e
 | Session recordings of the game table (rrweb) | `replays` | 60 days, 2 GB cap | Game table only. `maskAllInputs: true`. Includes the player's display name. `assets/js/session_recorder.mjs`. |
 | Server logs, including client IPs and user agents (nginx access log and app logs) | journald on the host (Contabo VPS in Germany) | until 4 GB (currently 1.9 GB; nothing deleted since July 2026) | App log lines use user ids, not emails. |
 | Copies of the server logs | owner's laptop | 400 days | Kept for security: the host was compromised once (2026-07). `scripts/pull-prod-logs.sh`. |
-| Database backups (everything above) | owner's laptop (restic) | 52 weekly + 60 monthly snapshots (up to 5 years) | `scripts/pull-prod-backups.sh`. |
+| Database backups (everything above) | owner's laptop (restic) | 52 weekly + 12 monthly snapshots (up to 1 year) | `scripts/pull-prod-backups.sh`. |
 
 Processors: Contabo (hosting, Germany), Cloudflare (CDN/proxy, sees all requests), Amazon SES (transactional email: sign-up confirmation, password reset, email change), Google (sign-in with Google; Search Console sees only aggregate search data). There is no privacy policy page today.
 
@@ -78,7 +78,7 @@ Not a cookie banner, and not linked from inside the game screen.
 |---|---|---|
 | Host journald (server logs with IPs) | 4 GB cap only | add `MaxRetentionSec=90day` to `/etc/systemd/journald.conf.d/50-fortyfives.conf` via `deploy/contabo/host/apply.sh` |
 | Laptop log copies | 400 days | 180 days (`scripts/pull-prod-logs.sh`). Review: 400 days of raw IPs is hard to defend; 180 is a common upper bound for routine security logs. |
-| Database backups | up to 5 years | **Owner to decide.** `--keep-weekly 52` alone would make it one year, but the monthly snapshots are how game recordings older than 60 days are kept (the owner wants recordings kept). Until decided the script is unchanged and the privacy page's "up to 1 year" is not yet true. |
+| Database backups | up to 1 year | Decided 2026-12-04: `--keep-weekly 52 --keep-monthly 12`, so the page's "up to 1 year" holds; game recordings are kept for a year in the backups, not five. |
 | `site_events` | 365 days | unchanged |
 | `replays` | 60 days | unchanged |
 | `game_logs` events | 365 days | unchanged |

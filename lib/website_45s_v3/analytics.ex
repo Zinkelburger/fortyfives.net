@@ -515,6 +515,132 @@ defmodule Website45sV3.Analytics do
     |> String.trim()
   end
 
+  ## Renaming
+
+  # Attribute values a recorded page never shows: what draws it and links
+  # it. A name there is left alone so the recording plays back as drawn.
+  @unshown_attributes ~w(class id style href src srcset rel type for name _cssText)
+
+  @doc """
+  Replaces `name` with `new_name` in the recordings of the tables in
+  `game_names` started since `since` (a deleted account's name, see
+  `Website45sV3.Accounts.delete_user/2`): in the text and attribute values
+  the recorded page shows, and in the text of the clicks. Only the whole
+  name: "Mary" is not replaced inside "Mary2". Style sheets, classes and
+  links are left as they are. Returns how many recordings changed.
+  """
+  def rename_in_replays([], _name, _new_name, _since), do: 0
+
+  def rename_in_replays(game_names, name, new_name, since) do
+    pattern =
+      Regex.compile!(
+        ~S"(?<![\p{L}\p{N}_.\-])" <>
+          Regex.escape(name) <> ~S"(?![\p{L}\p{N}_\-]|\.[\p{L}\p{N}_])",
+        "u"
+      )
+
+    rename = &Regex.replace(pattern, &1, fn _ -> new_name end)
+
+    from(r in Replay,
+      where: r.game_name in ^game_names and r.inserted_at >= ^since,
+      select: r.id
+    )
+    |> Repo.all()
+    |> Enum.count(fn id ->
+      {:ok, changed?} = Repo.transaction(fn -> rename_in_replay(id, name, rename) end)
+      changed?
+    end)
+  end
+
+  defp rename_in_replay(id, name, rename) do
+    chunks =
+      for {chunk_id, data} <-
+            Repo.all(from(c in ReplayChunk, where: c.replay_id == ^id, select: {c.id, c.data})),
+          {json, new_json} <- [rename_chunk(data, name, rename)],
+          new_json != json do
+        new_data = :zlib.gzip(new_json)
+        Repo.update_all(from(c in ReplayChunk, where: c.id == ^chunk_id), set: [data: new_data])
+        {byte_size(new_data) - byte_size(data), byte_size(new_json) - byte_size(json)}
+      end
+
+    clicks =
+      for {click_id, %{"text" => text} = data} <-
+            Repo.all(from(c in ReplayClick, where: c.replay_id == ^id, select: {c.id, c.data})),
+          is_binary(text),
+          new_text <- [rename.(text)],
+          new_text != text do
+        new_data = Map.put(data, "text", new_text)
+        Repo.update_all(from(c in ReplayClick, where: c.id == ^click_id), set: [data: new_data])
+        {byte_size(Jason.encode!(new_data)) - byte_size(Jason.encode!(data)), 0}
+      end
+
+    changes = chunks ++ clicks
+
+    if changes != [] do
+      {stored, raw} =
+        Enum.reduce(changes, {0, 0}, fn {s, r}, {stored, raw} -> {stored + s, raw + r} end)
+
+      Repo.update_all(from(r in Replay, where: r.id == ^id), inc: [bytes: stored, raw_bytes: raw])
+    end
+
+    changes != []
+  end
+
+  # `{json, renamed json}`, the same string when the name is not in it.
+  defp rename_chunk(data, name, rename) do
+    json = :zlib.gunzip(data)
+
+    with true <- String.contains?(json, name),
+         {:ok, events} <- Jason.decode(json),
+         renamed when renamed != events <- rename_shown(events, rename) do
+      {json, Jason.encode!(renamed)}
+    else
+      _ -> {json, json}
+    end
+  rescue
+    # A chunk that does not unzip is left as it is.
+    ErlangError -> {data, data}
+  end
+
+  # rrweb's serialized nodes and mutations: a text node's `textContent`
+  # (not a style sheet's), a text mutation's `value`, and the shown
+  # attribute values of an element or an attribute mutation.
+  defp rename_shown(map, rename) when is_map(map) do
+    text_node? = map["type"] == 3 and map["isStyle"] != true
+
+    Map.new(map, fn
+      {"textContent", text} when text_node? and is_binary(text) ->
+        {"textContent", rename.(text)}
+
+      {"attributes", attributes} when is_map(attributes) ->
+        {"attributes", Map.new(attributes, &rename_attribute(&1, rename))}
+
+      {"texts", texts} when is_list(texts) ->
+        {"texts", Enum.map(texts, &rename_text_mutation(&1, rename))}
+
+      {key, value} ->
+        {key, rename_shown(value, rename)}
+    end)
+  end
+
+  defp rename_shown(list, rename) when is_list(list),
+    do: Enum.map(list, &rename_shown(&1, rename))
+
+  defp rename_shown(other, _rename), do: other
+
+  defp rename_attribute({key, value}, rename) when is_binary(value) do
+    if key in @unshown_attributes or String.starts_with?(key, ["phx-", "data-phx", "rr_"]),
+      do: {key, value},
+      else: {key, rename.(value)}
+  end
+
+  defp rename_attribute(pair, _rename), do: pair
+
+  defp rename_text_mutation(%{"value" => value} = text, rename) when is_binary(value),
+    do: %{text | "value" => rename.(value)}
+
+  defp rename_text_mutation(text, _rename), do: text
+
   @doc """
   Total compressed bytes held in replays.
   """

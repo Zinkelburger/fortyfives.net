@@ -8,6 +8,7 @@ defmodule Website45sV3.Accounts do
   require Logger
 
   alias Website45sV3.Accounts.{User, UserNotifier, UserToken}
+  alias Website45sV3.Analytics
   alias Website45sV3.Analytics.Replay
   alias Website45sV3.Game.{GameController, GameEvents, GameLog}
   alias Website45sV3.Repo
@@ -345,11 +346,12 @@ defmodule Website45sV3.Accounts do
   Deletes `user` and everything that names them: their tokens (sessions,
   remember-me, confirmation and reset links), their session replays (the
   recorded table shows their name), and their name in past games, which
-  becomes #{inspect(@deleted_name)} in `game_logs` and in each game's
-  event log, including a game still being played. Open LiveView sessions
-  of the account are disconnected, except the session token given as
-  `keep_session:` (the page asking, which then sends the browser away
-  itself).
+  becomes #{inspect(@deleted_name)} in `game_logs`, in each game's event
+  log, including a game still being played, and in the other players'
+  session replays of those games (`Analytics.rename_in_replays/4`). Open
+  LiveView sessions of the account are disconnected, except the session
+  token given as `keep_session:` (the page asking, which then sends the
+  browser away itself).
 
   Only games and replays from after the account was made are touched: a
   guest may have gone by the same name before it was registered, and a
@@ -360,23 +362,28 @@ defmodule Website45sV3.Accounts do
   def delete_user(%User{} = user, opts \\ []) do
     since = user.inserted_at
 
+    own_replays =
+      from(r in Replay, where: r.display_name == ^user.username and r.inserted_at >= ^since)
+
     Ecto.Multi.new()
     |> Ecto.Multi.all(:sessions, UserToken.session_tokens_query(user))
     |> Ecto.Multi.run(:games, fn repo, _ ->
       {:ok, forget_in_games(repo, user.username, since)}
     end)
-    |> Ecto.Multi.delete_all(
-      :replays,
-      from(r in Replay, where: r.display_name == ^user.username and r.inserted_at >= ^since)
-    )
+    # The tables their own recordings were made at: a game still being
+    # played has no log yet.
+    |> Ecto.Multi.all(:recorded, from(r in own_replays, distinct: true, select: r.game_name))
+    |> Ecto.Multi.delete_all(:replays, own_replays)
     |> Ecto.Multi.delete(:user, user)
     |> Repo.transaction()
     |> case do
-      {:ok, %{sessions: sessions, user: deleted}} ->
+      {:ok, %{sessions: sessions, games: games, recorded: recorded, user: deleted}} ->
         disconnect_sessions(sessions, Keyword.get(opts, :keep_session))
 
-        if is_binary(deleted.username) and deleted.username != "",
-          do: GameController.rename_everywhere(deleted.username, @deleted_name)
+        if is_binary(deleted.username) and deleted.username != "" do
+          GameController.rename_everywhere(deleted.username, @deleted_name)
+          forget_in_replays(Enum.uniq(games ++ recorded), deleted.username, since)
+        end
 
         log_change({:ok, deleted}, "Account deleted")
 
@@ -387,7 +394,7 @@ defmodule Website45sV3.Accounts do
 
   defp forget_in_games(_repo, username, _since)
        when not is_binary(username) or username == "",
-       do: 0
+       do: []
 
   defp forget_in_games(repo, username, since) do
     # The names are a JSON array in the column: narrow the scan by text,
@@ -397,7 +404,12 @@ defmodule Website45sV3.Accounts do
     from(g in GameLog,
       where: like(fragment("CAST(? AS TEXT)", g.player_usernames), ^pattern),
       where: g.inserted_at >= ^since,
-      select: %{id: g.id, player_usernames: g.player_usernames, events: g.events}
+      select: %{
+        id: g.id,
+        game_name: g.game_name,
+        player_usernames: g.player_usernames,
+        events: g.events
+      }
     )
     |> repo.all()
     |> Enum.filter(&(username in &1.player_usernames))
@@ -408,8 +420,19 @@ defmodule Website45sV3.Accounts do
       |> repo.update_all(
         set: [player_usernames: names, events: rename_in_events(game.events, username)]
       )
+
+      game.game_name
     end)
-    |> length()
+  end
+
+  # After the account is gone, so the recordings' rewrite does not hold
+  # the database's writer while the account's own rows are deleted. A
+  # recording it fails on keeps the name until it ages out (60 days).
+  defp forget_in_replays(game_names, username, since) do
+    Analytics.rename_in_replays(game_names, username, @deleted_name, since)
+  rescue
+    error ->
+      Logger.error("Account deleted, replays not renamed: #{Exception.message(error)}")
   end
 
   defp rename_in_events(nil, _username), do: nil

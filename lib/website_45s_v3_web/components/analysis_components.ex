@@ -103,7 +103,18 @@ defmodule Website45sV3Web.AnalysisComponents do
 
   ## The board
 
+  # The live table's markup and classes (`game-live`), so the board looks and
+  # plays like a game at /play; the analysis panel sits beside it.
   def board(assigns) do
+    s = assigns.state
+    in_hand = s.phase in [:bidding, :discard, :playing]
+
+    assigns =
+      assign(assigns,
+        in_hand: in_hand,
+        keep_eight: s.phase == :discard and length(s.hands[assigns.hand_seat] || []) > 5
+      )
+
     ~H"""
     <div
       id="analysis"
@@ -114,30 +125,30 @@ defmodule Website45sV3Web.AnalysisComponents do
       <div id="analysis-net" phx-hook="AnalysisNet" data-weights={@weights_url} hidden></div>
       <div
         id="game-container"
-        class="game board-game"
+        class="game game-live board-game"
         data-phase={phase_label(@state.phase)}
         data-seats={@state.variant.n}
         data-mode={@settings.mode}
       >
-        <.board_header state={@state} settings={@settings} hints={@hints} />
+        <.board_header state={@state} />
         <.status {assigns} />
-        <div class="game-play-area">
-          <section class="phase-area" aria-label={phase_label(@state.phase)}>
+        <div class={["game-play-area", @keep_eight && "keep-eight"]}>
+          <section
+            class={["phase-area", @in_hand && "hand-area"]}
+            aria-label={phase_label(@state.phase)}
+          >
             <%= case @state.phase do %>
               <% :bidding -> %>
-                <.seat_table state={@state} />
+                <.seat_row state={@state} can_peek={@can_peek} peek={@peek} />
                 <.bidding_panel {assigns} />
-              <% :discard -> %>
-                <.seat_table state={@state} />
-                <.trump_chip suit={@state.trump} />
-              <% :playing -> %>
+              <% phase when phase in [:discard, :playing] -> %>
+                <.seat_row state={@state} can_peek={@can_peek} peek={@peek} />
                 <.trick_table state={@state} />
-                <.trump_chip suit={@state.trump} />
               <% _ -> %>
                 <.results state={@state} settings={@settings} live={@live} />
             <% end %>
           </section>
-          <.hand_panel :if={@state.phase in [:bidding, :discard, :playing]} {assigns} />
+          <.hand_panel :if={@in_hand} {assigns} />
         </div>
       </div>
       <.rail :if={@hints} {assigns} />
@@ -158,9 +169,9 @@ defmodule Website45sV3Web.AnalysisComponents do
   defp phase_title(phase), do: phase_label(phase)
 
   attr :state, :map, required: true
-  attr :settings, :map, required: true
-  attr :hints, :boolean, required: true
 
+  # The live table's top bar: the totals, or while a hand is played that
+  # hand's points; Scores and ? as at /play, and the board's menu.
   defp board_header(assigns) do
     assigns = assign(assigns, :score, header_score(assigns.state))
 
@@ -169,26 +180,38 @@ defmodule Website45sV3Web.AnalysisComponents do
       <a href="/" class="game-brand" aria-label="Forty Fives home">
         <img src={~p"/images/logo-mark.png"} alt="Forty Fives" width="44" height="40" />
       </a>
+      <div
+        id="game-score"
+        class={["game-score", @score.hand && "score-hand"]}
+        role="img"
+        aria-label={@score.label}
+      >
+        <span class="score-side" aria-hidden="true">
+          {@score.left} <strong>{figure(@score.left_points, @score.left_bid)}</strong>
+        </span>
+        <span class="score-divider" aria-hidden="true">/</span>
+        <span class="score-side" aria-hidden="true">
+          {@score.right} <strong>{figure(@score.right_points, @score.right_bid)}</strong>
+        </span>
+        <span :if={@score.high} id="high-card" class="score-high" aria-hidden="true">
+          High <strong class={red?(@score.high) && "suit-red"}>{card_text(@score.high)}</strong>
+        </span>
+      </div>
       <button
         id="open-scores"
         type="button"
-        class="game-score board-score"
+        class="score-button"
         phx-click="dialog"
         phx-value-open="scores"
-        aria-label={"Scores: " <> @score.label}
-      >
-        <span>{@score.left} <strong>{@score.left_score}</strong></span>
-        <span class="score-divider" aria-hidden="true">/</span>
-        <span>{@score.right} <strong>{@score.right_score}</strong></span>
-      </button>
+      >Scores</button>
       <button
-        id="edit-deal-button"
+        id="open-rules"
         type="button"
-        class="score-button board-edit-button"
-        phx-click="edit_deal"
-        aria-label="Edit deal"
-        title="Edit deal"
-      ><.icon d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" /><span class="board-edit-label">Edit deal</span></button>
+        class="score-button"
+        phx-click="dialog"
+        phx-value-open="rules"
+        aria-label="Help"
+      >?</button>
       <button
         id="open-menu"
         type="button"
@@ -200,6 +223,9 @@ defmodule Website45sV3Web.AnalysisComponents do
     </header>
     """
   end
+
+  defp figure(points, nil), do: minus(points)
+  defp figure(points, bid), do: "#{minus(points)}/#{bid}"
 
   attr :d, :string, required: true
   attr :fill, :boolean, default: false
@@ -217,91 +243,189 @@ defmodule Website45sV3Web.AnalysisComponents do
     """
   end
 
-  defp header_score(%{variant: %{teams: true} = v, scores: [us, them]}),
-    do: %{
-      left: side_name(v, 0),
-      left_score: us,
-      right: side_name(v, 1),
-      right_score: them,
-      label: "Your team #{us}, opponents #{them}"
-    }
-
-  defp header_score(%{variant: v, scores: [me | others]}) do
-    {best, i} = others |> Enum.with_index(1) |> Enum.max_by(&elem(&1, 0))
+  # As at the live table: between hands the totals; while a hand is played,
+  # that hand's points so far (the high trump's 5 included), the bidders'
+  # out of their bid ("5/15"), and the high trump once one is down. In
+  # cutthroat, you and the bidder (or the leader when you bid).
+  defp header_score(%{phase: :playing, variant: v} = s) do
+    {points, high} = hand_points(s)
+    bid_side = Variant.side(v, s.bidder)
+    other = if bid_side != 0, do: bid_side, else: best_other(points)
+    bid = fn side -> if side == bid_side, do: s.bid end
 
     %{
-      left: "You",
-      left_score: me,
-      right: seat_name(v, i),
-      right_score: best,
-      label: "You #{me}, best other #{best}"
+      hand: true,
+      left: side_name(v, 0),
+      left_points: Enum.at(points, 0),
+      left_bid: bid.(0),
+      right: side_name(v, other),
+      right_points: Enum.at(points, other),
+      right_bid: bid.(other),
+      high: high,
+      label:
+        "This hand: #{side_name(v, 0)} #{Enum.at(points, 0)}, " <>
+          "#{side_name(v, other)} #{Enum.at(points, other)}, bid #{s.bid}"
     }
+  end
+
+  defp header_score(%{variant: v, scores: scores}) do
+    other = best_other(scores)
+
+    %{
+      hand: false,
+      left: side_name(v, 0),
+      left_points: hd(scores),
+      left_bid: nil,
+      right: side_name(v, other),
+      right_points: Enum.at(scores, other),
+      right_bid: nil,
+      high: nil,
+      label:
+        "Game: #{side_name(v, 0)} #{hd(scores)}, #{side_name(v, other)} #{Enum.at(scores, other)}"
+    }
+  end
+
+  # The side after yours with the most.
+  defp best_other([_me | others]) do
+    others |> Enum.with_index(1) |> Enum.max_by(&elem(&1, 0)) |> elem(1)
+  end
+
+  # Each side's points in the hand so far, 5 a trick and 5 for holding the
+  # highest trump played yet; and that trump.
+  defp hand_points(%{variant: v} = s) do
+    points =
+      s.tricks
+      |> Enum.with_index()
+      |> Enum.reduce(List.duplicate(0, Variant.sides(v)), fn {t, p}, acc ->
+        List.update_at(acc, Variant.side(v, p), &(&1 + 5 * t))
+      end)
+
+    case high_trump(s) do
+      nil -> {points, nil}
+      {seat, card} -> {List.update_at(points, Variant.side(v, seat), &(&1 + 5)), card}
+    end
+  end
+
+  defp high_trump(%{hist: hist, trump: trump}) do
+    hist
+    |> Enum.filter(fn {_seat, card} -> Cards.trump?(card, trump) end)
+    |> Enum.max_by(fn {_seat, card} -> Cards.trump_rank(card, trump) end, fn -> nil end)
   end
 
   ## Status: one line for whose turn, one for the facts of the hand
 
+  # The live table's status: the turn line while a hand is played, the
+  # phase's headline and the bid between hands.
   def status(assigns) do
+    message = turn_message(assigns)
+
+    assigns =
+      assign(assigns,
+        message: message,
+        your_turn:
+          assigns.live and assigns.hand_seat == assigns.turn_seat and
+            assigns.turn_seat in Engine.to_act(assigns.state)
+      )
+
     ~H"""
-    <div id="game-status" class="game-status board-status">
-      <h1 class="sr-only" aria-live="polite">{phase_title(@state.phase)}</h1>
-      <div class="turn-line">
-        <p class="turn-text" aria-live="polite">{turn_message(assigns)}</p>
-        <span :if={not @live} class="board-history-tag">Move {@cursor} of {length(@actions)}</span>
+    <div id="game-status" class="game-status">
+      <div id="phase-heading" class={["phase-heading", @in_hand && "sr-only"]}>
+        <h1 class="phase-title" aria-live="polite">{phase_title(@state.phase)}</h1>
       </div>
-      <.facts state={@state} />
+      <.hand_bid :if={@state.phase in [:hand_over, :game_over]} state={@state} />
+      <div
+        id="turn-line"
+        class={["turn-line", @message == "" && "turn-line-empty"]}
+        data-your-turn={to_string(@your_turn)}
+      >
+        <p class="turn-text" aria-live="polite" title={@message}>
+          <.turn_words message={@message} />
+        </p>
+      </div>
     </div>
     """
   end
 
-  defp turn_message(%{state: %{phase: :game_over} = state}), do: winner_message(state)
+  attr :message, :string, required: true
 
-  defp turn_message(%{state: %{phase: :hand_over} = state}),
-    do: result_line(state.result, state.variant)
+  # What is happening ("Your turn"), then, lighter, the rest ("· Choose trump").
+  defp turn_words(assigns) do
+    {head, rest} =
+      case String.split(assigns.message, " · ", parts: 2) do
+        [head, rest] -> {head, rest}
+        [head] -> {head, nil}
+      end
+
+    assigns = assign(assigns, head: head, rest: rest)
+
+    ~H"""
+    <span class="turn-head">{@head}</span><span :if={@rest} class="turn-rest"> · {@rest}</span>
+    """
+  end
+
+  attr :state, :map, required: true
+
+  # "Bot3 bid 20 ♦, made 15" under the hand's results, as at the live table.
+  defp hand_bid(assigns) do
+    r = assigns.state.result
+    v = assigns.state.variant
+    assigns = assign(assigns, r: r, v: v, took: r && Enum.at(r.points, Variant.side(v, r.bidder)))
+
+    ~H"""
+    <p :if={@r} id="hand-bid" class="hand-bid" aria-live="polite">
+      <span class="facts-name">{seat_name(@v, @r.bidder)}</span><span>bid {@r.bid}</span><.suit suit={
+        @r.trump
+      } /><span class="hand-made">, {if @r.made, do: "made", else: "set with"} {@took}</span>
+    </p>
+    """
+  end
+
+  defp turn_message(%{state: %{phase: :game_over} = state}), do: winner_message(state)
+  defp turn_message(%{state: %{phase: :hand_over}}), do: ""
 
   defp turn_message(%{state: %{phase: :discard} = state} = a) do
-    if a.hand_seat in Engine.to_act(state),
-      do: "#{you(state.variant, a.hand_seat)}keep",
-      else: "Waiting for keeps"
+    cond do
+      a.turn_seat in Engine.to_act(state) -> "#{whose(state.variant, a.turn_seat)} turn"
+      Map.has_key?(state.kept, a.turn_seat) -> "Cards kept · Waiting for others"
+      true -> ""
+    end
   end
 
   defp turn_message(%{state: state} = a) do
     if trick_just_won?(a),
       do: "#{seat_name(state.variant, elem(state.last_trick, 1))} won the trick",
-      else: whose_turn(state, a.hand_seat)
+      else: whose_turn(state, a.turn_seat)
   end
 
   # A finished trick stays on the table until the next card; say who took it,
   # unless it is your lead now.
   defp trick_just_won?(%{state: state} = a) do
     match?({_, _}, state.last_trick) and state.trick == [] and
-      not (a.live and a.hand_seat in Engine.to_act(state))
+      not (a.live and a.turn_seat in Engine.to_act(state))
   end
 
   defp whose_turn(state, hand_seat) do
     v = state.variant
 
     case Engine.to_act(state) do
-      [^hand_seat] when state.phase == :bidding ->
-        if Engine.bagged?(state),
-          do: "#{bagged_prefix(v, hand_seat)}Bagged · choose trump",
-          else: "#{you(v, hand_seat)}bid"
+      [0] when state.phase == :bidding and hand_seat == 0 ->
+        if Engine.bagged?(state), do: "Bagged · Choose trump", else: "Your turn"
 
-      [^hand_seat] ->
-        "#{you(v, hand_seat)}turn"
+      [seat] when state.phase == :bidding ->
+        if Engine.bagged?(state),
+          do: "#{seat_name(v, seat)} is bagged",
+          else: "#{whose(v, seat)} turn"
 
       [seat] ->
-        "#{seat_name(v, seat)}'s turn"
+        "#{whose(v, seat)} turn"
 
       _ ->
         ""
     end
   end
 
-  defp bagged_prefix(_v, 0), do: ""
-  defp bagged_prefix(v, seat), do: seat_name(v, seat) <> " "
-
-  defp you(_v, 0), do: "Your "
-  defp you(v, seat), do: "#{seat_name(v, seat)}'s "
+  defp whose(_v, 0), do: "Your"
+  defp whose(v, seat), do: "#{seat_name(v, seat)}'s"
 
   defp winner_message(%{winner: w, variant: v}) do
     cond do
@@ -310,58 +434,6 @@ defmodule Website45sV3Web.AnalysisComponents do
       w == 0 -> "You win!"
       true -> "#{seat_name(v, w)} wins"
     end
-  end
-
-  defp result_line(nil, _v), do: ""
-
-  defp result_line(r, v) do
-    bidder = seat_name(v, r.bidder)
-    if r.made, do: "#{bidder} made #{r.bid}", else: "#{bidder} went set · −#{r.bid}"
-  end
-
-  attr :state, :map, required: true
-
-  defp facts(assigns) do
-    s = assigns.state
-    assigns = assign(assigns, v: s.variant, tricks: s.tricks)
-
-    ~H"""
-    <%= case @state.phase do %>
-      <% :bidding -> %>
-        <p class="game-facts" aria-live="polite">
-          <span :if={@state.high_seat} class="facts-main">
-            High<span class="facts-name">{seat_name(@v, @state.high_seat)}</span>{@state.high}
-            <.suit suit={@state.high_suit} />
-          </span>
-          <span :if={!@state.high_seat}>No bids</span>
-          <span>Dealer {seat_name(@v, @state.dealer)}</span>
-        </p>
-      <% phase when phase in [:discard, :playing] -> %>
-        <p class="game-facts" aria-live="polite">
-          <span class="facts-main">
-            <span class="facts-name">{seat_name(@v, @state.bidder)}</span>bid {@state.bid}
-            <.suit suit={@state.trump} />
-          </span>
-          <span :if={phase == :playing}>{tricks_line(@state)}</span>
-        </p>
-      <% _ -> %>
-        <p class="game-facts">
-          <span>Hand {@state.hand_no}</span>
-          <span :if={@state.result} class="facts-main">
-            <span class="facts-name">{seat_name(@v, @state.result.bidder)}</span>bid {@state.result.bid}
-            <.suit suit={@state.result.trump} />
-          </span>
-        </p>
-    <% end %>
-    """
-  end
-
-  defp tricks_line(%{variant: %{teams: true}, tricks: [a, b, c, d]}),
-    do: "Tricks You #{a + c} · Them #{b + d}"
-
-  defp tricks_line(%{variant: v, tricks: tricks}) do
-    "Tricks " <>
-      Enum.map_join(Enum.with_index(tricks), " · ", fn {t, p} -> "#{short_name(v, p)} #{t}" end)
   end
 
   defp short_name(_v, 0), do: "You"
@@ -490,71 +562,144 @@ defmodule Website45sV3Web.AnalysisComponents do
   ## The table
 
   attr :state, :map, required: true
+  attr :can_peek, :boolean, default: false
+  attr :peek, :integer, default: nil
 
-  defp seat_table(assigns) do
+  # The other seats in one row that holds its place for the whole hand, as
+  # at the live table: left to right as they sit, each with their bid, then
+  # how many they kept, then the star on the high trump. While analysing, a
+  # tap on a seat puts its hand in the hand panel.
+  defp seat_row(assigns) do
     s = assigns.state
+    winner = trick_winner(s)
+    high = s.phase == :playing && high_trump(s)
 
     seats =
-      for p <- 0..(s.variant.n - 1),
+      for p <- 1..(s.variant.n - 1)//1,
           do: %{
             seat: p,
             name: seat_name(s.variant, p),
-            status: seat_status(s, p),
-            on_turn: p in Engine.to_act(s)
+            bidder: s.phase != :bidding and s.bidder == p,
+            status: seat_status(s, p, high),
+            on_turn: p in Engine.to_act(s) and winner == nil
           }
 
-    assigns = assign(assigns, seats: seats, n: s.variant.n)
+    assigns = assign(assigns, seats: seats, winner: winner, n: s.variant.n)
 
     ~H"""
-    <div class={["seat-table", "board-seats", "seats-#{@n}"]} aria-label="Players">
-      <div
-        :for={seat <- @seats}
-        id={"seat-chip-#{seat.seat}"}
-        class={["seat-chip", "pos-#{seat.seat}", seat.on_turn && "seat-on-turn"]}
-      >
-        <p class="seat-name">
-          <span class="seat-name-text">{seat.name}</span>
-          <span :if={@state.dealer == seat.seat} class="seat-tag">· dealer</span>
-        </p>
-        <p class="seat-status">
-          <%= case seat.status do %>
-            <% {:bid, bid, suit} -> %>
-              {bid} <.suit suit={suit} />
-            <% :pass -> %>
-              Pass
-            <% :ready -> %>
-              Ready
-            <% :waiting -> %>
-              <span class="seat-waiting" aria-label="Not yet">–</span>
-          <% end %>
-        </p>
-      </div>
+    <div id="seat-row" class={["seat-row", "seats-#{@n}"]} aria-label="Players">
+      <%= for seat <- @seats do %>
+        <button
+          :if={@can_peek}
+          type="button"
+          id={"seat-chip-#{seat.seat}"}
+          class={seat_class(seat, @winner, @peek)}
+          phx-click="peek"
+          phx-value-seat={seat.seat}
+          aria-pressed={to_string(seat.seat == @peek)}
+        >
+          <.seat_chip_body seat={seat} />
+        </button>
+        <div :if={!@can_peek} id={"seat-chip-#{seat.seat}"} class={seat_class(seat, @winner, nil)}>
+          <.seat_chip_body seat={seat} />
+        </div>
+      <% end %>
     </div>
     """
   end
 
-  defp seat_status(%{phase: :bidding, bids: bids}, p) do
-    case Map.get(bids, p) do
-      {0, _} -> :pass
-      {v, s} -> {:bid, v, s}
-      nil -> :waiting
+  defp seat_class(seat, winner, peek),
+    do: [
+      "seat-chip",
+      "seat-#{seat.seat}",
+      seat.on_turn && "seat-on-turn",
+      seat.seat == winner && "trick-winner",
+      seat.seat == peek && "seat-peek"
+    ]
+
+  attr :seat, :map, required: true
+
+  defp seat_chip_body(assigns) do
+    ~H"""
+    <span class="seat-name">
+      <span class="seat-name-text" title={@seat.name}>{@seat.name}</span>
+      <span :if={@seat.bidder} class="seat-tag">· bidder</span>
+    </span>
+    <span class="seat-line"><.seat_status_line status={@seat.status} /></span>
+    """
+  end
+
+  defp trick_winner(%{phase: :playing, trick: [], last_trick: {_, winner}}), do: winner
+  defp trick_winner(_), do: nil
+
+  attr :status, :list, required: true
+
+  defp seat_status_line(assigns) do
+    ~H"""
+    <span class="seat-status">
+      <%= for {part, at} <- Enum.with_index(@status) do %>
+        <span :if={at > 0} class="seat-sep" aria-hidden="true">·</span>
+        <%= case part do %>
+          <% {:bid, bid, suit, high} -> %>
+            <span class={["seat-bid", !high && "outbid"]}>{bid} <.suit suit={suit} /></span>
+          <% :pass -> %>
+            <span class="seat-pass">Pass</span>
+          <% :dealer -> %>
+            <span class="seat-note">Dealer</span>
+          <% :bagged -> %>
+            <span class="seat-note">Bagged</span>
+          <% :high -> %>
+            <span class="seat-high">
+              <span aria-hidden="true">★<span class="seat-high-word"> High</span></span>
+              <span class="sr-only">High card</span>
+            </span>
+          <% {:kept, kept} -> %>
+            <span class="seat-kept">Kept {kept}</span>
+          <% :waiting -> %>
+            <span class="seat-waiting" aria-label="Not yet">–</span>
+        <% end %>
+      <% end %>
+    </span>
+    """
+  end
+
+  # What sits under a seat's name, as at the live table: while bidding their
+  # bid or pass, Dealer (Bagged once the others have passed); through the
+  # keep how many they kept; in the tricks the star on the high trump.
+  defp seat_status(%{phase: :bidding} = s, p, _high) do
+    case Map.get(s.bids, p) do
+      {0, _} -> [:pass]
+      {v, suit} -> [{:bid, v, suit, s.high_seat == p}]
+      nil when p == s.dealer -> if Engine.bagged?(s), do: [:bagged], else: [:dealer]
+      nil -> [:waiting]
     end
   end
 
-  defp seat_status(%{phase: :discard, kept: kept}, p),
-    do: if(Map.has_key?(kept, p), do: :ready, else: :waiting)
+  defp seat_status(%{phase: :discard} = s, p, _high) do
+    case Map.get(s.kept, p) do
+      nil when p == s.bidder -> []
+      nil -> [:waiting]
+      kept -> [{:kept, length(kept)}]
+    end
+  end
 
-  defp seat_status(_, _), do: :waiting
+  defp seat_status(%{phase: :playing}, p, {p, _card}), do: [:high]
+  defp seat_status(_s, _p, _high), do: []
 
   attr :state, :map, required: true
 
+  # Where the trick is played, as at the live table: with four seats your
+  # partner's card at the top, yours below it, left and right between;
+  # otherwise the others' cards in a row under their names and yours below.
+  # The places are set out from the keep on; trump keeps a corner.
   defp trick_table(assigns) do
     s = assigns.state
+    winner = trick_winner(s)
 
-    {cards, winner} =
+    cards =
       case {s.trick, s.last_trick} do
-        {[], {cards, winner}} -> {cards, winner}
-        {trick, _} -> {trick, nil}
+        {[], {cards, _}} when winner != nil -> cards
+        {trick, _} -> trick
       end
 
     on_turn = Engine.to_act(s)
@@ -565,44 +710,41 @@ defmodule Website45sV3Web.AnalysisComponents do
           seat: p,
           name: seat_name(s.variant, p),
           card: Enum.find_value(cards, fn {q, c} -> if q == p, do: c end),
-          on_turn: p in on_turn and winner == nil
+          on_turn: s.phase == :playing and p in on_turn and winner == nil
         }
       end
 
     assigns = assign(assigns, seats: seats, winner: winner, n: s.variant.n)
 
     ~H"""
-    <div class="played-cards">
+    <div
+      id="table"
+      class={["trick", "seats-#{@n}", @winner && "trick-done"]}
+      aria-label="Current trick"
+    >
       <div
-        id="table"
-        class={["table", "board-table", "seats-#{@n}", @winner && "trick-done"]}
-        aria-label="Current trick"
+        :for={seat <- @seats}
+        id={"seat-#{seat.seat}"}
+        class={[
+          "trick-slot",
+          "slot-#{seat.seat}",
+          seat.on_turn && "seat-on-turn",
+          seat.seat == @winner && "trick-winner"
+        ]}
       >
-        <div
-          :for={seat <- @seats}
-          id={"seat-#{seat.seat}"}
-          class={[
-            "player-slot",
-            "pos-#{seat.seat}",
-            seat.on_turn && "seat-on-turn",
-            seat.seat == @winner && "trick-winner"
-          ]}
-        >
-          <p class="player-name">
-            <span class="seat-name-text">{seat.name}</span>
-            <span :if={seat.seat == @state.bidder} class="seat-tag">· bid</span>
-          </p>
-          <%= if seat.card do %>
-            <img
-              class="card"
-              src={image(seat.card)}
-              alt={"#{seat.name} played the #{Cards.name(seat.card)}"}
-            />
-          <% else %>
-            <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
-          <% end %>
-        </div>
+        <%= if seat.card do %>
+          <img
+            class="card"
+            src={image(seat.card)}
+            alt={"#{seat.name} played the #{Cards.name(seat.card)}"}
+            width="160"
+            height="245"
+          />
+        <% else %>
+          <div class="empty-card" aria-label={"#{seat.name} has not played"}></div>
+        <% end %>
       </div>
+      <.trump_chip suit={@state.trump} />
     </div>
     """
   end
@@ -632,7 +774,7 @@ defmodule Website45sV3Web.AnalysisComponents do
   defp bidding_panel(assigns) do
     s = assigns.state
     acting = hd(Engine.to_act(s))
-    can = acting == assigns.hand_seat and (acting == 0 or assigns.control_all)
+    can = acting == assigns.turn_seat and (acting == 0 or assigns.control_all)
     legal = Engine.legal_bids(s)
     values = for {v, _} <- legal, v > 0, uniq: true, do: v
     bagged = Engine.bagged?(s)
@@ -723,7 +865,7 @@ defmodule Website45sV3Web.AnalysisComponents do
     seat = assigns.hand_seat
     acting = seat in Engine.to_act(s)
     decision = acting && Engine.decision(s, seat)
-    locked = not acting or s.phase == :bidding
+    locked = not (acting and assigns.hand_mine) or s.phase == :bidding
     cards = hand_cards(s, seat, decision, locked)
     badges = badges(assigns, s.phase)
     confirmed = s.phase == :discard and Map.has_key?(s.kept, seat)
@@ -734,6 +876,8 @@ defmodule Website45sV3Web.AnalysisComponents do
         locked: locked,
         badges: badges,
         confirmed: confirmed,
+        # Your own line has no "not yet" dash: the turn line says it is on you.
+        my_status: seat_status(s, seat, s.phase == :playing && high_trump(s)) -- [:waiting],
         can_bid: acting and s.phase == :bidding,
         bid_vals: bid_values(assigns, nil, nil),
         version: "#{assigns.cursor}|#{length(assigns.actions)}|#{seat}|#{s.phase}"
@@ -753,7 +897,21 @@ defmodule Website45sV3Web.AnalysisComponents do
       data-confirmed={to_string(@confirmed)}
       data-selection-version={@version}
     >
-      <p :if={@hand_seat != 0} class="hand-owner">{seat_name(@state.variant, @hand_seat)}'s hand</p>
+      <p class="hand-seat">
+        <span class="hand-seat-me">
+          <span class="seat-name-text">{seat_name(@state.variant, @hand_seat)}</span>
+          <span :if={@my_status != []} class="seat-sep" aria-hidden="true">·</span>
+          <.seat_status_line status={@my_status} />
+        </span>
+        <button
+          :if={@peek}
+          id="peek-back"
+          type="button"
+          class="hand-peek-back"
+          phx-click="peek"
+          phx-value-seat="0"
+        >Your hand</button>
+      </p>
       <div
         class={["player-hand", if(length(@cards) > 5, do: "player-hand-eight", else: "hand-fan")]}
         data-count={length(@cards)}
@@ -865,33 +1023,50 @@ defmodule Website45sV3Web.AnalysisComponents do
           p={picked_points(@bid_vals, @options, @selected_bid, @selected_suit)}
         />
       </p>
-      <button
-        type="button"
-        id="confirm-bid-button"
-        class="blue-button hand-action"
-        phx-click="confirm_bid"
-        disabled={
-          not @can_bid or not bid_ready?(@selected_bid, @selected_suit, Engine.bagged?(@state))
-        }
-      >{if @selected_suit == "pass", do: "Confirm Pass", else: "Confirm Bid"}</button>
+      <div class={["hand-actions", @can_redeal && "with-redeal"]}>
+        <button
+          :if={@can_redeal}
+          id="redeal-button"
+          type="button"
+          class="redeal-button redeal-side"
+          phx-click="redeal"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+            <path d="M20 4v5h-5" />
+          </svg>
+          <span>Redeal</span>
+        </button>
+        <button
+          type="button"
+          id="confirm-bid-button"
+          class="blue-button hand-action"
+          phx-click="confirm_bid"
+          disabled={
+            not @can_bid or not bid_ready?(@selected_bid, @selected_suit, Engine.bagged?(@state))
+          }
+        >{if @selected_suit == "pass", do: "Confirm Pass", else: "Confirm Bid"}</button>
+      </div>
     <% else %>
       <p id="selection-summary" class="selection-summary" aria-live="polite"></p>
-      <button
-        :if={@state.phase == :discard}
-        type="button"
-        id="confirm-discard-button"
-        class="blue-button hand-action"
-        data-hand-action="confirm_discard"
-        disabled
-      >Choose cards to keep</button>
-      <button
-        :if={@state.phase == :playing}
-        type="button"
-        id="play-card-button"
-        class="blue-button hand-action"
-        data-hand-action="play-card"
-        disabled
-      >Play Card</button>
+      <div class="hand-actions">
+        <button
+          :if={@state.phase == :discard}
+          type="button"
+          id="confirm-discard-button"
+          class="blue-button hand-action"
+          data-hand-action="confirm_discard"
+          disabled
+        >Choose cards to keep</button>
+        <button
+          :if={@state.phase == :playing}
+          type="button"
+          id="play-card-button"
+          class="blue-button hand-action"
+          data-hand-action="play-card"
+          disabled
+        >Play Card</button>
+      </div>
     <% end %>
     """
   end
@@ -951,13 +1126,6 @@ defmodule Website45sV3Web.AnalysisComponents do
           <small class={[side.change < 0 && "negative"]}>{signed(side.change)}</small>
         </div>
       </div>
-      <p class="game-hint">
-        {seat_name(@v, @r.bidder)} bid {@r.bid} <.suit suit={@r.trump} />
-        · {if @r.made,
-          do: "made it with #{Enum.at(@r.points, Variant.side(@v, @r.bidder))}",
-          else: "set with #{Enum.at(@r.points, Variant.side(@v, @r.bidder))}"}
-        <span :if={@r.bonus_seat}> · {seat_name(@v, @r.bonus_seat)} held the best trump</span>
-      </p>
       <div :if={@live} class="final-actions">
         <button
           :if={@state.phase == :hand_over}
@@ -1036,12 +1204,15 @@ defmodule Website45sV3Web.AnalysisComponents do
   defp nav_bar(assigns) do
     ~H"""
     <div class="rail-nav-wrap">
-      <button
-        :if={not @on_main}
-        type="button"
-        class="rail-mainline"
-        phx-click="back_to_game"
-      >Back to game</button>
+      <div :if={not @on_main or not @live} class="rail-where">
+        <span :if={not @live} class="rail-move-count">Move {@cursor} of {length(@actions)}</span>
+        <button
+          :if={not @on_main}
+          type="button"
+          class="rail-mainline"
+          phx-click="back_to_game"
+        >Back to game</button>
+      </div>
       <div class="rail-nav" role="group" aria-label="Move through the game">
         <button
           :if={@settings.mode == :analysis}
@@ -1759,34 +1930,6 @@ defmodule Website45sV3Web.AnalysisComponents do
     """
   end
 
-  attr :who, :string, required: true
-  attr :label, :string, required: true
-  attr :value, :atom, required: true
-
-  defp strength(assigns) do
-    ~H"""
-    <div class="rail-strength" role="group" aria-label={@label}>
-      <span>{@label}</span>
-      <button
-        type="button"
-        class={["seg", @value == :site && "seg-on"]}
-        aria-pressed={to_string(@value == :site)}
-        phx-click="set_strength"
-        phx-value-who={@who}
-        phx-value-strength="site"
-      >Site</button>
-      <button
-        type="button"
-        class={["seg", @value == :strong && "seg-on"]}
-        aria-pressed={to_string(@value == :strong)}
-        phx-click="set_strength"
-        phx-value-who={@who}
-        phx-value-strength="strong"
-      >Strong</button>
-    </div>
-    """
-  end
-
   ## Dialogs: menu, scores, rules, deal editor
 
   def dialogs(assigns) do
@@ -1837,7 +1980,12 @@ defmodule Website45sV3Web.AnalysisComponents do
       <div class="menu-actions">
         <button type="button" class="blue-button" phx-click="new_game">New game</button>
         <button type="button" class="blue-button pass-button" phx-click="rematch">New deal</button>
-        <button type="button" class="blue-button pass-button" phx-click="edit_deal">Edit deal</button>
+        <button
+          type="button"
+          id="edit-deal-button"
+          class="blue-button pass-button"
+          phx-click="edit_deal"
+        >Edit deal</button>
         <button type="button" class="blue-button pass-button" id="copy-link" phx-hook="CopyPageLink">Copy link</button>
       </div>
       <p :if={@link_cut} class="menu-variant">The link holds this line only.</p>
@@ -1862,10 +2010,6 @@ defmodule Website45sV3Web.AnalysisComponents do
         class="blue-button pass-button"
         phx-click="show_hints"
       >Turn on hints</button>
-      <div class="menu-group">
-        <.strength who="opponents" label="Opponents" value={@settings.opponents} />
-        <.strength :if={@setup.variant.teams} who="partner" label="Partner" value={@settings.partner} />
-      </div>
       <div class="menu-links">
         <button type="button" class="menu-link" phx-click="dialog" phx-value-open="rules">Quick rules</button>
         <a href="/" class="menu-link">Forty Fives home</a>
@@ -2096,12 +2240,6 @@ defmodule Website45sV3Web.AnalysisComponents do
             name="game[mode]"
             value={@form["mode"]}
             choices={[{"analysis", "Analysis"}, {"play", "Play"}]}
-          />
-          <.seg_group
-            legend="Bots"
-            name="game[opponents]"
-            value={@form["opponents"]}
-            choices={[{"site", "Site bot"}, {"strong", "Strong bot"}]}
           />
           <.seg_group
             legend="First dealer"

@@ -4550,7 +4550,6 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 
 /* The seats of the analysis board. */
 .game[data-phase="Bidding"] .phase-area, .game[data-phase="Discard"] .phase-area { grid-template-rows: minmax(min-content, 1fr) auto; align-content: stretch; }
-.seat-table { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); align-content: space-evenly; align-items: center; justify-items: center; gap: 6px 4px; width: 100%; max-width: 460px; height: 100%; max-height: 360px; margin: 0 auto; align-self: center; border-radius: 40%; background: radial-gradient(ellipse, #123b50 0%, #0b293d 60%, transparent 72%); }
 .seat-chip { width: 100%; max-width: 130px; min-width: 0; padding: 5px 6px; border: 1px solid var(--line); border-radius: 10px; background: #0b263a; text-align: center; }
 .seat-chip.seat-on-turn { border-color: var(--accent); }
 .seat-name, .player-name { display: flex; justify-content: center; gap: 4px; min-width: 0; max-width: 100%; font-size: .8125rem; line-height: 1.4; color: var(--muted); }
@@ -4875,8 +4874,6 @@ dialog.score-overlay::backdrop { background: transparent; }
 @media (max-height: 700px) {
   .game { --hand-card: 62px; gap: 6px; }
   .game .phase-title { font-size: 1.625rem; }
-  /* Not enough height for the table: one row of left, partner, right. */
-  .seat-table { grid-template-columns: 1fr 1.4fr 1fr; grid-template-rows: auto; height: auto; background: none; }
   .trump-chip { --chip-h: 3.2; --chip-w: 3.25; min-width: 3em; padding: .25em .5em .1875em; }
   .trump-chip-suit { font-size: 1.875em; }
   .seat-row .seat-chip { padding: 3px 4px; }
@@ -4924,12 +4921,6 @@ dialog.score-overlay::backdrop { background: transparent; }
   .hand-seat { height: 18px; }
   .player-hand-eight { grid-template-columns: repeat(4, minmax(0, 36px)); }
   .game[data-phase="Scoring"] .game-play-area, .game[data-phase="Final Scoring"] .game-play-area { grid-template-columns: 1fr; }
-  .game:not(.game-live)[data-phase="Discard"] .game-play-area { grid-template-columns: 1fr; grid-template-rows: auto auto; gap: 4px; align-content: center; }
-  .game[data-phase="Discard"] .seat-table { display: none; }
-  /* With no seats above the hand, trump stays over it, not in it. */
-  .board-game[data-seats="4"][data-phase="Discard"] .trump-chip { top: auto; bottom: 0; }
-  .game:not(.game-live)[data-phase="Discard"] .hand-panel { max-width: 750px; }
-  .game:not(.game-live)[data-phase="Discard"] .player-hand-eight { grid-template-columns: repeat(8, minmax(0, 60px)); }
   /* Eight cards to keep from need the full width in one row; that player's
      own line above the hand carries the bid and trump. Everyone else keeps
      the table beside their five cards, as in play. */
@@ -5065,31 +5056,23 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .board-icon { display: block; width: 22px; height: 22px; margin: auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .board-icon-fill { fill: currentColor; }
 
-/* Header: the score opens the score sheet; one menu button for the rest. */
-.board-score { min-height: 44px; padding: 2px 12px; border: 1px solid transparent; border-radius: 9px; background: none; font: inherit; font-size: .75rem; color: var(--muted); cursor: pointer; flex: 1; }
-.board-score:hover { background: #102c40; border-color: var(--line); }
+/* The table is the live one (.game-live); the header's last button opens
+   the board's menu. */
 .board-menu-button { width: 44px; padding: 0; }
-/* Edit deal: its name where the header has room, the pencil alone where a
-   three-digit score needs the width. */
-.board-edit-button .board-icon { display: none; }
-@media (max-width: 359px) {
-  .board-edit-button { width: 44px; padding: 0; }
-  .board-edit-button .board-icon { display: block; }
-  .board-edit-label { display: none; }
-}
-
-/* Status: whose turn, then the facts of the hand. */
-.board-status { gap: 0; }
-.board-status .turn-line { justify-content: space-between; }
-.board-history-tag { flex: none; padding: 1px 10px; border-radius: 999px; border: 1px solid #49677b; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* A tap on a seat shows its hand in the hand panel. */
+button.seat-chip { display: block; margin: 0; font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+button.seat-chip:hover { background: #102c40; }
+button.seat-chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.seat-chip.seat-peek { border-color: #d2e8f9; background: #12324a; box-shadow: inset 0 0 0 1px #d2e8f9; }
+.hand-peek-back { min-height: 24px; margin: -4px 0; padding: 0 10px; border: 1px solid var(--accent); border-radius: 999px; background: transparent; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; }
+.hand-peek-back:hover { background: #12324a; }
 
 .pts { font-variant-numeric: tabular-nums; font-weight: 700; }
 .ctext { font-weight: 700; white-space: nowrap; margin-right: .3em; color: #f0f7fc; }
 .ctext:last-child { margin-right: 0; }
 .ctext.suit-red { color: var(--red-suit); }
-.board-rail .suit { color: #f0f7fc; }
-.board-rail .suit-red { color: var(--red-suit); }
-.hand-owner { text-align: center; font-size: .8125rem; color: var(--accent); }
+/* In the panel every suit is white: red there is for blunders. */
+.board-rail .suit, .board-rail .suit-red, .board-rail .ctext.suit-red { color: #f0f7fc; }
 
 /* Hints on the table itself: a points pill on each card you may play and
    on each bid button, gold where the choice reaches the best value. */
@@ -5098,12 +5081,6 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .card-value-best, .pill-best { background: var(--won); color: #071f31; }
 /* In the fanned hand the value sits in the strip of each card left showing. */
 .hand-fan .card-value { left: 3px; transform: none; padding-inline: 5px; }
-.board-game .hand-fan .card-button[aria-pressed="true"] { outline-offset: 0; }
-.board-game .hand-fan .grayed-out { opacity: 1; filter: brightness(.45) saturate(.6); }
-/* Trump in the table's bottom-left corner; with four seats, in the top-left
-   corner, as at the live table. */
-.board-game .trump-chip { position: absolute; left: 0; bottom: 0; grid-area: auto; }
-.board-game[data-seats="4"] .trump-chip { top: 0; bottom: auto; }
 .pill { display: inline-block; vertical-align: 1px; margin-left: 6px; }
 .pill-empty { visibility: hidden; }
 /* With hints on, bid keys always hold a pill line, so they keep one size
@@ -5111,45 +5088,30 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .game .bid-hinted { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 56px; padding: 2px; }
 .bid-hinted .pill { margin-left: 0; padding-inline: 5px; }
 
-/* Seats around the table for two to six players. Position 0 is you. */
-.board-seats.seats-2 .pos-1, .board-seats.seats-4 .pos-2 { grid-area: 1 / 1 / 2 / -1; }
-.board-seats .pos-0 { grid-area: 3 / 1 / 4 / -1; width: max-content; min-width: min(130px, 100%); max-width: min(100%, 240px); }
-.board-seats.seats-3 .pos-1, .board-seats.seats-5 .pos-2, .board-seats.seats-6 .pos-2 { grid-area: 1 / 1; }
-.board-seats.seats-3 .pos-2, .board-seats.seats-5 .pos-3, .board-seats.seats-6 .pos-4 { grid-area: 1 / 3; }
-.board-seats.seats-6 .pos-3 { grid-area: 1 / 2; }
-.board-seats.seats-4 .pos-1, .board-seats.seats-5 .pos-1, .board-seats.seats-6 .pos-1 { grid-area: 2 / 1; }
-.board-seats.seats-4 .pos-3, .board-seats.seats-5 .pos-4, .board-seats.seats-6 .pos-5 { grid-area: 2 / 3; }
-.board-seats.seats-4 .pos-2 { width: max-content; min-width: min(130px, 100%); max-width: min(100%, 240px); }
-
-.board-table { --card-w: 28cqw; }
-.board-table img, .board-table .empty-card { width: clamp(28px, min(var(--card-w), calc((100cqh - 76px) / 3.2)), 90px); }
-.board-table.seats-2 { grid-template-columns: 1fr; }
-.board-table.seats-2 .pos-1 { grid-area: 1 / 1; }
-.board-table.seats-2 .pos-0 { grid-area: 2 / 1; }
-.board-table.seats-3 .pos-1 { grid-area: 1 / 1; }
-.board-table.seats-3 .pos-2 { grid-area: 1 / 3; }
-.board-table.seats-3 .pos-0 { grid-area: 2 / 2; }
-/* Four seats make the live table's diamond: partner over you, left and
-   right halfway between, close in on either side. */
-.board-table.seats-4 { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
-.board-table.seats-4 .pos-0 { grid-area: 2 / 2; }
-.board-table.seats-4 .pos-1 { grid-area: 1 / 1 / 3 / 2; justify-self: end; width: auto; margin-right: 12px; }
-.board-table.seats-4 .pos-2 { grid-area: 1 / 2; }
-.board-table.seats-4 .pos-3 { grid-area: 1 / 3 / 3 / 4; justify-self: start; width: auto; margin-left: 12px; }
-.board-table.seats-5 { --card-w: 21cqw; grid-template-columns: repeat(4, 1fr); }
-.board-table.seats-5 .pos-1 { grid-area: 1 / 1 / 3 / 2; }
-.board-table.seats-5 .pos-2 { grid-area: 1 / 2; }
-.board-table.seats-5 .pos-3 { grid-area: 1 / 3; }
-.board-table.seats-5 .pos-4 { grid-area: 1 / 4 / 3 / 5; }
-.board-table.seats-5 .pos-0 { grid-area: 2 / 2 / 3 / 4; }
-.board-table.seats-6 { --card-w: 17cqw; grid-template-columns: repeat(5, 1fr); }
-.board-table.seats-6 .pos-1 { grid-area: 1 / 1 / 3 / 2; }
-.board-table.seats-6 .pos-2 { grid-area: 1 / 2; }
-.board-table.seats-6 .pos-3 { grid-area: 1 / 3; }
-.board-table.seats-6 .pos-4 { grid-area: 1 / 4; }
-.board-table.seats-6 .pos-5 { grid-area: 1 / 5 / 3 / 6; }
-.board-table.seats-6 .pos-0 { grid-area: 2 / 3; }
-.board-table .player-name { max-width: 100%; }
+/* Cutthroat: the other seats in one row, the trick's cards under their
+   names, yours below the middle, trump in the bottom-left corner. */
+.board-game .seats-2 { --seat-cols: minmax(0, 1fr); }
+.board-game .seats-3 { --seat-cols: repeat(2, minmax(0, 1fr)); }
+.board-game .seats-5 { --seat-cols: repeat(4, minmax(0, 1fr)); }
+.board-game .seats-6 { --seat-cols: repeat(5, minmax(0, 1fr)); }
+.board-game .trick:not(.seats-4) { grid-template-columns: var(--seat-cols); column-gap: 4px; }
+.board-game .trick:not(.seats-4) .trick-slot { justify-self: center; margin: 0; }
+.board-game .trick:not(.seats-4) .slot-0 { grid-area: 2 / 1 / 3 / -1; }
+.board-game .trick:not(.seats-4) .trump-chip { grid-area: 2 / 1; align-self: end; }
+.board-game .trick.seats-5 { --trick-card: clamp(28px, min(21cqw, calc((100cqh - 6px) / 3.0625)), 90px); }
+.board-game .trick.seats-6 { --trick-card: clamp(28px, min(17cqw, calc((100cqh - 6px) / 3.0625)), 90px); }
+.board-game .trick.seats-2 .slot-1 { grid-area: 1 / 1; }
+.board-game .trick.seats-3 .slot-1 { grid-area: 1 / 1; }
+.board-game .trick.seats-3 .slot-2 { grid-area: 1 / 2; }
+.board-game .trick.seats-5 .slot-1 { grid-area: 1 / 1; }
+.board-game .trick.seats-5 .slot-2 { grid-area: 1 / 2; }
+.board-game .trick.seats-5 .slot-3 { grid-area: 1 / 3; }
+.board-game .trick.seats-5 .slot-4 { grid-area: 1 / 4; }
+.board-game .trick.seats-6 .slot-1 { grid-area: 1 / 1; }
+.board-game .trick.seats-6 .slot-2 { grid-area: 1 / 2; }
+.board-game .trick.seats-6 .slot-3 { grid-area: 1 / 3; }
+.board-game .trick.seats-6 .slot-4 { grid-area: 1 / 4; }
+.board-game .trick.seats-6 .slot-5 { grid-area: 1 / 5; }
 
 .score-totals-3, .score-totals-4, .score-totals-5, .score-totals-6 { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
 .score-totals small.negative { color: var(--red-suit); }
@@ -5323,6 +5285,9 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .editor-grid { display: grid; gap: 8px; }
 .editor-suit { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .editor-card { position: relative; min-height: 44px; padding: 2px; border: 2px solid transparent; border-radius: 8px; background: #e5eff5; color: #071f31; font-size: .9375rem; font-weight: 700; cursor: pointer; font-variant-numeric: tabular-nums; }
+.rail-where { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rail-move-count { padding-left: 6px; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rail-where .rail-mainline { margin-left: auto; padding: 0 14px; }
 .editor-card.suit-red { color: #b51b32; }
 .editor-card-taken { background: #9fb4c3; }
 .editor-card-mine { opacity: 1; border-color: #0069d9; background: #81cbf8; box-shadow: 0 0 0 2px #81cbf8; }

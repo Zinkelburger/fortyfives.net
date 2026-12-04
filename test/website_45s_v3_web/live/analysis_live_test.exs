@@ -39,7 +39,7 @@ defmodule Website45sV3Web.AnalysisLiveTest do
 
   test "dealing starts a game whose link holds it", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/analysis")
-    path = start(view, %{variant: "ct3", mode: "play", opponents: "site", dealer: "me"})
+    path = start(view, %{variant: "ct3", mode: "play", dealer: "me"})
     assert path =~ "/analysis?g="
     assert render(view) =~ "Bidding"
     # Play mode: no hints or panel.
@@ -121,7 +121,7 @@ defmodule Website45sV3Web.AnalysisLiveTest do
 
     test "a game dealt from the setup screen asks with its weights", %{conn: conn} do
       {:ok, view, _} = live(conn, ~p"/analysis")
-      start(view, %{variant: "team4", mode: "analysis", opponents: "site", dealer: "me"})
+      start(view, %{variant: "team4", mode: "analysis", dealer: "me"})
       assert_push_event(view, "analysis:eval", %{weights: url})
       assert url == Advisor.weights_path(Variant.get!("team4"))
     end
@@ -359,6 +359,7 @@ defmodule Website45sV3Web.AnalysisLiveTest do
     render_click(view, "editor_apply", %{})
     refute has_element?(view, ".editor")
 
+    view |> element("#open-menu") |> render_click()
     view |> element("#edit-deal-button") |> render_click()
     assert has_element?(view, ".editor")
     render_click(view, "editor_clear_all", %{})
@@ -406,39 +407,145 @@ defmodule Website45sV3Web.AnalysisLiveTest do
     assert has_element?(view, "#player-hand #confirm-bid-button")
   end
 
+  test "new games play the strong bots, with no choice offered", %{conn: conn} do
+    {:ok, view, html} = live(conn, ~p"/analysis")
+    refute html =~ "Site bot"
+    refute html =~ "Strong bot"
+    path = start(view, %{variant: "team4", mode: "play", dealer: "me"})
+    %{"g" => code} = URI.decode_query(URI.parse(path).query)
+    {:ok, _setup, settings, _actions} = Codec.decode(code)
+    assert settings.opponents == :strong
+    assert settings.partner == :strong
+  end
+
+  test "Redeal deals your hand again until you bid", %{conn: conn} do
+    # Dealer 3: you bid first.
+    {:ok, view, _} = live(conn, game_url("team4", [], %Settings{mode: :play}))
+    before = hand_cards(view)
+    view |> element("#redeal-button") |> render_click()
+
+    path = last_patch(view)
+    %{"g" => code} = URI.decode_query(URI.parse(path).query)
+    {:ok, setup, _settings, []} = Codec.decode(code)
+    assert Map.has_key?(setup.decks, 1)
+
+    assert Enum.sort(hand_cards(view)) ==
+             Enum.sort(Enum.map(Engine.new(setup).dealt[0], &Cards.encode/1))
+
+    refute Enum.sort(hand_cards(view)) == Enum.sort(before)
+
+    render_click(view, "set_bid_pass", %{})
+    render_click(view, "confirm_bid", %{})
+    refute has_element?(view, "#redeal-button")
+    render_click(view, "redeal", %{})
+    assert {:ok, ^setup, _, [_ | _]} = Codec.decode(game_code(view))
+  end
+
+  test "Redeal is not offered for a hand another line also plays" do
+    v = Variant.get!("ct2")
+    setup = %Setup{variant: v, seed: 31, dealer: 1}
+    state = Engine.new(setup)
+    first = bot_hand(state, [])
+
+    # The same hand with another first card from the leader.
+    {:ok, at_lead} = Engine.replay(setup, Enum.take(first, length(first) - 10))
+    [{:play, leader, card} | _] = Enum.drop(first, length(first) - 10)
+    other = Enum.find(Engine.legal_cards(at_lead, leader), &(&1 != card))
+    {:ok, next} = Engine.apply_action(at_lead, {:play, leader, other})
+    second = bot_hand(next, Enum.take(first, length(first) - 10) ++ [{:play, leader, other}])
+
+    a = fn lines ->
+      tree =
+        Enum.reduce(lines, %Tree{}, fn line, tree ->
+          {tree, _} =
+            Enum.reduce(line, {tree, Tree.root()}, fn action, {tree, parent} ->
+              Tree.add(tree, parent, action)
+            end)
+
+          tree
+        end)
+
+      line = Tree.mainline(tree)
+      actions = Enum.map(line, &Tree.action(tree, &1))
+      {:ok, state} = Engine.replay(setup, actions)
+      %{state: state, tree: tree, line: line, actions: actions, cursor: length(line)}
+    end
+
+    assert Website45sV3Web.AnalysisLive.can_redeal?(a.([first ++ [:next_hand]]))
+
+    refute Website45sV3Web.AnalysisLive.can_redeal?(
+             a.([first ++ [:next_hand], second ++ [:next_hand]])
+           )
+
+    # A line that stops before the second hand does not count.
+    assert Website45sV3Web.AnalysisLive.can_redeal?(a.([first ++ [:next_hand], second]))
+  end
+
+  # The moves to the end of the hand from `state`, every seat the site bot.
+  defp bot_hand(%{phase: :hand_over}, acc), do: acc
+
+  defp bot_hand(state, acc) do
+    [seat | _] = Engine.to_act(state)
+    action = Advisor.move(state, seat, [])
+    {:ok, next} = Engine.apply_action(state, action)
+    bot_hand(next, acc ++ [action])
+  end
+
+  test "a tap on a seat shows its hand, and its choices when looking back", %{conn: conn} do
+    setup = %Setup{variant: Variant.get!("team4"), seed: 31, dealer: 3}
+    # You pass; the site bots bid after you.
+    {:ok, view, _} = live(conn, game_url("team4", [{:bid, 0, {0, nil}}]))
+    actions = game_actions(view)
+    {:ok, state} = Engine.replay(setup, actions)
+    mine = hand_cards(view)
+
+    view |> element("#seat-chip-1") |> render_click()
+    assert has_element?(view, "#seat-chip-1.seat-peek")
+    assert Enum.sort(hand_cards(view)) == Enum.sort(Enum.map(state.hands[1], &Cards.encode/1))
+    assert cards(view, :enabled) == []
+
+    # Back to the position before Left's bid: its choices are asked for.
+    render_click(view, "nav", %{"to" => "start"})
+    render_click(view, "nav", %{"to" => "forward"})
+    assert render(view) =~ "Thinking…"
+
+    view |> element("#peek-back") |> render_click()
+    refute has_element?(view, ".seat-peek")
+    assert Enum.sort(hand_cards(view)) == Enum.sort(mine)
+    refute render(view) =~ "Thinking…"
+  end
+
+  test "in Play the seats are not for tapping", %{conn: conn} do
+    {:ok, view, _} = live(conn, game_url("team4", [], %Settings{mode: :play}))
+    refute has_element?(view, "button#seat-chip-1")
+    mine = hand_cards(view)
+    render_click(view, "peek", %{"seat" => "1"})
+    assert hand_cards(view) == mine
+  end
+
+  defp hand_cards(view), do: cards(view, :any)
+
+  defp game_code(view) do
+    Process.sleep(20)
+    %{"g" => code} = URI.decode_query(URI.parse(last_patch(view)).query)
+    code
+  end
+
   # Makes your moves (pass, keep the first card, play the first legal card)
   # until the game ends or `limit` moves were made.
   defp play_out(view, 0), do: view
 
   defp play_out(view, limit) do
-    html = render(view)
-
     cond do
-      html =~ "Game over" ->
+      render(view) =~ "Game over" ->
         view
 
       has_element?(view, "#next-hand-button") ->
         render_click(view, "next_hand", %{})
         play_out(view, limit - 1)
 
-      html =~ "Bagged · choose trump" ->
-        render_click(view, "set_bid_suit", %{"bid-suit" => "hearts"})
-        render_click(view, "confirm_bid", %{})
-        play_out(view, limit - 1)
-
-      html =~ "Your bid" ->
-        render_click(view, "set_bid_pass", %{})
-        render_click(view, "confirm_bid", %{})
-        play_out(view, limit - 1)
-
-      html =~ "Your keep" ->
-        [card | _] = cards(view, :any)
-        render_click(view, "confirm_discard", %{"cards" => [card]})
-        play_out(view, limit - 1)
-
-      html =~ "Your turn" ->
-        [card | _] = cards(view, :enabled)
-        render_click(view, "play-card", %{"cards" => [card]})
+      has_element?(view, ~s(#turn-line[data-your-turn="true"])) ->
+        my_move(view, phase(view))
         play_out(view, limit - 1)
 
       true ->
@@ -446,6 +553,30 @@ defmodule Website45sV3Web.AnalysisLiveTest do
         Process.sleep(5)
         play_out(view, limit - 1)
     end
+  end
+
+  defp phase(view) do
+    [_, phase] = Regex.run(~r/id="game-container"[^>]*data-phase="([^"]+)"/, render(view))
+    phase
+  end
+
+  defp my_move(view, "Bidding") do
+    # Bagged: Pass is off, so choose trump.
+    if has_element?(view, "#pass-bid-button[disabled]"),
+      do: render_click(view, "set_bid_suit", %{"bid-suit" => "hearts"}),
+      else: render_click(view, "set_bid_pass", %{})
+
+    render_click(view, "confirm_bid", %{})
+  end
+
+  defp my_move(view, "Discard") do
+    [card | _] = cards(view, :any)
+    render_click(view, "confirm_discard", %{"cards" => [card]})
+  end
+
+  defp my_move(view, "Playing") do
+    [card | _] = cards(view, :enabled)
+    render_click(view, "play-card", %{"cards" => [card]})
   end
 
   defp cards(view, selector) do

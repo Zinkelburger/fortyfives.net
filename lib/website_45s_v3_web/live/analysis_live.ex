@@ -58,6 +58,7 @@ defmodule Website45sV3Web.AnalysisLive do
        game: nil,
        control_all: false,
        reveal: false,
+       peek: nil,
        options: nil,
        options_key: nil,
        judgments: %{},
@@ -80,7 +81,7 @@ defmodule Website45sV3Web.AnalysisLive do
   end
 
   defp default_form,
-    do: %{"variant" => "team4", "mode" => "analysis", "opponents" => "site", "dealer" => "random"}
+    do: %{"variant" => "team4", "mode" => "analysis", "dealer" => "random"}
 
   @impl true
   def handle_params(%{"g" => code} = params, _uri, socket) do
@@ -131,6 +132,7 @@ defmodule Website45sV3Web.AnalysisLive do
       settings: settings,
       tree: tree,
       link_cut: false,
+      peek: nil,
       game: make_ref(),
       line: [],
       actions: [],
@@ -329,15 +331,72 @@ defmodule Website45sV3Web.AnalysisLive do
     end
   end
 
+  ## Redeal
+
+  # A new deal for this hand, as at the live table: until you have bid it,
+  # at the end of the line, and only where no other line of the tree plays
+  # this hand (they would be dealt the new cards too).
+  @doc false
+  def can_redeal?(%{state: %{phase: :bidding} = state} = a) do
+    live?(a) and not Map.has_key?(state.bids, @me) and only_line_into_hand?(a)
+  end
+
+  def can_redeal?(_assigns), do: false
+
+  # The move that dealt the hand on the board (the root for the first).
+  defp hand_start(a) do
+    a.line
+    |> Enum.take(a.cursor)
+    |> Enum.filter(&(Tree.action(a.tree, &1) == :next_hand))
+    |> List.last(Tree.root())
+  end
+
+  defp only_line_into_hand?(%{state: %{hand_no: 1}}), do: true
+
+  defp only_line_into_hand?(%{tree: tree, state: %{hand_no: hand}} = a) do
+    start = hand_start(a)
+
+    tree
+    |> Tree.preorder()
+    |> Enum.filter(fn id ->
+      Tree.action(tree, id) == :next_hand and
+        Enum.count(Tree.actions(tree, id), &(&1 == :next_hand)) == hand - 1
+    end)
+    |> Enum.all?(&(&1 == start))
+  end
+
+  # The hand's moves go, and it is dealt from a new shuffle.
+  defp redeal(socket) do
+    a = socket.assigns
+    start = hand_start(a)
+    tree = Enum.reduce(Tree.children(a.tree, start), a.tree, &Tree.delete(&2, &1))
+    setup = %{a.setup | decks: Map.put(a.setup.decks, a.state.hand_no, Enum.shuffle(0..51))}
+
+    socket
+    |> assign(setup: setup, tree: tree, menu: nil)
+    |> set_line(Tree.path(tree, start))
+    |> goto(length(Tree.path(tree, start)))
+    |> push_game()
+  end
+
   ## Seats
 
   # Who the board plays for: you, or every seat when "Move for every seat" is on.
   defp human?(assigns, seat), do: seat == @me or assigns.control_all
 
-  # The seat whose hand is in the hand panel.
-  def hand_seat(assigns) do
+  # The seat the board moves for: you, or with "Move for every seat" the
+  # one to move.
+  def turn_seat(assigns) do
     if assigns.control_all, do: focus_seat(assigns) || @me, else: @me
   end
+
+  # The seat whose hand is in the hand panel: the seat tapped on the table,
+  # or the one the board moves for.
+  def hand_seat(assigns), do: assigns.peek || turn_seat(assigns)
+
+  # Tapping a seat shows its hand: while analysing, and once the game is over.
+  @doc false
+  def can_peek?(assigns), do: hints?(assigns)
 
   # The seat whose decision the hints are about: the next move of the line
   # when looking back, otherwise the seat at the board.
@@ -374,7 +433,9 @@ defmodule Website45sV3Web.AnalysisLive do
   # hands", or when you move for every seat.
   def show_options?(assigns) do
     seat = focus_seat(assigns)
-    hints?(assigns) and seat != nil and (seat == @me or assigns.reveal or assigns.control_all)
+
+    hints?(assigns) and seat != nil and
+      (seat == @me or seat == assigns.peek or assigns.reveal or assigns.control_all)
   end
 
   ## Hints and review: the browser values the positions
@@ -715,7 +776,7 @@ defmodule Website45sV3Web.AnalysisLive do
           nil
       end
 
-    with seat when seat != nil <- hand_seat_if_acting(a),
+    with seat when seat != nil <- turn_seat_if_acting(a),
          true <- bid in Engine.legal_bids(a.state) do
       {:noreply, play(socket, {:bid, seat, bid})}
     else
@@ -723,6 +784,12 @@ defmodule Website45sV3Web.AnalysisLive do
         {:noreply,
          assign(socket, bid_error: "Choose a bid higher than the current one, and a suit.")}
     end
+  end
+
+  def handle_event("redeal", _params, socket) do
+    if can_redeal?(socket.assigns),
+      do: {:noreply, redeal(socket)},
+      else: {:noreply, socket}
   end
 
   def handle_event("next_hand", _params, socket) do
@@ -910,12 +977,18 @@ defmodule Website45sV3Web.AnalysisLive do
     end
   end
 
-  def handle_event("set_strength", %{"who" => who, "strength" => s}, socket)
-      when who in ["opponents", "partner"] and s in ["site", "strong"] do
-    settings =
-      Map.put(socket.assigns.settings, String.to_existing_atom(who), String.to_existing_atom(s))
+  # A tap on a seat shows its hand; on the seat shown, or "Your hand", yours.
+  def handle_event("peek", %{"seat" => seat}, socket) do
+    a = socket.assigns
 
-    {:noreply, socket |> assign(settings: settings) |> push_game()}
+    case a.state && parse_int(seat, 0..(a.setup.variant.n - 1)) do
+      seat when is_integer(seat) ->
+        peek = if seat == @me or seat == a.peek or not can_peek?(a), do: nil, else: seat
+        {:noreply, socket |> assign(peek: peek, options_key: nil) |> request_options()}
+
+      _ ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("show_hints", _params, socket) do
@@ -1081,8 +1154,13 @@ defmodule Website45sV3Web.AnalysisLive do
 
   # The seat whose hand is shown, when it is that seat's move and the board
   # plays for it.
-  defp hand_seat_if_acting(a) do
-    seat = hand_seat(a)
+  defp hand_seat_if_acting(a), do: acting_seat(a, hand_seat(a))
+
+  # The seat the board moves for, when it is that seat's move (bids are made
+  # with a hand of another seat shown).
+  defp turn_seat_if_acting(a), do: acting_seat(a, turn_seat(a))
+
+  defp acting_seat(a, seat) do
     if (a.state && seat in Engine.to_act(a.state)) and human?(a, seat), do: seat
   end
 
@@ -1112,13 +1190,12 @@ defmodule Website45sV3Web.AnalysisLive do
     |> push_game()
   end
 
+  # New games always play the trained bots; a link from before keeps its own.
   defp settings_from(form) do
-    strength = if form["opponents"] == "strong", do: :strong, else: :site
-
     %Settings{
       mode: if(form["mode"] == "play", do: :play, else: :analysis),
-      opponents: strength,
-      partner: strength
+      opponents: :strong,
+      partner: :strong
     }
   end
 
@@ -1177,9 +1254,13 @@ defmodule Website45sV3Web.AnalysisLive do
       |> assign(:hints, hints?(assigns))
       |> assign(:focus, focus_seat(assigns))
       |> assign(:hand_seat, hand_seat(assigns))
+      |> assign(:turn_seat, turn_seat(assigns))
+      |> assign(:hand_mine, human?(assigns, hand_seat(assigns)))
+      |> assign(:can_peek, can_peek?(assigns))
       |> assign(:live, live?(assigns))
       |> assign(:show_options, show_options?(assigns))
       |> assign(:switch_lines, can_browse?(assigns) and forks?(assigns.tree))
+      |> assign(:can_redeal, can_redeal?(assigns))
 
     ~H"""
     <.board {assigns} />

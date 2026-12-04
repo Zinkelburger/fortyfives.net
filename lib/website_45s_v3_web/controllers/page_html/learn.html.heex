@@ -39,65 +39,24 @@
           <h1>45s Rules</h1>
           <.print_button />
         </div>
-        <p class="learn-lead">
-          Forty Fives (45s) is a trick-taking card game for four players in two teams.
-          Each player gets five cards, the high bidder names trump, and the first
-          team to 120 points wins. These are the Merrimack Valley rules.
-        </p>
+        <p class="learn-lead">Four players. Two teams. First to 120 points wins.</p>
+        <p class="learn-region">Merrimack Valley rules</p>
         <p class="learn-paper">From fortyfives.net, where you can play 45s online.</p>
       </header>
 
-      <section id="glance" data-rules-section="At a glance">
-        <h2>At a glance</h2>
-        <%!-- The table, and a hand in five lines numbered as the steps below
-             are: the deal, then the briefs of the Quick rules the table and
-             the analysis board show (RulesGuide.glance/0). --%>
-        <.seats hand={@replay} steps={@glance} />
-      </section>
-
-      <section id="cards" data-rules-section="Card ranks">
-        <h2>Card ranks</h2>
-        <p class="learn-list-head"><strong>Who wins</strong></p>
-        <ul class="learn-list learn-points">
-          <li>Any trump beats any off-suit card.</li>
-          <li>A higher trump beats a lower trump.</li>
-          <li>When no trump is played, a higher card of the suit led beats a lower one.</li>
-        </ul>
-
-        <p class="learn-list-head"><strong>Special rules</strong></p>
-        <ul class="learn-list learn-points">
-          <li><strong>5 and Jack of trump:</strong> These are the two highest cards.</li>
-          <li>
-            <strong>Ace of Hearts:</strong>
-            It is always trump, like a wildcard. It is the third-highest card.
-          </li>
-          <li><strong>Red 2 to 10:</strong> The higher card wins (10 beats 9).</li>
-          <li><strong>Black 2 to 10:</strong> The lower card wins (2 beats 3).</li>
-        </ul>
-
-        <section id="trump-order" data-rules-section="Trump">
-          <h3>Trump, highest first</h3>
-          <.trump_ranks rows={@trump_rows} />
-        </section>
-
-        <section id="off-suit-order" data-rules-section="Off suit">
-          <h3>Off suit, highest first</h3>
-          <p class="learn-ranks-key">
-            The outlined <strong>5, Jack, and Ace</strong> change value when off suit.
-          </p>
-          <.off_suit_ranks rows={@off_suit_rows} />
-        </section>
-      </section>
-
-      <%!-- A hand in its five steps (RulesGuide.steps/0), each numbered in its
-           heading and in the contents lists. What belongs to a step sits
-           inside it: Bagged in Bid, Reneging in Play, Winning in
-           Score. A play-along row ends the part it plays. --%>
       <section id="hand" data-rules-section="How a hand works">
         <h2>How a hand works</h2>
-        <p>Hands repeat until a team has 120 points.</p>
+        <p>
+          The high bidder names <strong>trump</strong>.
+          Players trade cards, then play five <strong>tricks</strong>.
+          In each trick, everyone plays one card and the best card wins.
+        </p>
 
-        <section id="deal" data-rules-section="1. Deal">
+        <div id="glance" class="learn-replay">
+          <.seats hand={@replay} steps={@glance} />
+        </div>
+
+        <section id="deal" data-rules-section="Deal">
           <.step_heading number={1} title="Deal" />
           <ul class="learn-list learn-points">
             <li>The dealer gives each player 5 cards.</li>
@@ -106,14 +65,15 @@
           </ul>
         </section>
 
-        <section id="bid" data-rules-section="2. Bid">
+        <section id="bid" data-rules-section="Bid">
           <.step_heading number={2} title="Bid" />
           <ul class="learn-list learn-points">
             <li>
-              Bidding starts with the player to the dealer's left
-              and goes around once, ending at the dealer.
+              Bidding goes clockwise once around the table, starting left of the dealer.
             </li>
-            <li>Each player bids 15, 20, 25, 30, or passes.</li>
+            <li>
+              Bid the points your team expects to take (15, 20, 25, or 30), or pass.
+            </li>
             <li>A bid has to be higher than the one before it.</li>
             <li>The high bidder names trump.</li>
           </ul>
@@ -124,11 +84,11 @@
           <.play_along
             scene={:bidding}
             state={@play_along.bidding}
-            open={:bidding in @play_open}
+            open={@play_open == :bidding}
           />
         </section>
 
-        <section id="keep" data-rules-section="3. Keep">
+        <section id="keep" data-rules-section="Keep">
           <.step_heading number={3} title="Keep" />
           <ol class="learn-list">
             <li>
@@ -140,11 +100,11 @@
           <.play_along
             scene={:discarding}
             state={@play_along.discarding}
-            open={:discarding in @play_open}
+            open={@play_open == :discarding}
           />
         </section>
 
-        <section id="play" data-rules-section="4. Play">
+        <section id="play" data-rules-section="Play">
           <.step_heading number={4} title="Play" />
           <p>A hand is 5 tricks.</p>
           <ol class="learn-list">
@@ -158,12 +118,10 @@
           <p>The suit of the first card played in a trick is the suit led.</p>
           <ul class="learn-list learn-points">
             <li>
-              <strong>You hold the suit led:</strong>
-              You have to follow suit or play a trump. You can always play a trump.
+              <strong>You hold the suit led:</strong> Follow the suit led or play a trump.
             </li>
             <li>
-              <strong>You have none of the suit led:</strong>
-              You can play any card. You never have to play a trump.
+              <strong>You have none of the suit led:</strong> Play any card.
             </li>
             <li>
               <strong>Trump is led:</strong>
@@ -181,42 +139,38 @@
           <.play_along
             scene={:playing}
             state={@play_along.playing}
-            open={:playing in @play_open}
+            open={@play_open == :playing}
           />
 
-          <h4 id="reneging">Reneging</h4>
-          <p>
-            To renege is to keep a trump in your hand when trump is led. Only the top three
-            trumps can renege, and only when the trump led is lower.
-          </p>
-          <.top_trumps cards={@top_trumps} />
-          <ul class="learn-list learn-points">
-            <li>
-              <strong>A lower trump is led:</strong>
-              The top three trumps can renege. If they are your only trumps, you can play any card.
-            </li>
-            <li>
-              <strong>A higher trump is led:</strong>
-              They cannot renege. The 5 forces the Jack and the Ace of Hearts to be played, and the
-              Jack forces the Ace of Hearts to be played.
-            </li>
-          </ul>
-          <.renege_cases cases={@renege_cases} />
-          <.play_along
-            scene={:reneging}
-            state={@play_along.reneging}
-            open={:reneging in @play_open}
-          />
+          <details
+            id="renege-details"
+            class="learn-disclosure"
+            phx-mounted={JS.ignore_attributes(["open"])}
+          >
+            <summary>Reneging</summary>
+            <section id="reneging" data-rules-section="Reneging" aria-label="Reneging">
+              <p>
+                The 5 and Jack of trump and the Ace of Hearts can be held back when a lower
+                trump is led. This is called reneging. You can play a card from another suit
+                if every trump in your hand can be held back.
+              </p>
+              <.top_trumps cards={@top_trumps} />
+              <.renege_cases cases={@renege_cases} />
+              <.play_along
+                scene={:reneging}
+                state={@play_along.reneging}
+                open={@play_open == :reneging}
+              />
+            </section>
+          </details>
         </section>
 
-        <section id="score" data-rules-section="5. Score">
+        <section id="score" data-rules-section="Score">
           <.step_heading number={5} title="Score" />
           <ul class="learn-list learn-points">
             <li>Each trick is worth 5 points.</li>
-            <li>
-              The team that played the highest trump in the hand scores 5 more points.
-            </li>
-            <li>A hand is worth 30 points in all.</li>
+            <li>{Website45sV3Web.RulesGuide.high_trump_bonus()}</li>
+            <li>A hand is worth up to 30 points. If nobody plays trump, it’s worth 25.</li>
           </ul>
           <p class="learn-list-head"><strong>Who scores</strong></p>
           <ul class="learn-list learn-points">
@@ -250,9 +204,30 @@
           <.play_along
             scene={:scoring}
             state={@play_along.scoring}
-            open={:scoring in @play_open}
+            open={@play_open == :scoring}
           />
         </section>
+      </section>
+
+      <section id="cards" data-rules-section="Card ranks">
+        <h2>Card ranks</h2>
+        <.rank_summary top_trumps={@top_trumps} rows={@off_suit_rows} />
+
+        <details
+          id="full-rankings"
+          class="learn-disclosure"
+          phx-mounted={JS.ignore_attributes(["open"])}
+        >
+          <summary>See full card-by-card rankings</summary>
+          <section id="trump-order" data-rules-section="Trump">
+            <h3>Trump, highest first</h3>
+            <.trump_ranks rows={@trump_rows} />
+          </section>
+          <section id="off-suit-order" data-rules-section="Off suit">
+            <h3>Off suit, highest first</h3>
+            <.off_suit_ranks rows={@off_suit_rows} />
+          </section>
+        </details>
       </section>
 
       <%!-- One hand through the same five steps (RulesGuide.example/0): the
@@ -320,15 +295,12 @@
 
       <section id="online" data-rules-section="Playing online">
         <h2>Playing online</h2>
-        <p>You can play Forty Fives on this site for free.</p>
-        <p>
-          <.link navigate={~p"/play?start=bots"} class="btn learn-play-online">
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M8 5v14l11-7z" />
-            </svg>
-            Play vs bots
+        <p>Get help with each move in your first hand.</p>
+        <div>
+          <.link navigate={~p"/play?start=bots"} class="learn-play-online">
+            Play vs bots (guided)
           </.link>
-        </p>
+        </div>
       </section>
     </article>
   </div>

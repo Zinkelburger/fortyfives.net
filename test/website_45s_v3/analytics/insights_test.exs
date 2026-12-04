@@ -285,6 +285,23 @@ defmodule Website45sV3.Analytics.InsightsTest do
              ]
     end
 
+    test "the rules layout keeps earlier section positions out of the current report" do
+      old = %{read("earlier", 2, 20, "cards") | inserted_at: ~N[2026-12-03 10:00:00]}
+      current = %{read("current", 2, 15, "deal") | inserted_at: ~N[2026-12-04 10:00:00]}
+      current = put_in(current.data["layout"], 2)
+
+      assert %{readers: 1, sections: [_, %{section: "deal", reached: 1}, _, _]} =
+               build([old, current], []).rules
+    end
+
+    test "counts unique starts and completions of the hand replay" do
+      start = event("viewer", "rules_replay", %{data: %{"stage" => "started"}})
+      done = event("viewer", "rules_replay", %{data: %{"stage" => "done"}})
+      second_start = %{start | visitor_id: "second-viewer"}
+
+      assert build([start, start, done, second_start], []).rules.replay == %{started: 2, done: 1}
+    end
+
     test "is empty before anything was reported" do
       rules = build([event("v", "page_view", %{path: "/rules"})], []).rules
       assert %{since: nil, readers: 0, sections: [], play_along: []} = rules

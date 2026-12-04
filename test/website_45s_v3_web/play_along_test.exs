@@ -263,11 +263,14 @@ defmodule Website45sV3Web.PlayAlongTest do
         assert count.("button[data-replay-#{button}][hidden]") == 1
       end
 
-      # The lines: Setup, for the screen and marked from the start, then the
-      # five steps, each picked by its name.
+      # The screen-only phase picker waits for the script, with Setup current.
       assert text.("[data-replay-step] .learn-step-go") == ~w(Setup Deal Bid Keep Play Score)
-      assert count.(~s(.learn-screen.is-current[data-replay-step="0"])) == 1
-      assert count.(".learn-screen[data-replay-step]") == 1
+      assert count.(~s(.learn-steps.learn-screen[hidden] .is-current[data-replay-step="0"])) == 1
+      assert count.(".learn-steps.learn-screen[hidden] [data-replay-step]") == 6
+
+      assert text.("[data-replay-caption][hidden]") == [
+               "Setup. Partners sit across from each other. Play moves clockwise."
+             ]
 
       # As dealt: five cards a seat and three in the kitty.
       assert count.(".learn-seat-card") == 23

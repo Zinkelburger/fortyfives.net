@@ -343,6 +343,10 @@
         "–"} s. Used the contents: {@report.rules.jumped} (a jump
       skips sections). Print: {@report.rules.printed}.
     </p>
+    <p :if={@report.rules.replay.started > 0}>
+      Watch a hand: {@report.rules.replay.started} started, {@report.rules.replay.done} watched
+      from start to finish.
+    </p>
     <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
       <table class="admin-table">
         <thead>

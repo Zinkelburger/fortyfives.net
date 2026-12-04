@@ -1,5 +1,5 @@
-// At a glance on the rules page (PageHTML.seats/1) is a player: a table, a
-// bar (Back, Play, Next) and the lines of a hand, with Setup before them.
+// The rules page replay (PageHTML.seats/1) shows one caption at a time
+// beside a table, playback controls, and the phase buttons.
 // It plays the example hand on the table, as RulesGuide.replay/0 gives it.
 // The cards in hand stay blank. They are dealt from the deck by the dealer,
 // the players say their bids, the kitty goes to the high bidder, everyone
@@ -195,8 +195,12 @@ export const HandReplay = {
     this.back = el.querySelector('[data-replay-back]')
     this.next = el.querySelector('[data-replay-next]')
     this.speedButton = el.querySelector('[data-replay-speed]')
+    this.caption = el.querySelector('[data-replay-caption]')
+    this.phaseName = this.caption.querySelector('strong')
+    this.phaseText = this.caption.querySelector('span')
     this.live = el.querySelector('[data-replay-live]')
-    this.lines = [...el.querySelectorAll('[data-replay-step]')]
+    this.phases = el.querySelector('.learn-steps')
+    this.lines = [...this.phases.querySelectorAll('[data-replay-step]')]
     this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     this.clock = pausable({
       setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -217,6 +221,7 @@ export const HandReplay = {
       }
       this.reveal()
     }
+
     // Paper gets the table as dealt.
     this.onPrint = () => this.reset()
 
@@ -227,7 +232,9 @@ export const HandReplay = {
     this.showStep(SETUP, {quiet: true})
     this.setState('idle')
     this.setSpeed(savedSpeed(), {save: false})
-    for (const control of [this.button, this.back, this.next, this.speedButton]) control.hidden = false
+    for (const control of [this.button, this.back, this.next, this.speedButton, this.caption, this.phases]) {
+      control.hidden = false
+    }
   },
 
   destroyed() {
@@ -260,6 +267,7 @@ export const HandReplay = {
   // The table as dealt, as the page rendered it.
   reset() {
     this.clock.stop()
+    this.watchingFromStart = false
     this.table.innerHTML = this.setup
     this.cursor = 0
     this.until = null
@@ -282,12 +290,17 @@ export const HandReplay = {
       return this.clock.resume()
     }
     if (this.state === 'done') await this.cue(SETUP)
+    if (this.cursor === 0) {
+      this.watchingFromStart = true
+      this.track('started')
+    }
     this.run()
   },
 
   // Shows one step: the table as it is when the step begins, then the step
   // played, then a stop. Setup is the table as dealt.
   async show(step) {
+    this.watchingFromStart = false
     if (step === SETUP) return this.reset()
     // Stopped where the step begins, the table is already as it should be.
     const there = ['idle', 'stopped'].includes(this.state) && this.cursor === stepStart(this.beats, step)
@@ -328,6 +341,17 @@ export const HandReplay = {
       return
     }
     this.setState(this.cursor < this.beats.length ? 'stopped' : 'done')
+    if (this.state === 'done' && this.watchingFromStart) {
+      this.watchingFromStart = false
+      this.track('done')
+    }
+  },
+
+  track(stage) {
+    if (this.stages?.has(stage)) return
+    this.stages ??= new Set()
+    this.stages.add(stage)
+    this.pushEvent('site_track', {name: 'rules_replay', data: {stage}})
   },
 
   // Marks the line of the step on the table, and says it to a screen
@@ -343,9 +367,13 @@ export const HandReplay = {
       line.classList.toggle('is-current', current)
       if (current) line.setAttribute('aria-current', 'step')
       else line.removeAttribute('aria-current')
-      if (current && !quiet) {
-        this.live.textContent = line.textContent.replace(/\s+/g, ' ').trim()
-        this.follow(line)
+      if (current) {
+        this.phaseName.textContent = line.querySelector('button').textContent.trim() + '.'
+        this.phaseText.textContent = line.querySelector('span').textContent.trim()
+        if (!quiet) {
+          this.live.textContent = this.caption.textContent.replace(/\s+/g, ' ').trim()
+          this.follow(this.caption)
+        }
       }
     }
   },

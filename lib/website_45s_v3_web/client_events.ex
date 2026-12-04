@@ -4,12 +4,14 @@ defmodule Website45sV3Web.ClientEvents do
 
     * `"rules_read"` - the reader stopped on a section of `/rules` further
       down than any before in this page load (`section`, its place `index`
-      of `of`, and `seconds` since the page opened). The furthest a visitor
+      of `of`, the page `layout`, and `seconds` since the page opened). The furthest a visitor
       got is their highest `index` (`assets/js/rules_nav.mjs`).
     * `"rules_jump"` - a tap on a link of the rules' contents (`section`,
       `from`: `"bar"` or `"rail"`). A jump can skip sections, so a reader
       who jumped did not necessarily read up to their furthest section.
     * `"rules_print"` - the rules' Print button.
+    * `"rules_replay"` - the example hand replay was started or watched from
+      start to finish (`stage`: `"started"` or `"done"`).
     * `"client_error"` - a script error on any page from the site's own
       scripts (`kind`, `message`, `source`, `line`, `col`; see
       `assets/js/client_errors.mjs`).
@@ -37,10 +39,12 @@ defmodule Website45sV3Web.ClientEvents do
       "section" => :string,
       "index" => {:integer, @max_section},
       "of" => {:integer, @max_section},
+      "layout" => {:one_of, [2]},
       "seconds" => :integer
     },
     "rules_jump" => %{"section" => :string, "from" => :string},
     "rules_print" => %{},
+    "rules_replay" => %{"stage" => {:one_of, ~w(started done)}},
     "client_error" => %{
       "kind" => :string,
       "message" => :string,
@@ -94,6 +98,8 @@ defmodule Website45sV3Web.ClientEvents do
 
   defp clean(:string, value) when is_binary(value), do: String.slice(value, 0, @max_string)
   defp clean(:integer, value), do: clean({:integer, @max_integer}, value)
+
+  defp clean({:one_of, values}, value), do: if(value in values, do: value)
 
   defp clean({:integer, max}, value) when is_integer(value) and value >= 0 and value <= max,
     do: value

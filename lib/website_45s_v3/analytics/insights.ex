@@ -691,7 +691,7 @@ defmodule Website45sV3.Analytics.Insights do
   ## counted from the first such event in the period, so visits from before
   ## the page reported anything do not read as people who left at the top.
 
-  @rules_events ~w(rules_read rules_jump rules_print play_along)
+  @rules_events ~w(rules_read rules_jump rules_print rules_replay play_along)
   # More sections than /rules could have (`Website45sV3Web.ClientEvents`).
   @max_rules_sections 200
 
@@ -707,28 +707,42 @@ defmodule Website45sV3.Analytics.Insights do
       median_seconds: nil,
       jumped: 0,
       printed: 0,
+      replay: %{started: 0, done: 0},
       play_along: []
     }
   end
 
   defp rules([first | _] = reported, site_events) do
-    since = first.inserted_at
     reads = Enum.filter(reported, &(&1.name == "rules_read" and is_integer(&1.data["index"])))
+    layout = reads |> Enum.map(&(&1.data["layout"] || 1)) |> Enum.max(fn -> 1 end)
+    reads = Enum.filter(reads, &((&1.data["layout"] || 1) == layout))
+
+    # The same section index can refer to different content after a reorder.
+    since = if layout > 1, do: hd(reads).inserted_at, else: first.inserted_at
+    active = Enum.reject(reported, &before?(&1, since))
 
     readers =
       site_events
       |> Enum.filter(&(&1.name == "page_view" and &1.path == "/rules" and not before?(&1, since)))
       |> MapSet.new(& &1.visitor_id)
-      |> MapSet.union(MapSet.new(reported, & &1.visitor_id))
+      |> MapSet.union(
+        active
+        |> Enum.reject(&(&1.name == "rules_read" and (&1.data["layout"] || 1) != layout))
+        |> MapSet.new(& &1.visitor_id)
+      )
 
     %{
       since: since,
       readers: MapSet.size(readers),
       sections: rules_sections(reads, readers, site_events, since),
       median_seconds: reads |> furthest("seconds") |> median(),
-      jumped: visitors(reported, "rules_jump"),
-      printed: visitors(reported, "rules_print"),
-      play_along: play_along(reported)
+      jumped: visitors(active, "rules_jump"),
+      printed: visitors(active, "rules_print"),
+      replay: %{
+        started: replay_visitors(reported, "started"),
+        done: replay_visitors(reported, "done")
+      },
+      play_along: play_along(active)
     }
   end
 
@@ -787,6 +801,13 @@ defmodule Website45sV3.Analytics.Insights do
 
   defp visitors(events, name) do
     events |> Enum.filter(&(&1.name == name)) |> MapSet.new(& &1.visitor_id) |> MapSet.size()
+  end
+
+  defp replay_visitors(events, stage) do
+    events
+    |> Enum.filter(&(&1.name == "rules_replay" and &1.data["stage"] == stage))
+    |> MapSet.new(& &1.visitor_id)
+    |> MapSet.size()
   end
 
   # Per play-along scene, in the order first used: visitors who tapped in

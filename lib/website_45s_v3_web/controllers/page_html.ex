@@ -24,7 +24,7 @@ defmodule Website45sV3Web.PageHTML do
 
   def rule_card(assigns) do
     card = assigns.card
-    rank = Map.get(@rank_letters, card.value, Integer.to_string(card.value))
+    rank = rank_letter(card.value)
     name = Map.get(@rank_names, card.value, rank)
     show_suit = assigns.suit or Card.ace_of_hearts?(card)
 
@@ -43,6 +43,8 @@ defmodule Website45sV3Web.PageHTML do
     </span>
     """
   end
+
+  defp rank_letter(value), do: Map.get(@rank_letters, value, Integer.to_string(value))
 
   @doc """
   The heading of one of a hand's five steps (`RulesGuide.steps/0`): its
@@ -152,7 +154,12 @@ defmodule Website45sV3Web.PageHTML do
             <td :for={player <- @example.players}>
               <span class={["learn-play", player == trick.winner && "learn-play-wins"]}>
                 <.rule_card card={Map.new(trick.plays)[player]} />
-                <span class="learn-play-mark">{play_mark(player, trick)}</span>
+                <span :if={player in [trick.leader, trick.winner]} class="learn-play-marks">
+                  <span :if={player == trick.leader} class="learn-play-mark">Led</span>
+                  <span :if={player == trick.winner} class="learn-play-mark learn-play-mark-win">
+                    Wins
+                  </span>
+                </span>
               </span>
             </td>
           </tr>
@@ -164,12 +171,6 @@ defmodule Website45sV3Web.PageHTML do
     </div>
     """
   end
-
-  # What a card of the example hand did in its trick.
-  defp play_mark(player, %{leader: player, winner: player}), do: "led, wins"
-  defp play_mark(player, %{leader: player}), do: "led"
-  defp play_mark(player, %{winner: player}), do: "wins"
-  defp play_mark(_player, _trick), do: nil
 
   @doc "A suit symbol, drawn so that no platform swaps in an emoji."
   attr :suit, :atom, required: true
@@ -196,6 +197,54 @@ defmodule Website45sV3Web.PageHTML do
     """
   end
 
+  @doc "The top three trumps and the off-suit rank patterns, using the full orders."
+  attr :top_trumps, :list, required: true
+  attr :rows, :list, required: true
+
+  def rank_summary(assigns) do
+    assigns =
+      assign(assigns,
+        red_order: rank_sequence(assigns.rows, :diamonds),
+        black_order: rank_sequence(assigns.rows, :spades)
+      )
+
+    ~H"""
+    <div class="learn-rank-summary">
+      <div class="learn-rank-summary-trump">
+        <.top_trumps cards={@top_trumps} />
+        <p>The 5 and Jack are of the trump suit. The Ace of Hearts is always trump.</p>
+      </div>
+      <h3>Off-suit ranks, highest first</h3>
+      <p>Kings, Queens, and Jacks beat number cards.</p>
+      <dl class="learn-rank-summary-suits">
+        <div>
+          <dt class="learn-rank-suit">
+            <.pip suit={:hearts} /><.pip suit={:diamonds} /> Hearts and diamonds
+          </dt>
+          <dd>
+            <span class="learn-rank-sequence">{@red_order}</span>
+            Number cards rank from 10 down to 2. The Ace of Diamonds ranks last. The Ace of Hearts always counts as trump.
+          </dd>
+        </div>
+        <div>
+          <dt class="learn-rank-suit">
+            <.pip suit={:clubs} /><.pip suit={:spades} /> Clubs and spades
+          </dt>
+          <dd>
+            <span class="learn-rank-sequence">{@black_order}</span>
+            Number cards rank from 2 up to 10. The Ace outranks the 2.
+          </dd>
+        </div>
+      </dl>
+    </div>
+    """
+  end
+
+  defp rank_sequence(rows, suit) do
+    {_suits, cards} = Enum.find(rows, fn {suits, _cards} -> suit in suits end)
+    Enum.map_join(cards, " ", &rank_letter(&1.value))
+  end
+
   @doc """
   The Trump card order (`RulesGuide.trump_rows/0`): a row a suit, highest
   first, the top three standing apart from the rest of the suit.
@@ -204,7 +253,7 @@ defmodule Website45sV3Web.PageHTML do
 
   def trump_ranks(assigns) do
     ~H"""
-    <div class="learn-ranks">
+    <div class="learn-ranks learn-ranks-trump">
       <div :for={{suits, cards} <- @rows} class="learn-rank">
         <p class="learn-rank-suit">
           <.pip :for={suit <- suits} suit={suit} />
@@ -223,6 +272,11 @@ defmodule Website45sV3Web.PageHTML do
     """
   end
 
+  # A panel of card orders is a grid as wide as its longest row.
+  defp rank_cols(rows) do
+    "--rank-cols: #{rows |> Enum.map(fn {_suits, cards} -> length(cards) end) |> Enum.max()}"
+  end
+
   @doc """
   The Off suit card order (`RulesGuide.off_suit_rows/0`). The 5, the Jack
   and the Ace are marked: they are the cards that sit somewhere else when
@@ -232,7 +286,7 @@ defmodule Website45sV3Web.PageHTML do
 
   def off_suit_ranks(assigns) do
     ~H"""
-    <div class="learn-ranks">
+    <div class="learn-ranks" style={rank_cols(@rows)}>
       <div :for={{suits, cards} <- @rows} class="learn-rank">
         <p class="learn-rank-suit">
           <.pip :for={suit <- suits} suit={suit} />
@@ -318,26 +372,22 @@ defmodule Website45sV3Web.PageHTML do
   end
 
   @doc """
-  At a glance: the table of a partners game with the reader at the bottom,
-  and under it a hand in five lines (`RulesGuide.glance/0`), numbered as
-  the steps further down are.
-
-  On screen the two are one player (`assets/js/hand_replay.mjs`). It plays
-  the example hand on the table (`RulesGuide.replay/0`): the cards stay
-  blank and move from seat to seat, turning up as they are played to the
-  middle, each player says their bid, and the
-  line of the step being shown is marked. A line shows its step when it is
-  picked, and the first line, Setup, is the table as dealt. Everything the
-  hand shows in words is rendered here, hidden, for the script to show in
-  turn.
-
-  On paper it is the table as dealt, titled and captioned, then the five
-  lines.
+  The replay of the example hand, with the reader at the bottom of the table.
+  `HandReplay` keeps each caption beside its action and lets the reader jump
+  to a phase. The print edition uses the seating diagram and the detailed
+  steps that follow it.
   """
   attr :hand, :map, required: true
   attr :steps, :list, required: true
 
   def seats(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :setup_caption,
+        "Partners sit across from each other. Play moves clockwise."
+      )
+
     ~H"""
     <div
       id="learn-player"
@@ -407,10 +457,11 @@ defmodule Website45sV3Web.PageHTML do
               <span data-face={"#{trick}-#{seat}"}><.rule_card card={card} /></span>
             <% end %>
           </span>
-          <figcaption>
-            Partners sit across from each other. <br /> The game moves clockwise (to the left).
-          </figcaption>
+          <figcaption>{@setup_caption}</figcaption>
         </figure>
+        <p class="learn-replay-caption learn-screen" data-replay-caption hidden>
+          <strong>Setup.</strong> <span>{@setup_caption}</span>
+        </p>
         <div class="learn-player-bar learn-screen">
           <button type="button" class="learn-player-skip" data-replay-back hidden disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -443,18 +494,18 @@ defmodule Website45sV3Web.PageHTML do
           </button>
         </div>
       </div>
-      <ol class="learn-steps">
-        <li class="learn-step learn-step-setup learn-screen is-current" data-replay-step="0">
-          <h3><button type="button" class="learn-step-go">Setup</button></h3>
-          <p>Partners sit across from each other. The game moves clockwise (to the left).</p>
+      <ol class="learn-steps learn-screen" aria-label="Replay phases" hidden>
+        <li class="learn-step is-current" data-replay-step="0">
+          <button type="button" class="learn-step-go">Setup</button>
+          <span hidden>{@setup_caption}</span>
         </li>
         <li
           :for={{step, number} <- Enum.with_index(@steps, 1)}
           class="learn-step"
           data-replay-step={number}
         >
-          <h3><button type="button" class="learn-step-go">{step.title}</button></h3>
-          <p>{step.brief}</p>
+          <button type="button" class="learn-step-go">{step.title}</button>
+          <span hidden>{step.brief}</span>
         </li>
       </ol>
       <p class="sr-only" aria-live="polite" data-replay-live></p>

@@ -15,6 +15,8 @@ const READING_LINE = 24
 // How long the reader stays on a section before it counts as read to:
 // scrolling past does not.
 const DWELL_MS = 1500
+// The report compares section positions within the same page layout.
+const RULES_LAYOUT = 2
 // The parts app.css leaves unlaid-out until the reader nears them
 // (content-visibility: auto) are laid out after the page opens, one at a
 // time while the browser is idle (see reveal).
@@ -26,6 +28,23 @@ export function currentIndex(tops, line) {
   let current = 0
   tops.forEach((top, index) => { if (top <= line) current = index })
   return current
+}
+
+// A disclosure hides its contents, except for its own summary.
+function closedDisclosure(target) {
+  const details = target?.parentElement?.closest('details:not([open])')
+  if (details && target.closest('summary')?.parentElement === details) {
+    return details.parentElement?.closest('details:not([open])')
+  }
+  return details
+}
+
+function revealDisclosures(target) {
+  const details = closedDisclosure(target)
+  if (!details) return false
+  details.open = true
+  revealDisclosures(target)
+  return true
 }
 
 export const RulesNav = {
@@ -48,7 +67,19 @@ export const RulesNav = {
       this.frame = requestAnimationFrame(() => { this.frame = null; this.update() })
     }
     this.onClick = event => {
-      if (event.target.closest?.('a[href^="#"]')) this.layOut()
+      if (event.defaultPrevented) return
+      const anchor = event.target.closest?.('a[href^="#"]')
+      const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+      let target = null
+      if (anchor && !modified) {
+        // Wait for LiveView to open the next exercise before moving the page.
+        if (anchor.matches?.('.play-next[phx-click]')) event.preventDefault()
+        else {
+          target = this.target(anchor.hash)
+          revealDisclosures(target)
+          this.layOut()
+        }
+      }
       if (event.target.closest?.('[data-print]')) {
         this.track('rules_print', {})
         return window.print()
@@ -61,6 +92,10 @@ export const RulesNav = {
       if (this.toggle.contains(event.target)) return this.setOpen(!this.open)
       // A section picked from the bar's list, or a tap anywhere else, closes it.
       if (this.open) this.setOpen(false)
+      if (target && link) {
+        if (target.tabIndex < 0) target.tabIndex = -1
+        target.focus({preventScroll: true})
+      }
     }
     this.onKey = event => {
       if (event.key !== 'Escape' || !this.open) return
@@ -72,6 +107,7 @@ export const RulesNav = {
     window.addEventListener('resize', this.onScroll)
     document.addEventListener('click', this.onClick)
     document.addEventListener('keydown', this.onKey)
+    document.addEventListener('toggle', this.onScroll, true)
     // Back, Forward or a typed #section move to a heading too. The browser
     // jumps before these events, over guessed heights; once they are real
     // the heading is kept where it was on screen. (Chrome and Firefox do
@@ -79,7 +115,10 @@ export const RulesNav = {
     this.onHash = () => {
       const target = this.target()
       const before = target?.getBoundingClientRect().top
-      if (!this.layOut() || !target) return
+      const opened = revealDisclosures(target)
+      const laidOut = this.layOut()
+      if (opened) return target.scrollIntoView({behavior: 'instant'})
+      if (!laidOut || !target) return
       const moved = target.getBoundingClientRect().top - before
       if (Math.abs(moved) <= 1) return
       // 'instant' beats the page's smooth scrolling; older Safari rejects it.
@@ -87,6 +126,18 @@ export const RulesNav = {
     }
     window.addEventListener('hashchange', this.onHash)
     window.addEventListener('popstate', this.onHash)
+    this.handleEvent('rules:play-along-next', ({id}) => this.openScene(id))
+    this.onBeforePrint = () => {
+      if (this.printDisclosures) return
+      this.printDisclosures = this.el.querySelectorAll('details.learn-disclosure:not([open])')
+      this.printDisclosures.forEach(details => { details.open = true })
+    }
+    this.onAfterPrint = () => {
+      this.printDisclosures?.forEach(details => { details.open = false })
+      this.printDisclosures = null
+    }
+    window.addEventListener('beforeprint', this.onBeforePrint)
+    window.addEventListener('afterprint', this.onAfterPrint)
     this.update()
     // Opened at a section (a shared link, a search result): every height
     // above it should be real, not a guess. The reader may have scrolled on
@@ -103,8 +154,11 @@ export const RulesNav = {
     window.removeEventListener('popstate', this.onHash)
     window.removeEventListener('scroll', this.onScroll)
     window.removeEventListener('resize', this.onScroll)
+    window.removeEventListener('beforeprint', this.onBeforePrint)
+    window.removeEventListener('afterprint', this.onAfterPrint)
     document.removeEventListener('click', this.onClick)
     document.removeEventListener('keydown', this.onKey)
+    document.removeEventListener('toggle', this.onScroll, true)
     if (this.frame) cancelAnimationFrame(this.frame)
     clearTimeout(this.dwell)
   },
@@ -152,10 +206,21 @@ export const RulesNav = {
   },
 
   // The element the address's #fragment names, if any.
-  target() {
+  target(hash = window.location?.hash) {
     let id = ''
-    try { id = decodeURIComponent(window.location?.hash?.slice(1) || '') } catch (_error) { return null }
+    try { id = decodeURIComponent(hash?.slice(1) || '') } catch (_error) { return null }
     return (id && document.getElementById(id)) || null
+  },
+
+  openScene(id) {
+    const hash = `#${id}`
+    const target = this.target(hash)
+    if (!target) return
+    revealDisclosures(target)
+    this.layOut()
+    if (window.location.hash === hash) target.scrollIntoView()
+    else window.location.hash = hash
+    target.querySelector('.play-toggle')?.focus({preventScroll: true})
   },
 
   track(name, data) {
@@ -167,6 +232,7 @@ export const RulesNav = {
     if (index <= this.furthest) return
     this.furthest = index
     this.track('rules_read', {
+      layout: RULES_LAYOUT,
       section: this.sections[index].id,
       index: index + 1,
       of: this.sections.length,
@@ -187,17 +253,18 @@ export const RulesNav = {
 
   update() {
     const line = READING_LINE + this.bar.offsetHeight
-    const tops = this.sections.map(section => section.getBoundingClientRect().top)
+    const tops = this.sections.map(section =>
+      closedDisclosure(section) ? Infinity : section.getBoundingClientRect().top)
     const page = document.documentElement
     // The last sections may be too short to reach the line: the end of the
     // page is the last section.
     const atEnd = window.innerHeight + window.scrollY >= page.scrollHeight - 2
-    const section = this.sections[atEnd ? this.sections.length - 1 : currentIndex(tops, line)]
+    const index = currentIndex(tops, atEnd ? Number.MAX_VALUE : line)
+    const section = this.sections[index]
     if (!section || section.id === this.current) return
 
     this.current = section.id
     this.label.textContent = section.dataset.rulesSection
-    const index = this.sections.indexOf(section)
     clearTimeout(this.dwell)
     if (index > this.furthest) this.dwell = setTimeout(() => this.reached(index), DWELL_MS)
     // A section inside a part comes after it in the page, so it is the one

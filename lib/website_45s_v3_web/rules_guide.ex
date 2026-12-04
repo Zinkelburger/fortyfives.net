@@ -26,16 +26,17 @@ defmodule Website45sV3Web.RulesGuide do
   ]
 
   @deal_brief "Each player gets 5 cards, and 3 go face down in the kitty."
+  @high_trump_bonus "The highest trump played earns 5 bonus points for its team."
 
   # The page's parts, each with the sections inside it, as
-  # `{anchor, title, [{anchor, title}]}`. The steps are numbered.
+  # `{anchor, title, [{anchor, title}]}` for the contents links.
   @sections [
-    {"glance", "At a glance", []},
-    {"cards", "Card ranks", [{"trump-order", "Trump"}, {"off-suit-order", "Off suit"}]},
     {"hand", "How a hand works",
-     for {{anchor, title}, number} <- Enum.with_index(@steps, 1) do
-       {anchor, "#{number}. #{title}"}
-     end},
+     Enum.flat_map(@steps, fn
+       {"play", _title} = step -> [step, {"reneging", "Reneging"}]
+       step -> [step]
+     end)},
+    {"cards", "Card ranks", [{"trump-order", "Trump"}, {"off-suit-order", "Off suit"}]},
     {"example", "Example hand", []},
     {"questions", "Questions", []},
     {"online", "Playing online", []}
@@ -45,7 +46,7 @@ defmodule Website45sV3Web.RulesGuide do
     {"What is the highest card in 45s?",
      "The 5 of trump is the highest card. The Jack of trump is next, then the Ace of Hearts."},
     {"How many points win a game of 45s?",
-     "The first team to 120 points wins. A hand is worth 30 points: 5 for each trick and 5 for the highest trump."},
+     "The first team to 120 points wins. A hand is worth up to 30 points: 5 for each trick and 5 for the highest trump played."},
     {"Is the Ace of Hearts always trump?",
      "Yes. It is the third-highest trump in every hand, below the 5 and the Jack of the suit named. Leading it leads trump."},
     {"What does bagged mean?", "The other three players passed, so the dealer has to bid 15."},
@@ -57,7 +58,7 @@ defmodule Website45sV3Web.RulesGuide do
     {"What if both teams reach 120 in the same hand?", "The bidding team wins."},
     {"Is there a joker?", "No. The deck is 52 cards."},
     {"If no one plays a trump in all 5 tricks, who has the high card?",
-     "No one gets it. The high card is the highest trump, so no one scores the 5 points for it, and the hand is worth 25."}
+     "No one scores the bonus. When no trump is played, only the five tricks score, for a total of 25 points."}
   ]
 
   @doc """
@@ -79,6 +80,11 @@ defmodule Website45sV3Web.RulesGuide do
     bids = "#{Enum.join(low_bids, ", ")} or #{top_bid}"
     least_bid = hd(low_bids)
 
+    high_trump_bonus =
+      if teams,
+        do: high_trump_bonus(),
+        else: "The highest trump played earns its player 5 bonus points."
+
     [
       %{
         title: "Bid",
@@ -93,13 +99,13 @@ defmodule Website45sV3Web.RulesGuide do
       },
       %{
         title: "Play",
-        brief: "A hand is five tricks. You have to follow suit or play a trump.",
+        brief:
+          "A hand is five tricks. Follow the suit led or play a trump. If you have none of that suit, you can play any card.",
         detail: "The 5, the Jack and the Ace of Hearts can renege when a lower trump is led."
       },
       %{
         title: "Score",
-        brief:
-          "Each trick is worth 5 points, and the highest trump is worth 5 more. The first to 120 wins.",
+        brief: "Each trick is worth 5 points. #{high_trump_bonus} The first to 120 wins.",
         detail:
           "If the bidder takes less than the bid, they lose that many points. " <>
             if(teams,
@@ -118,6 +124,9 @@ defmodule Website45sV3Web.RulesGuide do
 
   @doc "The five steps of a hand in order, as `{anchor, title}`."
   def steps, do: @steps
+
+  @doc "The five-point bonus for the highest trump actually played in a partners hand."
+  def high_trump_bonus, do: @high_trump_bonus
 
   @doc """
   At a glance on the rules page: the deal, then the Quick rules' briefs

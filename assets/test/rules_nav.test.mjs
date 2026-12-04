@@ -9,8 +9,9 @@ test('the section being read is the last whose heading reached the line', () => 
   assert.equal(currentIndex([-900, -300, -10], 24), 2)
 })
 
-function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = '', deferred = [], targets = {}, onLayout = () => {}}) {
+function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = '', deferred = [], targets = {}, disclosures = [], onLayout = () => {}}) {
   const listeners = {}
+  const events = {}
   const section = (id, title, top) => ({
     id, dataset: {rulesSection: title}, getBoundingClientRect: () => ({top}),
   })
@@ -38,7 +39,11 @@ function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = ''
   const label = {textContent: 'At a glance'}
   const list = {hidden: true, style: {}}
   const el = {
-    querySelectorAll: selector => selector === '[data-rules-section]' ? sections : links,
+    querySelectorAll: selector => ({
+      '[data-rules-section]': sections,
+      'a[data-section]': links,
+      'details.learn-disclosure:not([open])': disclosures.filter(details => !details.open),
+    })[selector],
     querySelector: selector => ({
       '.learn-bar': bar, '.learn-bar-toggle': toggle, '.learn-bar-current': label,
       '.learn-bar-list': list,
@@ -69,11 +74,11 @@ function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = ''
   globalThis.cancelAnimationFrame = () => {}
   t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.getComputedStyle })
 
-  const hook = {...RulesNav, el}
+  const hook = {...RulesNav, el, handleEvent(name, fn) { events[name] = fn }}
   hook.mounted()
   const idle = () => { const fn = idles.shift(); fn && fn() }
   return {hook, links, label, list, toggle, toggleAttrs, listeners, idles, idle, shownCss,
-    layouts: () => layouts, head, scrolls}
+    layouts: () => layouts, head, scrolls, events}
 }
 
 test('at the top the first section is current', t => {
@@ -128,7 +133,7 @@ test('a section inside a part is the one being read, and its part is marked', t 
   const [, part] = hook.sections
   const inside = {
     id: 'trump-order', dataset: {rulesSection: 'Trump'}, getBoundingClientRect: () => ({top: -100}),
-    parentElement: {closest: () => part},
+    parentElement: {closest: selector => selector === '[data-rules-section]' ? part : null},
   }
   hook.sections.splice(2, 0, inside)
   const attrs = {}
@@ -146,6 +151,25 @@ test('a section inside a part is the one being read, and its part is marked', t 
   assert.deepEqual(links.map(l => l.attrs['aria-current']), Array(6).fill(undefined))
 })
 
+test('collapsed headlines are skipped until the reader opens their disclosure', t => {
+  const {hook, label} = fixture(t, {tops: [-900, -300, 2000]})
+  const details = {open: false, closest: () => details.open ? null : details}
+  hook.sections.splice(2, 0, {
+    id: 'trump-order', dataset: {rulesSection: 'Trump'}, getBoundingClientRect: () => ({top: 0}),
+    parentElement: details, closest: () => null,
+  })
+  hook.update()
+  assert.equal(label.textContent, 'Card ranks')
+
+  details.open = true
+  hook.update()
+  assert.equal(label.textContent, 'Trump')
+
+  details.open = false
+  hook.update()
+  assert.equal(label.textContent, 'Card ranks')
+})
+
 test('the Print button prints the page', t => {
   const {listeners, list} = fixture(t, {tops: [400, 1200, 3000]})
   let printed = 0
@@ -153,6 +177,18 @@ test('the Print button prints the page', t => {
   listeners.click({target: {closest: selector => selector === '[data-print]' ? {} : null}})
   assert.equal(printed, 1)
   assert.equal(list.hidden, true)
+})
+
+test('printing temporarily opens the closed rules disclosures', t => {
+  const open = {open: true}
+  const closed = {open: false}
+  const {listeners} = fixture(t, {tops: [400, 1200, 3000], disclosures: [open, closed]})
+  listeners.beforeprint()
+  assert.equal(closed.open, true)
+  listeners.beforeprint()
+  listeners.afterprint()
+  assert.equal(closed.open, false)
+  assert.equal(open.open, true)
 })
 
 // What the hook tells the site analytics, with the dwell timer run by hand.
@@ -184,7 +220,7 @@ test('a section the reader stops on, further than before, is reported once', t =
   assert.equal(sent.length, 1)
   assert.equal(sent[0].event, 'site_track')
   assert.equal(sent[0].name, 'rules_read')
-  assert.deepEqual({...sent[0].data, seconds: 0}, {section: 'cards', index: 2, of: 3, seconds: 0})
+  assert.deepEqual({...sent[0].data, seconds: 0}, {layout: 2, section: 'cards', index: 2, of: 3, seconds: 0})
 
   // Back up to the top and down again: already reported.
   hook.sections[1].getBoundingClientRect = () => ({top: 900})
@@ -260,6 +296,75 @@ test('opened at a section, or moved to one by Back or the address bar, everythin
   const moved = fixture(t, {tops: [400, 1200, 3000], deferred: ['cards']})
   moved.listeners.popstate()
   assert.equal(moved.shownCss(), '#rules section{content-visibility:visible}')
+})
+
+test('a contents link opens a collapsed disclosure and focuses the destination', t => {
+  const details = {open: false, closest: () => details.open ? null : details}
+  let focused = false
+  const target = {
+    parentElement: details, closest: () => null, tabIndex: -1,
+    focus: opts => { focused = opts.preventScroll },
+  }
+  const anchor = {
+    hash: '#reneging', dataset: {section: 'reneging'},
+    closest: selector => ({
+      '.learn-bar': {},
+      'a[href^="#"]': anchor,
+      'a[data-section]': anchor,
+    })[selector],
+  }
+  const {listeners, toggle, list} = fixture(t, {tops: [400, 1200, 3000], targets: {reneging: target}})
+  listeners.click({target: toggle})
+  listeners.click({target: anchor, ctrlKey: true})
+  assert.equal(details.open, false, 'a jump in another tab leaves this disclosure closed')
+  listeners.click({target: anchor})
+  assert.equal(details.open, true)
+  assert.equal(list.hidden, true)
+  assert.equal(focused, true)
+})
+
+test('an incoming anchor opens and scrolls to a previously hidden rule', t => {
+  const details = {open: false, closest: () => details.open ? null : details}
+  const scrolls = []
+  const target = {
+    parentElement: details, closest: () => null, getBoundingClientRect: () => ({top: 0}),
+    scrollIntoView: opts => scrolls.push(opts),
+  }
+  const {listeners} = fixture(t, {
+    tops: [400, 1200, 3000], hash: '#reneging', targets: {reneging: target},
+  })
+  assert.equal(details.open, true)
+  details.open = false
+  listeners.popstate()
+  assert.equal(details.open, true)
+  assert.equal(scrolls.length, 2)
+})
+
+test('the server-driven next exercise opens its disclosure and focuses the scene', t => {
+  const details = {open: false, closest: () => details.open ? null : details}
+  let focused = false
+  const target = {
+    parentElement: details, closest: () => null,
+    querySelector: selector => selector === '.play-toggle' ? {
+      focus: opts => { focused = opts.preventScroll },
+    } : null,
+  }
+  const {events, listeners} = fixture(t, {
+    tops: [400, 1200, 3000], targets: {'play-reneging': target},
+  })
+  const nextLink = {
+    closest: selector => selector === 'a[href^="#"]' ? nextLink : null,
+    matches: selector => selector === '.play-next[phx-click]',
+  }
+  let prevented = false
+  listeners.click({target: nextLink, preventDefault: () => { prevented = true }})
+  assert.equal(prevented, true)
+  assert.equal(details.open, false)
+
+  events['rules:play-along-next']({id: 'play-reneging'})
+  assert.equal(details.open, true)
+  assert.equal(window.location.hash, '#play-reneging')
+  assert.equal(focused, true)
 })
 
 test('leaving the page removes the marks and stops laying out', t => {

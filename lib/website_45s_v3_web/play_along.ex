@@ -60,8 +60,7 @@ defmodule Website45sV3Web.PlayAlong do
       ],
       prompt: "You won the trick, so you lead again. Play the King of Diamonds.",
       nudge: "Lead the King of Diamonds, the highest diamond.",
-      note:
-        "Opponent 2 has no diamond and can play any card. Any trump beats a card that is not a trump."
+      note: "Opponent 2 has no diamond and can play any card. Any trump beats an off-suit card."
     },
     %{
       plays: [

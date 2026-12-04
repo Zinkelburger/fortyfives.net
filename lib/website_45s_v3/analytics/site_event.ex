@@ -21,7 +21,8 @@ defmodule Website45sV3.Analytics.SiteEvent do
   2026-12-03) is kept for the rows already recorded.
   On `/rules`: `"play_along"` (a play-along `scene`, `stage` `"started"`
   or `"done"`), and from the browser `"rules_read"`, `"rules_jump"` and
-  `"rules_print"`; from any page `"client_error"` (see
+  `"rules_print"`, plus `"rules_replay"` (replay `stage` `"started"` or `"done"`);
+  from any page `"client_error"` (see
   `Website45sV3Web.ClientEvents`).
   From the browser itself (see `Website45sV3Web.PageSignals`):
   `"page_hidden"` and `"page_shown"` (the lobby or the table went to the
@@ -34,7 +35,7 @@ defmodule Website45sV3.Analytics.SiteEvent do
 
   @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused
              partners_opened partners_changed next_game link_copied
-             play_along rules_read rules_jump rules_print client_error page_leave
+             play_along rules_read rules_jump rules_print rules_replay client_error page_leave
              page_hidden page_shown tap page_exit no_connect)
 
   schema "site_events" do

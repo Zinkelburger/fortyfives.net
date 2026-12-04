@@ -2,9 +2,8 @@ defmodule Website45sV3Web.PlayAlongComponents do
   @moduledoc """
   The play-along hand on the rules page, drawn as a small table: the four
   seats in a diamond with the reader's partner across, the reader's cards
-  below, and the same two steps as the real table (tap, then confirm). A
-  scene sits open under its section, and its row closes it. `PlayAlong` holds the hand and each
-  scene's state; this module only draws them.
+  below, and the same two steps as the real table (tap, then confirm).
+  `PlayAlong` holds the hand and each scene's state.
   """
   use Website45sV3Web, :html
 
@@ -54,6 +53,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
           type="button"
           class="play-toggle"
           aria-expanded={to_string(@open)}
+          aria-controls={"play-#{@scene}-body"}
           phx-click="play_along_show"
           phx-value-scene={@scene}
         >
@@ -67,28 +67,32 @@ defmodule Website45sV3Web.PlayAlongComponents do
           </svg>
         </button>
       </div>
-      <div :if={@open} class="play-body">
-        <.bidding :if={@scene == :bidding} state={@state} script={@script} />
-        <.discarding :if={@scene == :discarding} state={@state} script={@script} />
-        <.tricks
-          :if={@scene in [:playing, :reneging, :scoring]}
-          scene={@scene}
-          state={@state}
-          script={@script}
-        />
-        <div :if={@started} class="play-foot">
-          <a
-            :if={@next && @state.stage == :done}
-            class="play-next"
-            href={"#play-#{elem(@next, 0)}"}
-          >
-            {elem(@next, 1)}
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M12 5v14M6 13l6 6 6-6" />
-            </svg>
-          </a>
-          <button type="button" class="play-reset" {on_tap(@scene, "reset")}>Start over</button>
-        </div>
+      <div id={"play-#{@scene}-body"} class="play-body" hidden={!@open}>
+        <%= if @open do %>
+          <.bidding :if={@scene == :bidding} state={@state} script={@script} />
+          <.discarding :if={@scene == :discarding} state={@state} script={@script} />
+          <.tricks
+            :if={@scene in [:playing, :reneging, :scoring]}
+            scene={@scene}
+            state={@state}
+            script={@script}
+          />
+          <div :if={@started} class="play-foot">
+            <a
+              :if={@next && @state.stage == :done}
+              class="play-next"
+              href={"#play-#{elem(@next, 0)}"}
+              phx-click="play_along_next"
+              phx-value-scene={@scene}
+            >
+              {elem(@next, 1)}
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M6 13l6 6 6-6" />
+              </svg>
+            </a>
+            <button type="button" class="play-reset" {on_tap(@scene, "reset")}>Start over</button>
+          </div>
+        <% end %>
       </div>
     </div>
     """
@@ -114,6 +118,9 @@ defmodule Website45sV3Web.PlayAlongComponents do
     assigns = assign(assigns, bids: bids, done: done, options: PlayAlong.bid_options())
 
     ~H"""
+    <p :if={!@done} class="play-instruction">
+      <strong>Choose 20 and spades, then Confirm Bid.</strong> Opponent 2 already bid 15.
+    </p>
     <.table script={@script} turn={!@done && "You"}>
       <:seat :let={player}>
         <span class={["play-bid", !@bids[player] && "play-bid-waiting"]}>
@@ -165,13 +172,8 @@ defmodule Website45sV3Web.PlayAlongComponents do
         {if @state.bid == 0, do: "Confirm Pass", else: "Confirm Bid"}
       </button>
     </div>
-    <.why marked={@state.hint} hint={@state.hint}>
-      <.lead text={
-        if @done,
-          do: "You have the bid: 20 in spades. Opponent 1 and your partner passed.",
-          else:
-            "Opponent 2 bid 15, so you have to bid more or pass. Tap 20, tap spades, then Confirm Bid."
-      } />
+    <.why result={@done} hint={@state.hint}>
+      <.lead :if={@done} text="You have the bid: 20 in spades. Opponent 1 and your partner passed." />
     </.why>
     """
   end
@@ -207,6 +209,9 @@ defmodule Website45sV3Web.PlayAlongComponents do
       )
 
     ~H"""
+    <p :if={!@done} class="play-instruction">
+      <strong>Keep the 5 of Spades and the Ace of Hearts.</strong> Select them, then Confirm Keep.
+    </p>
     <p class="play-status">
       <span>
         Trump
@@ -254,13 +259,8 @@ defmodule Website45sV3Web.PlayAlongComponents do
       </button>
       <span class="play-count">{@count} of 1–5</span>
     </div>
-    <.why marked={@state.hint} hint={@state.hint}>
-      <.lead text={
-        if @done,
-          do: "This is your hand. You discarded six and the dealer dealt you three.",
-          else:
-            "You hold your five cards and the three from the kitty. Tap your trumps to keep them: the 5 of Spades and the Ace of Hearts. Then Confirm Keep."
-      } />
+    <.why result={@done} hint={@state.hint}>
+      <.lead :if={@done} text="This is your hand. You discarded six and the dealer dealt you three." />
     </.why>
     """
   end
@@ -304,6 +304,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
       )
 
     ~H"""
+    <p :if={!@played} class="play-instruction">{@trick.prompt}</p>
     <p class="play-status">
       <span>Trick {@trick.number} of 5</span>
       <span>
@@ -347,10 +348,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
         {if @state.selected, do: "Play Card", else: "Tap a card"}
       </button>
     </div>
-    <div :if={@state.stage == :played} class="play-actions">
-      <button type="button" class="play-confirm" {on_tap(@scene, "next")}>Next trick</button>
-    </div>
-    <.why marked={@state.hint} hint={@state.hint}>
+    <.why result={@played} hint={@state.hint}>
       <.result
         :if={@played}
         winner={@trick.winner}
@@ -358,7 +356,6 @@ defmodule Website45sV3Web.PlayAlongComponents do
         best={@trick.best}
         beaten={@trick.beaten}
       />
-      <.lead :if={!@played} text={@trick.prompt} />
       <p :if={@scene == :scoring and @state.stage == :done}>
         You and your partner took {@script.tricks_taken.team1} tricks for {@script.tricks_taken.team1 *
           5}.
@@ -367,6 +364,9 @@ defmodule Website45sV3Web.PlayAlongComponents do
         score {PageHTML.signed(@script.changes.team2)}.
       </p>
     </.why>
+    <div :if={@state.stage == :played} class="play-actions">
+      <button type="button" class="play-confirm" {on_tap(@scene, "next")}>Next trick</button>
+    </div>
     """
   end
 
@@ -457,20 +457,16 @@ defmodule Website45sV3Web.PlayAlongComponents do
     """
   end
 
-  # The note under the cards of every scene: what to do and why, then what
-  # came of it. It is where a scene speaks, so it is set off as a panel.
-  # `marked` lights it up, and a `hint` is added as its last line; both come
-  # from a tap that was not the one wanted, and neither moves the cards or
-  # the button above.
-  attr :marked, :any, default: nil
+  # Keep a live region in place to announce hints and outcomes as they appear.
+  attr :result, :boolean, required: true
   attr :hint, :any, default: nil
   slot :inner_block, required: true
 
   defp why(assigns) do
     ~H"""
-    <div class={["play-why", @marked && "play-why-marked"]} aria-live="polite">
+    <div class={[@result && "play-why", @hint && "play-why play-why-marked"]} aria-live="polite">
       {render_slot(@inner_block)}
-      <p :if={@hint} class="play-why-hint" role="status">{@hint}</p>
+      <p :if={@hint} class="play-why-hint">{@hint}</p>
     </div>
     """
   end

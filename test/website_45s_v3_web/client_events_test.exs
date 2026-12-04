@@ -85,6 +85,7 @@ defmodule Website45sV3Web.ClientEventsTest do
 
     test "records the first tap in a scene and finishing it, once each", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/rules")
+      view |> element("#play-bidding .play-toggle") |> render_click()
 
       tap(view, "bidding", "bid", "15")
       tap(view, "bidding", "bid", "20")
@@ -98,6 +99,31 @@ defmodule Website45sV3Web.ClientEventsTest do
 
       assert [_started, %SiteEvent{name: "play_along", data: done}] = events()
       assert done == %{"scene" => "bidding", "stage" => "done"}
+    end
+
+    test "only one exercise opens and Next waits until after the result", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/rules")
+      refute has_element?(view, ".play-open")
+
+      view |> element("#play-discarding .play-toggle") |> render_click()
+      assert has_element?(view, "#play-discarding.play-open")
+
+      view |> element("#play-bidding .play-toggle") |> render_click()
+      assert has_element?(view, "#play-bidding.play-open")
+      refute has_element?(view, "#play-discarding.play-open")
+
+      tap(view, "bidding", "bid", "20")
+      tap(view, "bidding", "suit", "spades")
+      tap(view, "bidding", "confirm")
+
+      assert has_element?(view, "#play-bidding.play-open .play-why", "You have the bid")
+      refute has_element?(view, "#play-discarding.play-open")
+
+      view |> element("#play-bidding .play-next") |> render_click()
+
+      assert has_element?(view, "#play-discarding.play-open .play-instruction")
+      refute has_element?(view, "#play-bidding.play-open")
+      assert_push_event(view, "rules:play-along-next", %{id: "play-discarding"})
     end
 
     test "a tap that names no scene records nothing", %{conn: conn} do

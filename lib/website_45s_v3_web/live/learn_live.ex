@@ -24,45 +24,51 @@ defmodule Website45sV3Web.LearnLive do
        example: RulesGuide.example(),
        replay: RulesGuide.replay(),
        play_along: PlayAlong.new(),
-       play_open: MapSet.new(PlayAlong.scenes()),
+       play_open: nil,
        play_tracked: MapSet.new()
      )}
   end
 
-  # A play-along scene is open under its section until its row is closed.
+  # Opening one exercise closes the other, while keeping its progress.
   def handle_event("play_along_show", %{"scene" => name}, socket) do
-    open = socket.assigns.play_open
+    case scene(name) do
+      nil ->
+        {:noreply, socket}
 
-    open =
-      case scene(name) do
-        nil -> open
-        scene -> if scene in open, do: MapSet.delete(open, scene), else: MapSet.put(open, scene)
-      end
-
-    {:noreply, assign(socket, play_open: open)}
+      scene ->
+        {:noreply, assign(socket, play_open: if(scene != socket.assigns.play_open, do: scene))}
+    end
   end
 
-  # A tap in one of the play-along scenes (see `PlayAlong`). Finishing a
-  # scene opens the next, which its "Next" link jumps to.
+  # Keep the outcome visible until the player asks to continue. Scroll only
+  # after the next exercise has replaced the open one in the layout.
+  def handle_event("play_along_next", %{"scene" => name}, socket) do
+    with scene when not is_nil(scene) <- scene(name),
+         true <- scene == socket.assigns.play_open,
+         %{stage: :done} <- socket.assigns.play_along[scene],
+         next when not is_nil(next) <- PlayAlong.next_scene(scene) do
+      {:noreply,
+       socket
+       |> assign(play_open: next)
+       |> push_event("rules:play-along-next", %{id: "play-#{next}"})}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("play_along", params, socket) do
-    scenes = PlayAlong.handle(socket.assigns.play_along, params)
     scene = scene(params["scene"])
 
-    open =
-      with %{stage: :done} <- scenes[scene],
-           next when next != nil <- PlayAlong.next_scene(scene) do
-        MapSet.put(socket.assigns.play_open, next)
-      else
-        _ -> socket.assigns.play_open
-      end
-
-    {:noreply, socket |> assign(play_along: scenes, play_open: open) |> track_play(scene, scenes)}
+    if scene && scene == socket.assigns.play_open do
+      scenes = PlayAlong.handle(socket.assigns.play_along, params)
+      {:noreply, socket |> assign(play_along: scenes) |> track_play(scene, scenes)}
+    else
+      {:noreply, socket}
+    end
   end
 
   # For the site analytics: the first tap in a scene, and finishing it, once
   # each per page load.
-  defp track_play(socket, nil, _scenes), do: socket
-
   defp track_play(socket, scene, scenes) do
     stages = if scenes[scene].stage == :done, do: ["started", "done"], else: ["started"]
 

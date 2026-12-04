@@ -14,6 +14,7 @@ defmodule Website45sV3.Analysis.EquivalentTest do
       Cards.id(@suits[suit], @values[value] || String.to_integer(value))
     end
   end
+
   defp groups(hand, played, trump), do: groups(hand, hand, played, trump)
 
   defp groups(legal, hand, played, trump) do

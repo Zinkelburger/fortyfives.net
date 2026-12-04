@@ -103,7 +103,8 @@ defmodule Website45sV3.Game.GameController do
   end
 
   # The messages that move a trick or score screen on (see
-  # `schedule_transition/2`).
+  # `schedule_transition/2`). The one who leads next goes by seat, not id:
+  # a newcomer can take the seat before the message arrives (`sit/4`).
   defguardp is_transition(message)
             when message in [
                    :end_bidding,
@@ -1208,7 +1209,7 @@ defmodule Website45sV3.Game.GameController do
   defp transition_delay(:end_bidding), do: timing(:bid_display)
   defp transition_delay(:end_scoring), do: timing(:scoring_display)
   # Only after a pause: the deal is shown finished by then.
-  defp transition_delay({:end_deal, _bidder}), do: 0
+  defp transition_delay({:end_deal, _seat}), do: 0
   defp transition_delay(_message), do: timing(:trick_transition)
 
   defp forget_transition(state, message) do
@@ -1658,6 +1659,8 @@ defmodule Website45sV3.Game.GameController do
 
     new_state =
       cond do
+        # Its seat was taken since (`sit/4`).
+        player_id not in cleared.player_ids -> cleared
         player_id in cleared.received_discards_from -> cleared
         alone?(cleared, player_id) -> idle_pause(cleared, player_id)
         true -> cleared |> enable_auto_play(player_id) |> expire_discard_clock(player_id)
@@ -2051,10 +2054,10 @@ defmodule Website45sV3.Game.GameController do
 
   defp transition(:end_bidding, state), do: {:noreply, state}
 
-  defp transition({:transition_to_end_bid, winning_player_id}, %{phase: :playing} = state) do
+  defp transition({:transition_to_end_bid, seat}, %{phase: :playing} = state) do
     new_state = %{
       state
-      | current_player_id: winning_player_id,
+      | current_player_id: Enum.at(state.player_ids, seat),
         played_cards: [],
         suit_led: nil
     }
@@ -2064,16 +2067,16 @@ defmodule Website45sV3.Game.GameController do
     {:noreply, new_state}
   end
 
-  defp transition({:transition_to_end_bid, _winning_player_id}, state), do: {:noreply, state}
+  defp transition({:transition_to_end_bid, _seat}, state), do: {:noreply, state}
 
   # The last card of the deal has landed: the bidder leads.
-  defp transition({:end_deal, bidder}, %{phase: :playing, deal: %{}} = state) do
-    new_state = %{state | current_player_id: bidder, deal: nil}
+  defp transition({:end_deal, seat}, %{phase: :playing, deal: %{}} = state) do
+    new_state = %{state | current_player_id: Enum.at(state.player_ids, seat), deal: nil}
     broadcast_state(new_state)
     {:noreply, new_state}
   end
 
-  defp transition({:end_deal, _bidder}, state), do: {:noreply, state}
+  defp transition({:end_deal, _seat}, state), do: {:noreply, state}
 
   defp transition(:transition_to_scoring, state) do
     new_state = %{
@@ -2345,7 +2348,11 @@ defmodule Website45sV3.Game.GameController do
     # the fifth trick the hand is scored instead, so no lead follows.
     state =
       if trick_number < 5,
-        do: schedule_transition(state, {:transition_to_end_bid, winner.player_id}),
+        do:
+          schedule_transition(
+            state,
+            {:transition_to_end_bid, GameEvents.seat(state, winner.player_id)}
+          ),
         else: state
 
     state
@@ -2543,7 +2550,10 @@ defmodule Website45sV3.Game.GameController do
       }
 
       state
-      |> schedule_transition({:end_deal, winning_bid_player_id}, deal_delay(plan))
+      |> schedule_transition(
+        {:end_deal, GameEvents.seat(state, winning_bid_player_id)},
+        deal_delay(plan)
+      )
       |> log("play_start", %{hands: GameEvents.hands(state)})
     else
       state

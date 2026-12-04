@@ -819,11 +819,11 @@ defmodule Website45sV3Web.QueueLive do
 
       %{id: game_id} = game ->
         # The card can be a game behind: a private table that has started
-        # its next game since has the player in it. It can also move on
-        # while this leave waits on it; the table's `rematch_id` finds the
-        # seat in its next game then (see `GameController.leave/3`).
+        # its next game since has the player in it, or moves on while this
+        # leave waits on it. The table's `rematch_id` finds the seat in its
+        # next game (see `GameController.leave/3`). Any other game the
+        # player is in by now is not the card's and is left alone.
         user_id = socket.assigns.user_id
-        game_id = ActiveGames.find_game(user_id) || game_id
         GameController.leave(game_id, user_id, game[:rematch_id])
         SiteTracking.track(socket, "abandon", %{game_name: game_id, data: %{from: "lobby"}})
         # A game that is gone drops its seat records a moment later; an

@@ -16,7 +16,8 @@ defmodule Website45sV3Web.SlotRoutingTest do
 
     on_exit(fn ->
       Application.delete_env(:website_45s_v3, :slot)
-      :persistent_term.erase({Slot, :draining})
+      # Also calls off a drain's delayed work, which would reach later tests.
+      Slot.undrain()
 
       for {_, pid, _, _} <- DynamicSupervisor.which_children(BotSupervisor), is_pid(pid) do
         Process.exit(pid, :kill)
@@ -177,6 +178,26 @@ defmodule Website45sV3Web.SlotRoutingTest do
       assert_push_event(view, "ff-reload", %{to: "/play?h=" <> token})
       assert {:ok, %{join: true}} = Slot.verify_handoff(token, user)
       assert QueueStarter.player_count() == 0
+    end
+  end
+
+  describe "taken back after a drain" do
+    setup do
+      Application.put_env(:website_45s_v3, :slot_drain_bots_after_ms, 100)
+      on_exit(fn -> Application.delete_env(:website_45s_v3, :slot_drain_bots_after_ms) end)
+    end
+
+    test "a quick rollback keeps the queued bots; a drain that stands sends them off" do
+      {:ok, bot} = BotSupervisor.start_bot("Bot1")
+      ref = Process.monitor(bot)
+
+      Slot.drain()
+      Slot.undrain()
+      refute_receive {:DOWN, ^ref, :process, ^bot, _reason}, 400
+
+      # Drained twice, the first drain's task leaves it to the second's.
+      Slot.drain()
+      assert_receive {:DOWN, ^ref, :process, ^bot, _reason}, 1_000
     end
   end
 

@@ -40,6 +40,21 @@ defmodule Website45sV3.Game.GameSupervisorTest do
     on_exit(fn -> Process.exit(next, :kill) end)
   end
 
+  test "a draining slot starts no game, not even a table's next one" do
+    :persistent_term.put({Website45sV3.Slot, :draining}, true)
+    on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)
+
+    unique = System.unique_integer([:positive])
+    players = for n <- 1..4, do: {"Player#{n}", "drain_user_#{n}_#{unique}"}
+
+    assert {:error, :draining} = GameSupervisor.start_game("drain_#{unique}", players)
+
+    assert {:error, :draining} =
+             GameSupervisor.start_game("drain_next_#{unique}", players, replacing: true)
+
+    assert ActiveGames.find_game("drain_user_1_#{unique}") == nil
+  end
+
   test "the bot pool has room for three bots at every game" do
     assert BotSupervisor.max_bots() >= 3 * GameSupervisor.max_games()
   end

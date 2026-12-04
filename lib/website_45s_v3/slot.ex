@@ -31,6 +31,8 @@ defmodule Website45sV3.Slot do
 
   @topic "slot"
   @draining {__MODULE__, :draining}
+  # The latest drain's, so its delayed work can tell it still stands.
+  @drain_token {__MODULE__, :drain_token}
   @handoff_salt "slot handoff"
   @handoff_max_age 15 * 60
   @rematch_salt "slot rematch"
@@ -58,20 +60,29 @@ defmodule Website45sV3.Slot do
 
     # Queued bots would only hold seats nobody can reach any more. The pages
     # count the bots their player added into the handoff first, and the
-    # other slot seats new ones.
-    Task.start(fn ->
-      Process.sleep(10_000)
+    # other slot seats new ones. Not if the slot has been taken back since
+    # (`undrain/0`), or drained again, whose own task does it then.
+    token = make_ref()
+    :persistent_term.put(@drain_token, token)
 
-      for {_, pid, _, _} <- DynamicSupervisor.which_children(BotSupervisor), is_pid(pid) do
-        send(pid, :queue_closed)
-      end
+    Task.start(fn ->
+      Process.sleep(Application.get_env(:website_45s_v3, :slot_drain_bots_after_ms, 10_000))
+      if :persistent_term.get(@drain_token, nil) == token, do: close_queued_bots()
     end)
 
     status()
   end
 
+  defp close_queued_bots do
+    for {_, pid, _, _} <- DynamicSupervisor.which_children(BotSupervisor), is_pid(pid) do
+      send(pid, :queue_closed)
+    end
+  end
+
   @doc "Takes this slot back after a drain (a rollback that flips back to it)."
   def undrain do
+    :persistent_term.erase(@drain_token)
+
     if draining?() do
       :persistent_term.erase(@draining)
       Logger.info("Slot #{name()}: taking traffic again")

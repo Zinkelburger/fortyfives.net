@@ -38,14 +38,22 @@ defmodule Website45sV3.Game.GameSupervisor do
 
   # `replacing: true` is a private table's next game: the game that starts
   # it stops as soon as it has, so nothing grows and the caps do not apply.
+  # A slot being replaced (`Website45sV3.Slot.drain/0`) starts no game at
+  # all: a queue's retry or a lobby filling just then waits for the slot to
+  # be taken back, or for its players' pages to move to the live slot.
   def start_game(game_name, player_tuples, opts \\ []) do
-    if !opts[:replacing] and full?(player_tuples) do
-      {:error, :too_many_games}
-    else
-      DynamicSupervisor.start_child(
-        __MODULE__,
-        {Website45sV3.Game.GameController, {game_name, player_tuples}}
-      )
+    cond do
+      Website45sV3.Slot.draining?() ->
+        {:error, :draining}
+
+      !opts[:replacing] and full?(player_tuples) ->
+        {:error, :too_many_games}
+
+      true ->
+        DynamicSupervisor.start_child(
+          __MODULE__,
+          {Website45sV3.Game.GameController, {game_name, player_tuples}}
+        )
     end
   end
 

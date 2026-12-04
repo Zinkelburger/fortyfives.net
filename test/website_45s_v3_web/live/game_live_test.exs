@@ -1856,7 +1856,7 @@ defmodule Website45sV3Web.GameLiveTest do
       refute html =~ "deal-kept"
 
       # The lead clears the table.
-      send(pid, {:end_deal, ann})
+      send(pid, {:end_deal, 1})
       wait_until(fn -> GameController.get_game_state(pid).current_player_id == ann end)
       {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       refute html =~ "deal-spot"

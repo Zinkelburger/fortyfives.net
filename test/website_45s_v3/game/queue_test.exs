@@ -289,6 +289,47 @@ defmodule Website45sV3.Game.QueueTest do
       assert QueueStarter.player_count() == 0
     end
 
+    test "a waiting player who sat down in another game is not dealt into a second one" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      [{_, busy} = first | rest] = players = for n <- 1..4, do: {"P#{n}", unique("queue_user_")}
+      for {_name, id} <- players, do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{id}")
+      on_exit(fn -> for player <- players, do: QueueStarter.remove_player(player) end)
+
+      :ok = QueueStarter.add_player(first)
+      # A seat at a friend's table, taken from its link while still queued.
+      other_game = seat_in_game(busy)
+
+      capture_log(fn -> for player <- rest, do: :ok = QueueStarter.add_player(player) end)
+
+      assert ActiveGames.find_game(busy) == other_game
+      refute_receive {:redirect, _}, 200
+      assert {_version, ^rest} = QueueStarter.players()
+    end
+
+    test "a full queue on a draining slot starts no game; taken back, it does" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      players = for n <- 1..4, do: {"P#{n}", unique("queue_user_")}
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(hd(players), 1)}")
+      :persistent_term.put({Website45sV3.Slot, :draining}, true)
+      on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)
+
+      log =
+        capture_log(fn ->
+          for player <- players, do: :ok = QueueStarter.add_player(player)
+          # Past the first retry.
+          refute_receive {:redirect, _}, 1_300
+        end)
+
+      refute log =~ "[error]"
+      assert QueueStarter.player_count() == 4
+
+      # A rollback takes the slot back.
+      :persistent_term.erase({Website45sV3.Slot, :draining})
+      assert_receive {:redirect, "/game/" <> game_name}, 2_000
+      kill_game_on_exit(game_name)
+      assert QueueStarter.player_count() == 0
+    end
+
     test "two tables' worth of players waiting on the server all get a game" do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       players = for n <- 1..8, do: {"P#{n}", unique("queue_user_")}

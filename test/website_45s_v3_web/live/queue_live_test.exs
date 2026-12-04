@@ -878,6 +878,25 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert render_click(view, "join") =~ ~s(id="leave-queue-button")
     end
 
+    test "Abandon on a stale card leaves a newer game alone", %{conn: conn} do
+      user = unique("qlt_user_")
+      {_old, old_pid} = start_active_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/play")
+
+      # The card's game is gone without a word to this tab; the player has
+      # sat down in another since.
+      ref = Process.monitor(old_pid)
+      Process.exit(old_pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^old_pid, :killed}
+      wait_until(fn -> ActiveGames.find_game(user) == nil end)
+      {new_game, new_pid} = start_active_game(user)
+
+      render_click(view, "abandon_game")
+
+      assert ActiveGames.find_game(user) == new_game
+      refute MapSet.member?(GameController.get_game_state(new_pid).abandoned_players, user)
+    end
+
     test "an abandoned player cannot re-enter the game", %{conn: conn} do
       user = unique("qlt_user_")
       {game_name, game_pid} = start_active_game(user)

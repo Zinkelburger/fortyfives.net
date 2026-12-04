@@ -327,10 +327,25 @@ defmodule Website45sV3.Game.QueueStarter do
     if full?(state), do: start_game(state, opts), else: state
   end
 
+  # A waiting player can sit down in another game meanwhile (a friend's
+  # table, from its link): they lose their place here rather than be dealt
+  # into two games at once, as in a private lobby.
   defp start_game(state, opts) do
     {game_players, remaining} =
       Enum.split_with(state.players, fn {_name, id} -> Map.has_key?(state.seats, id) end)
 
+    case Enum.filter(game_players, fn {_name, id} -> ActiveGames.find_game(id) end) do
+      [] -> deal(state, game_players, remaining, opts)
+      busy -> Enum.reduce(busy, state, &drop_busy/2)
+    end
+  end
+
+  defp drop_busy({_name, id}, state) do
+    {_result, state} = remove(state, id, "dropped: seated in another game")
+    state
+  end
+
+  defp deal(state, game_players, remaining, opts) do
     game_players = Enum.sort_by(game_players, fn {_name, id} -> state.seats[id] end)
 
     case Matchmaking.start_game(game_players, [queue: "public"] ++ opts) do

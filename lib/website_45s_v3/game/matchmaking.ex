@@ -104,6 +104,11 @@ defmodule Website45sV3.Game.Matchmaking do
         unless opts[:retry], do: tell_server_full(players)
         {:error, :too_many_games}
 
+      # Retried every second until the slot is taken back or empty.
+      {:error, :draining} ->
+        Logger.debug("Game #{game_name} not started: the slot is draining")
+        {:error, :draining}
+
       {:error, reason} ->
         Logger.error("Failed to start game #{game_name}: #{inspect(reason)}")
         {:error, reason}

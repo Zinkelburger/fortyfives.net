@@ -1091,7 +1091,8 @@ defmodule Website45sV3.Game.GameControllerTest do
       :ok = GameController.unpause(game, human)
       assert length(GameController.get_game_state(pid).played_cards) == 4
 
-      {:transition_to_end_bid, winner} = message
+      {:transition_to_end_bid, seat} = message
+      winner = Enum.at(state.player_ids, seat)
       wait_until(fn -> GameController.get_game_state(pid).current_player_id == winner end, 600)
       assert GameController.get_game_state(pid).played_cards == []
       Process.sleep(400)
@@ -1123,7 +1124,8 @@ defmodule Website45sV3.Game.GameControllerTest do
 
       :erlang.trace(pid, true, [:receive])
       :ok = GameController.unpause(game, human)
-      {:transition_to_end_bid, winner} = message
+      {:transition_to_end_bid, seat} = message
+      winner = Enum.at(state.player_ids, seat)
       wait_until(fn -> GameController.get_game_state(pid).current_player_id == winner end)
       Process.sleep(200)
       assert collect_traced(pid, &(&1 == message)) == 1
@@ -1794,6 +1796,60 @@ defmodule Website45sV3.Game.GameControllerTest do
       refute first in state.player_ids
       assert ActiveGames.find_game(first) == nil
       assert ActiveGames.find_game(late) == name
+    end
+
+    @tag :capture_log
+    test "a newcomer in the trick winner's seat leads the next trick" do
+      override_timings(trick_transition: 1_000, bot_move_delay: 60_000)
+      {pid, _table_id, _players} = start_linked_table()
+      state = drive!(pid, &(&1.phase == :playing and length(&1.played_cards) == 3))
+      [{:transition_to_end_bid, _}] = drive_last_card!(pid, state)
+
+      # The trick is on the table; its winner's page never came.
+      state = GameController.get_game_state(pid)
+      [%{player_id: winner} | _] = state.trick_winning_cards
+      seat = GameEvents.seat(state, winner)
+      send(pid, :no_show_check)
+      {_, late} = latecomer("Late")
+      assert {:ok, _name} = GameController.take_seat(pid, seat, {"Late", late})
+
+      wait_until(fn -> GameController.get_game_state(pid).current_player_id != nil end, 300)
+      assert GameController.get_game_state(pid).current_player_id == late
+    end
+
+    @tag :capture_log
+    test "a discard clock of the player a newcomer replaced does nothing when it arrives" do
+      override_timings(bot_move_delay: 60_000)
+      {pid, _table_id, _players} = start_linked_table()
+      state = drive!(pid, &(&1.phase == :discard))
+      old = hd(state.player_ids -- state.received_discards_from)
+      send(pid, :no_show_check)
+      {_, late} = latecomer("Late")
+
+      assert {:ok, _name} =
+               GameController.take_seat(pid, GameEvents.seat(state, old), {"Late", late})
+
+      # Fired just before the seat was taken, read just after.
+      send(pid, {:discard_idle_timeout, old})
+      state = GameController.get_game_state(pid)
+      refute MapSet.member?(state.auto_play_players, old)
+      refute Map.has_key?(state.discard_timers, old)
+    end
+
+    @tag :capture_log
+    test "a newcomer in the bidder's seat during the deal leads" do
+      override_timings(deal_display: 1_000, bot_move_delay: 60_000)
+      {pid, _table_id, _players} = start_linked_table()
+      state = drive!(pid, &(&1.phase == :playing and &1.deal != nil))
+      {_bid, bidder, _suit} = state.winning_bid
+      send(pid, :no_show_check)
+      {_, late} = latecomer("Late")
+
+      assert {:ok, _name} =
+               GameController.take_seat(pid, GameEvents.seat(state, bidder), {"Late", late})
+
+      wait_until(fn -> GameController.get_game_state(pid).deal == nil end, 300)
+      assert GameController.get_game_state(pid).current_player_id == late
     end
 
     @tag :capture_log

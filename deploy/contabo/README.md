@@ -220,12 +220,11 @@ to expect are those of `md5sum priv/analysis/*.bin`.
 
 The weights and the board's code go together: the policy tests in
 `test/website_45s_v3/analysis/` pass only with the weights the fixtures were
-made from. The files replaced on 1 Dec 2026 (v2.0.1.42) are kept on the host
-in `/home/fortyfives/backups/analysis-weights-20261201/before/`.
-
-v2.0.1.50 shipped the hidden suits without new weights. A server whose
-`team4.bin` sums to `d5dfb87d6580f249d543b4fd563d637c` still has the 1 Dec
-files, which were trained seeing the suits and play worse without them.
+made from. The files replaced on 1 Dec 2026 (v2.0.1.42) and on 5 Dec 2026
+(v2.0.1.52) are kept on the host in
+`/home/fortyfives/backups/analysis-weights-20261201/before/` and
+`…-20261205/before/`. The second set is the 1 Dec nets, which were trained
+seeing other bidders' suits: a rollback past v2.0.1.50 should put them back.
 
 ### Testing a change to the deploy
 

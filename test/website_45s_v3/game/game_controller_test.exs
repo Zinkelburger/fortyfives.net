@@ -1238,11 +1238,57 @@ defmodule Website45sV3.Game.GameControllerTest do
                GameController.get_player_view(pid, current)
     end
 
-    test "a paused game nobody is at waits for the pause timeout, not the minute" do
+    test "a paused game nobody is at ends after the minute, not the pause timeout" do
+      override_timings(unattended_timeout: 300, pause_timeout: 60_000)
+      {pid, game, human} = start_solo_game()
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+      join_presence(pid, [human])
+      :ok = GameController.pause(game, human)
+      assert GameController.get_game_state(pid).unattended_timer == nil
+
+      # The tab is closed.
+      leave_presence(pid, [human])
+      assert {_ref, _token} = GameController.get_game_state(pid).unattended_timer
+
+      # Back within the minute (a reload): still there, and still paused.
+      state = join_presence(pid, [human])
+      assert state.unattended_timer == nil
+      assert state.pause
+      assert state.auto_play_players == MapSet.new()
+
+      leave_presence(pid, [human])
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+
+      assert %GameLog{ended: "abandoned"} =
+               Website45sV3.Repo.get_by(GameLog, game_name: game)
+    end
+
+    test "a clock that runs out with the page gone does not hold the game" do
+      hold_bots()
+      {pid, _game, human} = start_solo_game()
+      join_presence(pid, [human])
+      :sys.replace_state(pid, &%{&1 | current_player_id: human})
+      %{unattended_timer: timer} = leave_presence(pid, [human])
+      assert {_ref, _token} = timer
+
+      send(pid, {:idle_timeout, human, :bidding})
+      assert %{pause: %{by: :idle}, unattended_timer: ^timer} = GameController.get_game_state(pid)
+    end
+
+    test "a paused private table nobody is at waits for the pause timeout, not the minute" do
       # Longer than the test, so a busy machine cannot run the pause out
       # under it; its own timer's message ends it below.
       override_timings(unattended_timeout: 50, pause_timeout: 60_000)
-      {pid, game, human} = start_solo_game()
+      n = System.unique_integer([:positive])
+      human = "host_#{n}"
+
+      bots =
+        for {name, seat} <- [{"Ann", "a"}, {"Ben", "b"}, {"Cat", "c"}],
+            do: {name, "bot_#{n}_#{seat}"}
+
+      {pid, _rematch_id} = start_private_table([{"Me", human} | bots])
+      game = GameController.get_game_state(pid).game_name
       Process.unlink(pid)
       ref = Process.monitor(pid)
       join_presence(pid, [human])

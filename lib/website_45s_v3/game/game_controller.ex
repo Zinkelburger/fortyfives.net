@@ -267,10 +267,10 @@ defmodule Website45sV3.Game.GameController do
   The only human at a table of bots, or anyone playing at a private table,
   pauses the game: no clock runs, no bot moves and no trick or score screen
   moves on until `unpause/2` (by any player who may pause), or until
-  `:pause_timeout` ends the game. Nobody being connected does not end a
-  paused game before that, and pausing takes the pauser's seat back from a
-  bot playing it while they were idle. Allowed while the view's `can_pause`
-  is true.
+  `:pause_timeout` ends the game. Only at a private table does a paused game
+  outlast its players' pages by more than `:unattended_timeout`. Pausing
+  takes the pauser's seat back from a bot playing it while they were idle.
+  Allowed while the view's `can_pause` is true.
   """
   @spec pause(String.t(), State.player_id()) ::
           :ok | {:error, :game_not_found | :timeout | :not_allowed | :already_paused}
@@ -693,8 +693,9 @@ defmodule Website45sV3.Game.GameController do
 
   # A finished table waits for its players (see `unattended?/1`), also for
   # ones whose seat a bot was playing when the game ended.
-  # A paused game is left to `:pause_timeout`, and one its only player is
-  # watching (`watch/2`) to `:unattended_timeout` once their page is gone.
+  # A paused game is left to `:pause_timeout` (and, off a private table, to
+  # `:unattended_timeout` once its player's page is gone), and one its only
+  # player is watching (`watch/2`) to `:unattended_timeout` likewise.
   defp left_to_bots?(state),
     do:
       all_bot_controlled?(state) and not awaiting_next_game?(state) and not paused?(state) and
@@ -739,11 +740,15 @@ defmodule Website45sV3.Game.GameController do
   defp unattended?(state) do
     humans = human_seats(state)
 
-    # A paused game waits for its player, who has likely put their phone
-    # down, for `:pause_timeout`.
-    humans != [] and not paused?(state) and
+    humans != [] and not pause_holds_table?(state) and
       not Enum.any?(humans, &(&1 in state.active_players and not abandoned?(state, &1)))
   end
+
+  # A paused private table waits for its players, who know each other and
+  # have likely put their phones down, for `:pause_timeout`. Any other
+  # paused game is held only while its player's page is open: once it is
+  # gone the game ends as an unpaused one would.
+  defp pause_holds_table?(state), do: paused?(state) and state.queue == "private"
 
   # The timer record is `{ref, token}`; the token lets the handler ignore a
   # message from a timer that was cancelled after it had already fired.
@@ -1009,8 +1014,10 @@ defmodule Website45sV3.Game.GameController do
   # when its message arrives), and sent again with its full delay on
   # `unpause/2`, so the player sees the table as they left it before it
   # moves on. Idle clocks keep the time they had left (`pause.clocks`).
-  # Neither nobody being connected nor bots playing every seat ends a
-  # paused game; `:pause_timeout` does.
+  # Bots playing every seat does not end a paused game; `:pause_timeout`
+  # does. Nobody being connected ends it after `:unattended_timeout`, as it
+  # does a game that is not paused, except at a private table, which waits
+  # out the pause (`pause_holds_table?/1`).
 
   defp paused?(state), do: state.pause != nil
 

@@ -28,7 +28,7 @@ that changes what a move or a page costs, and update the numbers here.
 | Seated people | 500 | `GameSupervisor`, `:max_seated_players` | A full table waits and retries every second; its players see "Server full. Waiting for a table." An open seat at a table that is playing is refused with "Server full" (`GameController.take_seat/3`), unless it is the seat of a player whose page is gone, who is counted already. |
 | Game processes | 500 | `GameSupervisor`, `:max_concurrent_games` | Same as a full table. Only a backstop: games nobody sits at. |
 | Seats one network holds at once | 100 while under half the seat cap is in use, then 40 (under 3/4), 12 (under 9/10), 4 | `NetworkSeats`, application env `:network_seats` (`max`, `enabled`) | The join, the new private table or the open seat is refused, with "Due to demand, your wifi is limited to N players." in a box under the lobby's buttons ("Your wifi is limited to 100 players." at the top figure). Nobody is put out of a game. A `refused` site event with reason `network_limit` records it. |
-| How long a game stays paused | 30 minutes while under half the seat cap is in use, 15 (under 3/4), 5 after that | `GameController.pause_limit/0` (`@pause_steps`; the top figure is the `:pause_timeout` timing) | The paused game ends and its seats come back. A game already paused is looked at every 30 s (`:pause_check`): when the limit has dropped, what its pause has left is cut to the new limit, counted from then (20 minutes left become 15; 10 minutes left stay 10), and a limit that rises again does not give the time back. The table says "Due to demand, pauses are limited to 5 minutes." over Resume game, the clock by "Paused" shows what is left, and Help gives the figure in force. |
+| How long a game stays paused | 30 minutes while under half the seat cap is in use, 15 (under 3/4), 5 after that | `GameController.pause_limit/0` (`@pause_steps`; the top figure is the `:pause_timeout` timing) | The paused game ends and its seats come back. Since 2026-12-05 the pause holds a game with nobody connected only at a private table: any other paused game ends 60 s (`:unattended_timeout`) after its player's page is gone, as a game that is not paused does. A game already paused is looked at every 30 s (`:pause_check`): when the limit has dropped, what its pause has left is cut to the new limit, counted from then (20 minutes left become 15; 10 minutes left stay 10), and a limit that rises again does not give the time back. The table says "Due to demand, pauses are limited to 5 minutes." over Resume game, the clock by "Paused" shows what is left, and Help gives the figure in force. |
 | Bots | 3 × game cap + 100 | `BotSupervisor.max_bots/0` | "Too many bots are playing right now." |
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
 | Open files in the app container | 65,536 (live since v2.0.1.44; Docker's default was 1,024) | `deploy/contabo/docker-compose.yml`, `ulimits` | Every open page of the site is a socket. At the limit the app cannot accept connections or open files at all, games or not. At 1,024 that was about 1,000 open pages. |
@@ -201,7 +201,8 @@ the limits above, not tested:
 
 - Until 2026-12-02 nothing limited the seats one network held at once. One
   network can start about 60 solo games an hour, and a paused game with
-  nobody connected keeps its seat for 30 minutes (`pause_timeout`), so 17
+  nobody connected kept its seat for 30 minutes (`pause_timeout`, until
+  2026-12-05; see below), so 17
   addresses could fill 500 seats without keeping a connection open.
   Staying connected, tables of four scripted players need no bots: 120
   queue joins an hour and a game that lives up to 2 hours is about 240
@@ -221,6 +222,13 @@ the limits above, not tested:
   server filled has what is left cut to the new limit, so seats held by
   pausing come back within 5 minutes (and the 30 s between looks) once
   the server is three quarters full.
+- Until 2026-12-05 the pause also held a game nobody was connected to:
+  pause (or let the 2-minute solo clock run out), close the page, and the
+  seat stayed taken for the rest of the 30 minutes. Now only a private
+  table's pause outlasts its pages (`GameController.pause_holds_table?/1`).
+  A game from the public queue or against bots ends 60 s after its
+  player's page is gone, paused or not, so holding a seat by pausing
+  takes an open connection, which nginx counts (100 an address).
 - The origin answers directly, not only through Cloudflare (left open for
   the uptime check), so Cloudflare's protections can be bypassed by anyone
   who knows the address. Since 2026-12-02 nginx holds at most 100 open

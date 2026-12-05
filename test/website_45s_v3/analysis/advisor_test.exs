@@ -88,8 +88,17 @@ defmodule Website45sV3.Analysis.AdvisorTest do
 
     assert length(top) == 3 and length(Enum.uniq(top)) == 1
     assert hd(options).points == hd(top)
-    # The bot still plays the card its network picked.
-    assert hd(options).action == {:play, 0, 30}
+    # The bot still plays the card its network picked, whichever of the three that is.
+    plan = Advisor.plan(state, 0)
+
+    raw =
+      for {%{cands: cands}, values} <- Enum.zip(plan.groups, browser_values(plan)),
+          {{action, _}, q} <- Enum.zip(cands, values),
+          do: {action, q}
+
+    {picked, _} = Enum.max_by(raw, &elem(&1, 1))
+    assert picked in [{:play, 0, 30}, {:play, 0, 36}, {:play, 0, 0}]
+    assert hd(options).action == picked
     assert %{class: :best, loss: +0.0} = Advisor.judge(options, {:play, 0, 36})
     assert %{class: c} = Advisor.judge(options, {:play, 0, 48})
     assert c != :best

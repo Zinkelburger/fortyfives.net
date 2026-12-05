@@ -53,7 +53,7 @@ also has its release and rebuild steps.
    docker compose -f docker-compose-nginx.yml restart web
    ```
 
-   with `team4.bin` = `approaches/dmc/best_policy.bin` and `ct<n>.bin` =
+   with `team4.bin` = `approaches/dmc/hidden_play5.bin` and `ct<n>.bin` =
    `approaches/cutthroat/best_<n>p.bin` from that repo.
 
 3. **First TLS certificate.** nginx will not start without

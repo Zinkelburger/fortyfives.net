@@ -196,25 +196,36 @@ Cloudflare's and the browsers' year-long copies of old files are never used
 again.
 
 They come from the private Frank-45s-Opus repo:
-`approaches/dmc/nohold_policy.bin` → `team4.bin`,
-`approaches/cutthroat/best_<n>p.bin` → `ct<n>.bin` for n = 2 to 6.
-
-To change them, copy the new files over the old ones just before
-`release.sh deploy`, so the new slot starts on them (or `release.sh
-restart` when the code does not change):
+`approaches/dmc/hidden_play5.bin` → `team4.bin`,
+`approaches/cutthroat/best_<n>p.bin` → `ct<n>.bin` for n = 2 to 6. These are
+the nets trained with other bidders' suits hidden, as the board has played
+since v2.0.1.50 (4 and 5 Dec 2026). `priv/analysis/` on the development
+machine holds the same six files, and the fixtures in
+`test/fixtures/analysis/` were made from them, so the copy is:
 
 ```sh
-scp team4.bin ct?.bin twic-vps:/tmp/analysis/
+ssh twic-vps 'mkdir -p /tmp/analysis'
+scp priv/analysis/team4.bin priv/analysis/ct?.bin twic-vps:/tmp/analysis/
 ssh twic-vps 'V=/var/lib/docker/volumes/fortyfives_app_data/_data/analysis
+  B=/home/fortyfives/backups/analysis-weights-$(date +%Y%m%d)/before
+  mkdir -p "$B" && cp -p "$V"/*.bin "$B"/
   for f in /tmp/analysis/*.bin; do
     install -o 100 -g 101 -m 600 "$f" "$V/.new" && mv "$V/.new" "$V/$(basename "$f")"
   done; md5sum "$V"/*.bin'
 ```
 
+Do it just before `release.sh deploy`, so the new slot starts on the new
+files (or `release.sh restart` when the code does not change). The sums
+to expect are those of `md5sum priv/analysis/*.bin`.
+
 The weights and the board's code go together: the policy tests in
 `test/website_45s_v3/analysis/` pass only with the weights the fixtures were
 made from. The files replaced on 1 Dec 2026 (v2.0.1.42) are kept on the host
-in `backups/analysis-weights-20261201/before/`.
+in `/home/fortyfives/backups/analysis-weights-20261201/before/`.
+
+v2.0.1.50 shipped the hidden suits without new weights. A server whose
+`team4.bin` sums to `d5dfb87d6580f249d543b4fd563d637c` still has the 1 Dec
+files, which were trained seeing the suits and play worse without them.
 
 ### Testing a change to the deploy
 

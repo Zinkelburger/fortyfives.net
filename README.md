@@ -200,10 +200,10 @@ links reload and share; nothing is stored. Live tables keep the site bot.
 - `<variant>.bin` weights — trained in the private Frank-45s-Opus repo and
   not in git here. Copy them into `priv/analysis/` (or point
   `ANALYSIS_WEIGHTS_DIR` at a folder that has them):
-  `approaches/dmc/nohold_policy.bin` → `team4.bin`,
+  `approaches/dmc/hidden_play5.bin` → `team4.bin`,
   `approaches/cutthroat/best_<n>p.bin` → `ct<n>.bin` (the nets trained
-  without the dealer hold, 1 Dec 2026; older weights are for a game the
-  board no longer plays). A variant without a
+  with other bidders' suits hidden, 4 and 5 Dec 2026; older weights are
+  for a game the board no longer plays). A variant without a
   file plays with the site bot and no hints, and the tests that need it are
   skipped.
 - The nets run in the browser, not on the server (since 2 Dec 2026): the

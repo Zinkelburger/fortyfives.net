@@ -197,54 +197,6 @@ defmodule Website45sV3Web.PageHTML do
     """
   end
 
-  @doc "The top three trumps and the off-suit rank patterns, using the full orders."
-  attr :top_trumps, :list, required: true
-  attr :rows, :list, required: true
-
-  def rank_summary(assigns) do
-    assigns =
-      assign(assigns,
-        red_order: rank_sequence(assigns.rows, :diamonds),
-        black_order: rank_sequence(assigns.rows, :spades)
-      )
-
-    ~H"""
-    <div class="learn-rank-summary">
-      <div class="learn-rank-summary-trump">
-        <.top_trumps cards={@top_trumps} />
-        <p>The 5 and Jack are of the trump suit. The Ace of Hearts is always trump.</p>
-      </div>
-      <h3>Off-suit ranks, highest first</h3>
-      <p>Kings, Queens, and Jacks beat number cards.</p>
-      <dl class="learn-rank-summary-suits">
-        <div>
-          <dt class="learn-rank-suit">
-            <.pip suit={:hearts} /><.pip suit={:diamonds} /> Hearts and diamonds
-          </dt>
-          <dd>
-            <span class="learn-rank-sequence">{@red_order}</span>
-            Number cards rank from 10 down to 2. The Ace of Diamonds ranks last. The Ace of Hearts always counts as trump.
-          </dd>
-        </div>
-        <div>
-          <dt class="learn-rank-suit">
-            <.pip suit={:clubs} /><.pip suit={:spades} /> Clubs and spades
-          </dt>
-          <dd>
-            <span class="learn-rank-sequence">{@black_order}</span>
-            Number cards rank from 2 up to 10. The Ace outranks the 2.
-          </dd>
-        </div>
-      </dl>
-    </div>
-    """
-  end
-
-  defp rank_sequence(rows, suit) do
-    {_suits, cards} = Enum.find(rows, fn {suits, _cards} -> suit in suits end)
-    Enum.map_join(cards, " ", &rank_letter(&1.value))
-  end
-
   @doc """
   The Trump card order (`RulesGuide.trump_rows/0`): a row a suit, highest
   first, the top three standing apart from the rest of the suit.

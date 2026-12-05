@@ -696,12 +696,6 @@ input[type='checkbox'], input[type='radio'] {
         line-height: 1.5;
 }
 
-.learn-page .learn-region {
-        margin: 0;
-        color: var(--learn-quiet);
-        font-size: var(--learn-note);
-}
-
 .learn-page .learn-play-online {
         display: inline-flex;
         align-items: center;
@@ -1303,49 +1297,6 @@ input[type='checkbox'], input[type='radio'] {
         margin: 0;
         color: var(--learn-quiet);
         font-size: var(--learn-small);
-}
-
-.learn-rank-summary {
-        margin-bottom: 18px;
-}
-
-.learn-rank-summary-trump {
-        margin-bottom: 16px;
-        padding-bottom: 12px;
-        border-bottom: 1px solid var(--learn-line);
-}
-
-.learn-page .learn-rank-summary-trump p:last-child {
-        margin: 0;
-}
-
-.learn-page .learn-rank-summary .learn-order {
-        margin-bottom: 6px;
-}
-
-.learn-rank-summary-suits {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-        gap: 12px 20px;
-}
-
-.learn-rank-summary-suits > div {
-        display: grid;
-        align-content: start;
-        gap: 4px;
-}
-
-.learn-rank-summary .learn-rank-suit {
-        font-size: var(--learn-note);
-}
-
-/* A suit's ranks are one run: they never break across lines. */
-.learn-rank-sequence {
-        display: block;
-        font-weight: 700;
-        font-variant-numeric: tabular-nums;
-        word-spacing: 0.2em;
-        white-space: nowrap;
 }
 
 /* Reference blocks: seats, facts, card orders, renege cases, scores, the
@@ -3162,10 +3113,6 @@ input[type='checkbox'], input[type='radio'] {
                 color: inherit;
         }
 
-        #full-rankings summary {
-                display: none;
-        }
-
         .learn-disclosure > section {
                 padding: 2mm 0 0;
         }
@@ -3258,7 +3205,6 @@ input[type='checkbox'], input[type='radio'] {
 
         .learn-seats,
         .learn-facts,
-        .learn-rank-summary,
         .learn-ranks,
         .learn-table-wrap,
         .learn-cases > li,
@@ -3383,15 +3329,6 @@ input[type='checkbox'], input[type='radio'] {
 
         .learn-rank {
                 gap: 1mm;
-        }
-
-        .learn-rank-summary,
-        .learn-rank-summary-trump {
-                margin-bottom: 2mm;
-        }
-
-        .learn-rank-summary-trump {
-                padding-bottom: 1mm;
         }
 
         .learn-card {

@@ -186,7 +186,12 @@ defmodule Website45sV3Web.SiteTracking do
 
   defp session_context(%{"untracked" => true}, user_agent, _params) do
     # Nothing the page sent is kept, only what the request itself says.
-    case visitor_context("a-" <> Ecto.UUID.generate(), nil, user_agent, %{}) do
+    case visitor_context(
+           SiteEvent.untracked_prefix() <> Ecto.UUID.generate(),
+           nil,
+           user_agent,
+           %{}
+         ) do
       %{} = context -> Map.put(context, :anonymous, true)
       nil -> nil
     end

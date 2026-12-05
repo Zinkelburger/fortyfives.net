@@ -430,6 +430,45 @@ defmodule Website45sV3.Analytics.InsightsTest do
     end
   end
 
+  test "an untracked visitor's ids are page views, not people" do
+    site_events = [
+      event("tracked", "page_view", %{referrer: "google.com"}),
+      event("tracked", "game_view", %{game_name: "G1"}),
+      event("a-1", "page_view", %{path: "/rules"}),
+      event("a-2", "page_view", %{path: "/play"}),
+      event("a-3", "page_view", %{path: "/game/:id"}),
+      event("a-3", "game_view", %{game_name: "G2"}),
+      event("a-3", "page_leave", %{path: "/game/:id", data: %{"seconds" => 40}})
+    ]
+
+    report = build(site_events, [])
+
+    assert [
+             %{
+               date: ~D[2026-09-23],
+               visitors: 1,
+               new: 1,
+               games_opened: 2,
+               untracked_page_views: 3
+             }
+           ] = report.visitors_by_day
+
+    assert report.untracked_page_views == 3
+    assert %{count: 1} = Enum.find(report.funnel, &(&1.label == "Opened any page"))
+    assert [%{source: "google.com", visitors: 1}] = report.referrers
+    assert [%{date: ~D[2026-09-23], new: 1}] = report.came_back
+    assert report.last_pages == []
+    # Time on a page is per page view, so theirs still counts.
+    assert [%{path: "/game/:id", views: 1}] = report.pages
+  end
+
+  test "a day with only untracked visitors still has a row" do
+    report = build([event("a-1", "page_view")], [])
+
+    assert [%{visitors: 0, new: 0, returning: 0, untracked_page_views: 1}] =
+             report.visitors_by_day
+  end
+
   describe "time on each page" do
     defp leave(visitor, path, seconds, time \\ ~N[2026-09-23 10:00:00]) do
       event(visitor, "page_leave", %{path: path, data: %{"seconds" => seconds}, inserted_at: time})

@@ -47,7 +47,11 @@ defmodule Website45sV3.Analytics.Insights do
       from(e in SiteEvent, where: e.inserted_at >= ^since, order_by: [asc: e.inserted_at])
       |> Repo.all()
 
-    visitor_ids = site_events |> Enum.map(& &1.visitor_id) |> Enum.uniq()
+    visitor_ids =
+      site_events
+      |> Enum.map(& &1.visitor_id)
+      |> Enum.uniq()
+      |> Enum.reject(&SiteEvent.untracked?/1)
 
     first_seen =
       from(e in SiteEvent,
@@ -116,18 +120,24 @@ defmodule Website45sV3.Analytics.Insights do
     site_events = Enum.reject(data.site_events, &(&1.name in SiteEvent.unattended()))
     data = %{data | site_events: site_events}
 
+    # An untracked visitor has a new id on every page, so counting their ids
+    # would count each page they open as a person: anything about people
+    # leaves them out, and their page views are counted on their own.
+    {untracked, people} = Enum.split_with(site_events, &SiteEvent.untracked?(&1.visitor_id))
+
     %{
       days: Keyword.fetch!(opts, :days),
       tracking_since: tracking_since(data.site_events),
-      funnel: funnel(data.site_events, seats),
-      visitors_by_day: visitors_by_day(data.site_events, data.first_seen),
-      came_back: came_back(data.site_events, data.first_seen),
+      funnel: funnel(people, seats),
+      visitors_by_day: visitors_by_day(people, data.first_seen, untracked),
+      untracked_page_views: Enum.count(untracked, &(&1.name == "page_view")),
+      came_back: came_back(people, data.first_seen),
       pages: pages(leaves),
-      last_pages: last_pages(leaves),
+      last_pages: last_pages(Enum.reject(leaves, &SiteEvent.untracked?(&1.visitor_id))),
       dead_taps: dead_taps(Map.get(data, :clicks, @no_clicks)),
-      referrers: referrers(data.site_events),
+      referrers: referrers(people),
       devices: devices(seats),
-      viewports: viewports(data.site_events),
+      viewports: viewports(people),
       early_exits: early_exits(seats),
       exit_points: exit_points(seats),
       decision_times: decision_times(seats),
@@ -380,23 +390,35 @@ defmodule Website45sV3.Analytics.Insights do
 
   ## Visitors
 
-  defp visitors_by_day(site_events, first_seen) do
-    site_events
-    |> Enum.group_by(&NaiveDateTime.to_date(&1.inserted_at))
-    |> Enum.sort_by(fn {date, _} -> date end, {:desc, Date})
-    |> Enum.map(fn {date, events} ->
+  # Visitors are the tracked people (`site_events`); the events of visitors
+  # who are not tracked (`untracked`) add their page views, and the games
+  # they opened.
+  defp visitors_by_day(site_events, first_seen, untracked) do
+    by_day = Enum.group_by(site_events, &NaiveDateTime.to_date(&1.inserted_at))
+    untracked_by_day = Enum.group_by(untracked, &NaiveDateTime.to_date(&1.inserted_at))
+
+    (Map.keys(by_day) ++ Map.keys(untracked_by_day))
+    |> Enum.uniq()
+    |> Enum.sort({:desc, Date})
+    |> Enum.map(fn date ->
+      events = Map.get(by_day, date, [])
+      untracked_events = Map.get(untracked_by_day, date, [])
       visitors = events |> Enum.map(& &1.visitor_id) |> Enum.uniq()
 
       new = Enum.count(visitors, &new_on?(first_seen[&1], date))
 
-      games = events |> Enum.filter(&(&1.name == "game_view")) |> Enum.uniq_by(& &1.game_name)
+      games =
+        (events ++ untracked_events)
+        |> Enum.filter(&(&1.name == "game_view"))
+        |> Enum.uniq_by(& &1.game_name)
 
       %{
         date: date,
         visitors: length(visitors),
         new: new,
         returning: length(visitors) - new,
-        games_opened: length(games)
+        games_opened: length(games),
+        untracked_page_views: Enum.count(untracked_events, &(&1.name == "page_view"))
       }
     end)
   end

@@ -72,6 +72,20 @@ defmodule Website45sV3.Analytics.SiteEvent do
   """
   def unattended, do: @unattended
 
+  # A visitor who is not tracked (`Website45sV3Web.TrackingRegion`) gets a
+  # new id for every page connection, made on the server and never stored
+  # in the browser. Their ids are page views, not people.
+  @untracked_prefix "a-"
+
+  @doc "The start of every untracked visitor id."
+  def untracked_prefix, do: @untracked_prefix
+
+  @doc "True for an id made for one page connection of an untracked visitor."
+  def untracked?(visitor_id) when is_binary(visitor_id),
+    do: String.starts_with?(visitor_id, @untracked_prefix)
+
+  def untracked?(_visitor_id), do: false
+
   def changeset(event, attrs) do
     event
     |> cast(attrs, [

@@ -173,11 +173,16 @@
   </div>
 
   <h2>Visitors by day</h2>
+  <p>
+    Untracked: visitors from Europe and unknown countries. Each page they open has its own id, so
+    they are counted as page views, not visitors, here and in the tables below.
+  </p>
   <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
     <table class="admin-table">
       <thead>
         <tr>
           <th>Date</th><th>Visitors</th><th>New</th><th>Returning</th><th>Games opened</th>
+          <th>Untracked page views</th>
         </tr>
       </thead>
       <tbody>
@@ -187,6 +192,7 @@
           <td>{d.new}</td>
           <td>{d.returning}</td>
           <td>{d.games_opened}</td>
+          <td>{d.untracked_page_views}</td>
         </tr>
       </tbody>
     </table>

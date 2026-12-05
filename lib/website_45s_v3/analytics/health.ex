@@ -60,6 +60,7 @@ defmodule Website45sV3.Analytics.Health do
       days: days,
       since: NaiveDateTime.truncate(since, :second),
       visitors: visitors(since),
+      untracked_page_views: untracked_page_views(since),
       games: games(since),
       capacity: capacity(since),
       queue: queue(since),
@@ -86,7 +87,7 @@ defmodule Website45sV3.Analytics.Health do
 
     """
     Health for the last #{report.days} day(s), since #{report.since} UTC
-      visitors: #{report.visitors}
+      visitors: #{report.visitors} (untracked page views: #{report.untracked_page_views})
       games: #{games.total} (finished #{games.finished}, abandoned #{games.abandoned}, crashed #{games.crash})
       no-show seats: #{games.no_show_seats} of #{games.human_seats} human seats#{no_shows}
       who played: a bot made half or more of a human's moves in #{games.bot_played} of #{games.finished} finished; first-turn timeouts #{games.first_turn_timeouts} (#{games.first_turn_never_played} never played)
@@ -106,12 +107,30 @@ defmodule Website45sV3.Analytics.Health do
   end
 
   # People who did something: not a page that closed or went to the
-  # background by itself (`SiteEvent.unattended/0`).
+  # background by itself (`SiteEvent.unattended/0`). An untracked visitor
+  # has a new id on every page, so their ids are not people.
   defp visitors(since) do
+    untracked = SiteEvent.untracked_prefix() <> "%"
+
     Repo.one(
       from(e in SiteEvent,
-        where: e.inserted_at >= ^since and e.name not in ^SiteEvent.unattended(),
+        where:
+          e.inserted_at >= ^since and e.name not in ^SiteEvent.unattended() and
+            not like(e.visitor_id, ^untracked),
         select: count(e.visitor_id, :distinct)
+      )
+    )
+  end
+
+  defp untracked_page_views(since) do
+    untracked = SiteEvent.untracked_prefix() <> "%"
+
+    Repo.one(
+      from(e in SiteEvent,
+        where:
+          e.inserted_at >= ^since and e.name == "page_view" and
+            like(e.visitor_id, ^untracked),
+        select: count(e.id)
       )
     )
   end

@@ -61,6 +61,21 @@ defmodule Website45sV3.Analytics.HealthTest do
     assert Health.report(days: 1).visitors == 2
   end
 
+  test "an untracked visitor's page views are not visitors" do
+    site_event("page_view")
+
+    for _ <- 1..3 do
+      %SiteEvent{}
+      |> SiteEvent.changeset(%{visitor_id: "a-" <> Ecto.UUID.generate(), name: "page_view"})
+      |> Repo.insert!()
+    end
+
+    report = Health.report(days: 1)
+    assert report.visitors == 1
+    assert report.untracked_page_views == 3
+    assert Health.text(days: 1) =~ "visitors: 1 (untracked page views: 3)"
+  end
+
   test "counts queue departures by reason" do
     site_event("queue_join")
     site_event("queue_join")

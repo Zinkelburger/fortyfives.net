@@ -41,7 +41,7 @@ Processors: Contabo (hosting, Germany), Cloudflare (CDN/proxy, sees all requests
   - `ff_vid` is not set, and an existing one is deleted (expired).
   - `site_events` are still written, under a random id made per page connection on the server (`a-<uuid>`) and never stored in the browser. Those events carry no seat id, guest name or username, so a visit can be followed within one page but not across visits.
   - Only what the server itself sees is kept for them: page views, joining and leaving the queue, adding bots, game views, abandons. What the browser would report is dropped: viewport, referrer and how the page was reached (connect params), `ClientEvents` (rules reading, client errors), `PageSignals` (hidden/shown, lobby taps) and the unload beacons. This keeps clear of reading the device for analytics (EDPB Guidelines 2/2023 on the scope of ePrivacy Art. 5(3)).
-  - Counting: each such connection has its own id, so counts of distinct visitors include each one. Leave them out with `visitor_id NOT LIKE 'a-%'`.
+  - Counting: each such connection has its own id, so counting distinct ids would count each page view as a visitor. `Health` and `Insights` leave them out of everything about people (visitors, new and returning, the funnel, referrers, last pages, came back) and report their page views on their own (`SiteEvent.untracked?/1`). In SQL, leave them out with `visitor_id NOT LIKE 'a-%'`.
   - No session recording: `game_live.ex` computes `@record_replay` as false.
   - Play, accounts and everything else work the same, and the page shows nothing different.
 - Review (Gemini): the per-connection id needs no consent under ePrivacy because nothing is stored on or read from the device, and without a seat id, name or IP it is anonymous data under GDPR.

@@ -123,7 +123,6 @@ defmodule Website45sV3Web.PageHTML do
           <span class="learn-case-says">{renege.says}</span>
         </li>
       </ul>
-      <p class="learn-renege-key">Greyed cards cannot be played. Online they are greyed out too.</p>
     </figure>
     """
   end

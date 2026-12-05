@@ -2046,11 +2046,6 @@ input[type='checkbox'], input[type='radio'] {
         box-shadow: none;
 }
 
-.learn-page .learn-renege-key {
-        margin: 0;
-        font-size: var(--learn-note);
-}
-
 /* The top three trumps, each over the next. */
 .learn-page .learn-order {
         display: flex;

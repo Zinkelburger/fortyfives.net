@@ -130,9 +130,10 @@ export const KeepDeal = {
     this.unwatch()
   },
 
-  // While the kitty lies on the table: once half the table has stayed in the
-  // upper part of the window, where the reader is looking, for a moment (not
-  // just passed through it as the page moved), ask for the kitty.
+  // While the kitty lies on the table: once most of the table has stayed on
+  // screen for a moment (not just passed through as the page moved), ask
+  // for the kitty. The table is under the exercise's own text, so a reader
+  // still at the rules over it has not reached it.
   watch() {
     const table = this.el.dataset.stage === 'pickup' ? this.el.querySelector('.play-table') : null
     if (table === (this.watched || null)) return
@@ -151,7 +152,7 @@ export const KeepDeal = {
         clearTimeout(this.asking)
         if (entries[entries.length - 1].isIntersecting) ask()
       },
-      {rootMargin: '0px 0px -40% 0px', threshold: 0.5}
+      {threshold: 0.75}
     )
     this.observer.observe(table)
   },

@@ -261,6 +261,17 @@ defmodule Website45sV3Web.PlayAlongComponents do
     <p class="play-instruction">
       <strong>Keep the 5 of Spades and the Ace of Hearts.</strong> Select them, then Confirm Keep.
     </p>
+    <div class="play-reasons">
+      <p class="learn-list-head"><strong>Why keep only these two</strong></p>
+      <ul class="learn-list learn-points">
+        <li><strong>5 of Spades and Ace of Hearts:</strong> They are your trumps.</li>
+        <li>
+          <strong>The other six cards:</strong>
+          None is a trump. It is better to discard them: the dealer deals you three new cards,
+          and they may be trumps.
+        </li>
+      </ul>
+    </div>
     <p class="play-status">
       <span>
         Trump
@@ -289,6 +300,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
       flip
       deal={@deal}
       from={@from}
+      lit={if @done, do: [], else: @script.keep}
       scene={@stage == :turn && :discarding}
       action="toggle"
       selected={@state.selected}
@@ -372,10 +384,11 @@ defmodule Website45sV3Web.PlayAlongComponents do
         Trump
         <PageHTML.pip suit={@script.trump} /><span class="sr-only">{PageHTML.suit_name(@script.trump)}</span>
       </span>
-      <span>Us {@ours}, them {@theirs}</span>
+      <span>Tricks: us {@ours}, them {@theirs}</span>
     </p>
     <.table
       script={@script}
+      tags
       turn={!@played && "You"}
       winner={@played && @trick.winner}
       leader={@shown[@trick.leader] && @trick.leader}
@@ -398,6 +411,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
       action="select"
       selected={List.wrap(@state.selected)}
       dimmed={if @played, do: [], else: @hand -- @legal}
+      lit={if @played, do: [], else: [Map.new(@trick.plays)["You"]]}
     />
     <div :if={@state.stage == :turn} class="play-actions">
       <button
@@ -444,6 +458,10 @@ defmodule Website45sV3Web.PlayAlongComponents do
   # For the keep: how many cards of the kitty still lie in the middle. Its
   # place is kept once they are gone, so the table stays the size it was.
   attr :kitty, :any, default: nil
+  # For the tricks: the reader's seat and their partner's keep room under the
+  # card for what it did (led, wins), so the table and the hand under it stay
+  # where they are when a trick is played.
+  attr :tags, :boolean, default: false
   slot :seat, required: true
 
   defp table(assigns) do
@@ -465,7 +483,21 @@ defmodule Website45sV3Web.PlayAlongComponents do
           <span :if={@deck} class="play-deck" data-deck></span>dealer
         </span>
         <span :if={player == @leader} class="play-tag play-tag-first">First card played</span>
+        <span
+          :if={@tags and player != @leader and place in ~w(you top)}
+          class="play-tag play-tag-first play-tag-room"
+          aria-hidden="true"
+        >
+          First card played
+        </span>
         <span :if={@winner == player} class="play-wins">wins</span>
+        <span
+          :if={@tags and @winner != player and place in ~w(you top)}
+          class="play-wins play-tag-room"
+          aria-hidden="true"
+        >
+          wins
+        </span>
         <span :if={@bidder == player} class="play-wins">high bidder</span>
       </div>
       <div :if={@kitty} class="play-middle">
@@ -502,7 +534,11 @@ defmodule Website45sV3Web.PlayAlongComponents do
         <button
           :if={@scene}
           type="button"
-          class={["play-hand-card", card in @dimmed && "play-hand-card-dim"]}
+          class={[
+            "play-hand-card",
+            card in @dimmed && "play-hand-card-dim",
+            card in @lit && "play-hand-card-lit"
+          ]}
           aria-pressed={to_string(card in @selected)}
           data-flip={@flip && Card.encode(card)}
           data-from={@from[card]}

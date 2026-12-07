@@ -166,6 +166,12 @@ defmodule Website45sV3Web.PlayAlongTest do
 
       held = tap(PlayAlong.new(), :discarding, "pickup")
       before = render.(held.discarding)
+
+      # The two trumps are outlined, with why only they are kept.
+      assert before |> LazyHTML.query(".play-hand-card-lit img") |> LazyHTML.attribute("alt") ==
+               ["5 of Spades", "Ace of Hearts"]
+
+      assert before |> LazyHTML.query(".play-reasons li") |> Enum.count() == 2
       assert before |> LazyHTML.query(".play-middle") |> Enum.count() == 1
       assert keys.(before, ".play-middle .play-back") == []
       assert attr.(before, ".play-hand [data-from]", "data-from") == ~w(kitty-0 kitty-1 kitty-2)
@@ -234,6 +240,18 @@ defmodule Website45sV3Web.PlayAlongTest do
 
         assert doc |> LazyHTML.query(".play-instructions > [aria-hidden=true]") |> Enum.count() ==
                  2
+
+        # The card asked for is outlined until it is played.
+        lit = doc |> LazyHTML.query(".play-hand-card-lit img") |> LazyHTML.attribute("alt")
+        assert lit == if(stage == :turn, do: ["King of Diamonds"], else: [])
+
+        # The reader's seat and their partner's keep room for what a card
+        # did, so the table is one height before and after the trick.
+        for place <- ~w(you top) do
+          seat = LazyHTML.query(doc, ".play-seat-#{place}")
+          assert seat |> LazyHTML.query(".play-tag-first") |> Enum.count() == 1
+          assert seat |> LazyHTML.query(".play-wins") |> Enum.count() == 1
+        end
       end
     end
 

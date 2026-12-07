@@ -112,6 +112,13 @@
             <li>Each player keeps 1 to 5 cards and discards the rest.</li>
             <li>The dealer deals everyone back up to 5 cards.</li>
           </ol>
+          <ul class="learn-list learn-points">
+            <li>
+              <strong>What to keep:</strong>
+              Keep your trumps. It is better to discard the rest: the dealer deals you a new card
+              for each discard, and it may be a trump.
+            </li>
+          </ul>
           <.play_along
             scene={:discarding}
             state={@play_along.discarding}
@@ -152,7 +159,10 @@
             <li>The highest trump wins the trick.</li>
             <li>If no trump is played, the highest card of the suit led wins the trick.</li>
           </ol>
-          <p>See <a href="#cards">Card ranks</a>.</p>
+          <p>
+            The 5 of trump is the highest card. The Jack of trump is next, then the Ace of Hearts.
+            See <a href="#cards">Card ranks</a>.
+          </p>
           <.play_along
             scene={:playing}
             state={@play_along.playing}

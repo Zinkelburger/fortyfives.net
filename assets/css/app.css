@@ -2445,11 +2445,12 @@ input[type='checkbox'], input[type='radio'] {
 .play-seat-right { grid-area: right; }
 .play-seat-you { grid-area: you; }
 
-/* Who took the trick, or who has the bid. */
+/* Who took the trick, or who has the bid: in the gold of a won trick at
+   the table. */
 .play-seat-wins,
 .play-seat-bidder {
-        border-color: #81cbf8;
-        background: rgba(129, 203, 248, 0.1);
+        border-color: #f5c451;
+        background: rgba(245, 196, 81, 0.1);
 }
 
 /* A seat's name stays on one line; what it did (dealer, led, wins) goes
@@ -2498,9 +2499,14 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .play-wins {
-        color: #81cbf8;
+        color: #f5c451;
         font-size: 0.9em;
         font-weight: 700;
+}
+
+/* Room kept for a tag that is not there (yet). */
+.play-tag-room {
+        visibility: hidden;
 }
 
 .play-card,
@@ -2751,8 +2757,9 @@ input[type='checkbox'], input[type='radio'] {
         opacity: 0.5;
 }
 
-/* The cards a note is about, in the gold of a winning card at the table. */
-.play-hand-card-lit img {
+/* The cards an instruction or a note is about, in the gold of a winning
+   card at the table, until they are chosen. */
+.play-hand-card-lit:not([aria-pressed="true"]) img {
         outline: 3px solid #f5c451;
         outline-offset: -1px;
 }

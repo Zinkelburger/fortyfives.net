@@ -19,6 +19,15 @@ defmodule Website45sV3Web.PlayAlongTest do
 
   defp code(value, suit), do: Card.encode(Card.new(value, suit))
 
+  test "every scene sits under a section of the page" do
+    anchors =
+      for {_part, _title, sections} <- Website45sV3Web.RulesGuide.sections(),
+          {anchor, _title} <- sections,
+          do: anchor
+
+    for scene <- PlayAlong.scenes(), do: assert(PlayAlong.section(scene) in anchors)
+  end
+
   describe "bidding" do
     test "15 cannot be picked over the 15 already bid, and the scripted bid ends the scene" do
       assert PlayAlong.bid_options() == [{15, false}, {20, true}, {25, true}, {30, true}]

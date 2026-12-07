@@ -2445,7 +2445,9 @@ input[type='checkbox'], input[type='radio'] {
 .play-seat-right { grid-area: right; }
 .play-seat-you { grid-area: you; }
 
-.play-seat-wins {
+/* Who took the trick, or who has the bid. */
+.play-seat-wins,
+.play-seat-bidder {
         border-color: #81cbf8;
         background: rgba(129, 203, 248, 0.1);
 }
@@ -2892,6 +2894,47 @@ input[type='checkbox'], input[type='radio'] {
         .play-wins {
                 animation: play-settle 0.3s ease-out 1.2s both;
         }
+
+        /* The bids after the reader's come one at a time, as at the table:
+           it is a seat's turn (its name lit, its bid still waited for), then
+           its bid lands. */
+        .play-seat[data-late] .play-name {
+                animation: play-turn 0.9s step-end;
+        }
+
+        .play-seat[data-late] .play-bid {
+                position: relative;
+                animation:
+                        play-bid-wait 0.9s step-end both,
+                        play-land 0.32s cubic-bezier(0.16, 1, 0.3, 1) 0.9s;
+        }
+
+        .play-seat[data-late] .play-bid::before {
+                content: "…";
+                position: absolute;
+                inset: 0;
+                display: grid;
+                place-items: center;
+                color: var(--learn-quiet);
+                font-weight: 400;
+                opacity: 0;
+                animation: play-bid-dots 0.9s step-end both;
+        }
+
+        .play-seat[data-late="2"] .play-name { animation-delay: 0.9s; }
+        .play-seat[data-late="2"] .play-bid { animation-duration: 1.8s, 0.32s; animation-delay: 0s, 1.8s; }
+        .play-seat[data-late="2"] .play-bid::before { animation-duration: 1.8s; }
+
+        /* Then who has the bid, and only then the note and the way on. */
+        .play-seat-bidder {
+                animation: play-win 0.3s ease-out 2.4s both;
+        }
+
+        .play-seat-bidder .play-wins,
+        #play-bidding[data-stage="done"] .play-why,
+        #play-bidding[data-stage="done"] .play-next {
+                animation: play-settle 0.3s ease-out 2.4s both;
+        }
 }
 
 @keyframes play-land {
@@ -2901,6 +2944,23 @@ input[type='checkbox'], input[type='radio'] {
 
 @keyframes play-win {
         from { border-color: transparent; background-color: transparent; }
+}
+
+@keyframes play-turn {
+        from { color: #81cbf8; }
+}
+
+@keyframes play-bid-wait {
+        from {
+                background-color: transparent;
+                color: transparent;
+                outline: 1px dashed #36566d;
+                outline-offset: -1px;
+        }
+}
+
+@keyframes play-bid-dots {
+        from { opacity: 1; }
 }
 
 @keyframes play-settle {

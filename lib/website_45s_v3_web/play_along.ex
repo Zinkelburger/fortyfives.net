@@ -110,6 +110,16 @@ defmodule Website45sV3Web.PlayAlong do
     scoring: [5]
   ]
 
+  # The id of the page section each scene sits under, whose rules come
+  # before it (`RulesGuide.sections/0`).
+  @sections %{
+    bidding: "bid",
+    discarding: "keep",
+    playing: "play",
+    reneging: "reneging",
+    scoring: "score"
+  }
+
   @doc """
   A player as a sentence names them: the Partner is "Your partner", and the
   others go by their seats.
@@ -119,6 +129,9 @@ defmodule Website45sV3Web.PlayAlong do
 
   @doc "The scenes in page order."
   def scenes, do: Keyword.keys(@scenes)
+
+  @doc "The id of the page section `scene` sits under."
+  def section(scene), do: Map.fetch!(@sections, scene)
 
   @doc "The scene after `scene` in the hand, or nil after the last."
   def next_scene(scene) do

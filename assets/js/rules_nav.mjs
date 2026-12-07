@@ -126,7 +126,7 @@ export const RulesNav = {
     }
     window.addEventListener('hashchange', this.onHash)
     window.addEventListener('popstate', this.onHash)
-    this.handleEvent('rules:play-along-next', ({id}) => this.openScene(id))
+    this.handleEvent('rules:play-along-next', ({id}) => this.goTo(id))
     this.onBeforePrint = () => {
       if (this.printDisclosures) return
       this.printDisclosures = this.el.querySelectorAll('details.learn-disclosure:not([open])')
@@ -212,7 +212,9 @@ export const RulesNav = {
     return (id && document.getElementById(id)) || null
   },
 
-  openScene(id) {
+  // The way on from a finished exercise: to the heading of the section the
+  // next one sits under, once the server has opened it.
+  goTo(id) {
     const hash = `#${id}`
     const target = this.target(hash)
     if (!target) return
@@ -220,7 +222,6 @@ export const RulesNav = {
     this.layOut()
     if (window.location.hash === hash) target.scrollIntoView()
     else window.location.hash = hash
-    target.querySelector('.play-toggle')?.focus({preventScroll: true})
   },
 
   // An exercise (a play-along) is opened by the server: a link to one, or

@@ -150,14 +150,21 @@ defmodule Website45sV3Web.ClientEventsTest do
       tap(view, "bidding", "suit", "spades")
       tap(view, "bidding", "confirm")
 
-      assert has_element?(view, "#play-bidding.play-open .play-why", "You have the bid")
+      # The two seats after the reader pass in turn, then the bid is theirs.
+      assert has_element?(view, "#play-bidding .play-seat-left[data-late='1'] .play-bid", "Pass")
+      assert has_element?(view, "#play-bidding .play-seat-top[data-late='2'] .play-bid", "Pass")
+      assert has_element?(view, "#play-bidding .play-seat-bidder.play-seat-you", "high bidder")
+      assert has_element?(view, "#play-bidding.play-open .play-why", "You won the bid")
       refute has_element?(view, "#play-discarding.play-open")
 
+      # The way on goes to the Keep heading, over the rules the next
+      # exercise is about, with that exercise open under them.
+      assert has_element?(view, "#play-bidding a.play-next[href='#keep']")
       view |> element("#play-bidding .play-next") |> render_click()
 
-      assert has_element?(view, "#play-discarding.play-open .play-instruction")
+      assert has_element?(view, "#keep #play-discarding.play-open .play-instruction")
       refute has_element?(view, "#play-bidding.play-open")
-      assert_push_event(view, "rules:play-along-next", %{id: "play-discarding"})
+      assert_push_event(view, "rules:play-along-next", %{id: "keep"})
     end
 
     test "a tap that names no scene records nothing", %{conn: conn} do

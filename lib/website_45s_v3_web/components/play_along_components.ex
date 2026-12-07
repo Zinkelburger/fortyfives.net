@@ -19,11 +19,13 @@ defmodule Website45sV3Web.PlayAlongComponents do
     scoring: "Play along: the last trick"
   }
 
+  # The way on from a finished scene. It goes to the section the next scene
+  # sits under, so that section's rules are read before its exercise.
   @next %{
-    bidding: {:discarding, "Next: pick up the kitty"},
-    discarding: {:playing, "Next: lead the first trick"},
-    playing: {:reneging, "Next: the fourth trick"},
-    reneging: {:scoring, "Next: the last trick"}
+    bidding: "Next: pick up the kitty",
+    discarding: "Next: lead the first trick",
+    playing: "Next: reneging",
+    reneging: "Next: score the hand"
   }
 
   @rank_names %{1 => "Ace", 11 => "Jack", 12 => "Queen", 13 => "King"}
@@ -33,11 +35,14 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :open, :boolean, default: false
 
   def play_along(assigns) do
+    next_scene = PlayAlong.next_scene(assigns.scene)
+
     assigns =
       assign(assigns,
         script: PlayAlong.script(),
         title: Map.fetch!(@titles, assigns.scene),
         next: Map.get(@next, assigns.scene),
+        next_section: next_scene && PlayAlong.section(next_scene),
         started: assigns.state != Map.fetch!(PlayAlong.new(), assigns.scene)
       )
 
@@ -81,11 +86,11 @@ defmodule Website45sV3Web.PlayAlongComponents do
             <a
               :if={@next && @state.stage == :done}
               class="play-next"
-              href={"#play-#{elem(@next, 0)}"}
+              href={"##{@next_section}"}
               phx-click="play_along_next"
               phx-value-scene={@scene}
             >
-              {elem(@next, 1)}
+              {@next}
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M12 5v14M6 13l6 6 6-6" />
               </svg>
@@ -103,11 +108,12 @@ defmodule Website45sV3Web.PlayAlongComponents do
 
   defp bidding(assigns) do
     done = assigns.state.stage == :done
+    {early, [_you | later]} = Enum.split_while(assigns.script.bids, &(elem(&1, 0) != "You"))
 
     bids =
-      Map.new(assigns.script.bids, fn {player, bid} ->
+      Map.new(assigns.script.bids, fn {player, bid} = entry ->
         cond do
-          player == "Opponent 2" -> {player, bid_text(bid, nil)}
+          entry in early -> {player, bid_text(bid, nil)}
           done and player == "You" -> {player, bid_text(bid, assigns.script.trump)}
           done -> {player, bid_text(bid, nil)}
           player == "You" -> {player, "Your bid"}
@@ -115,13 +121,24 @@ defmodule Website45sV3Web.PlayAlongComponents do
         end
       end)
 
-    assigns = assign(assigns, bids: bids, done: done, options: PlayAlong.bid_options())
+    # Once the reader's bid is in, the seats after them bid one at a time
+    # (in app.css, by their place: 1, 2) and then the bid is theirs.
+    late =
+      if done,
+        do: later |> Enum.with_index(1) |> Map.new(fn {{player, _bid}, at} -> {player, at} end),
+        else: %{}
+
+    assigns =
+      assign(assigns, bids: bids, late: late, done: done, options: PlayAlong.bid_options())
 
     ~H"""
     <p :if={!@done} class="play-instruction">
       <strong>Choose 20 and spades, then Confirm Bid.</strong> Opponent 2 already bid 15.
     </p>
-    <.table script={@script} turn={!@done && "You"}>
+    <p :if={@done} class="play-instruction">
+      <strong>You bid 20 in spades.</strong> Opponent 1 and your partner go after you.
+    </p>
+    <.table script={@script} turn={!@done && "You"} bidder={@done && @script.bidder} late={@late}>
       <:seat :let={player}>
         <span class={["play-bid", !@bids[player] && "play-bid-waiting"]}>
           {@bids[player] || "…"}
@@ -173,7 +190,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
       </button>
     </div>
     <.why result={@done} hint={@state.hint}>
-      <.lead :if={@done} text="You have the bid: 20 in spades. Opponent 1 and your partner passed." />
+      <.lead :if={@done} text="You won the bid. Spades are trump, and you pick up the kitty." />
     </.why>
     """
   end
@@ -376,6 +393,10 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :winner, :any, default: nil
   attr :leader, :any, default: nil
   attr :deck, :boolean, default: false
+  # For the bids: who has the bid, and the seats that bid after the reader
+  # with their place in that order.
+  attr :bidder, :any, default: nil
+  attr :late, :map, default: %{}
   slot :seat, required: true
 
   defp table(assigns) do
@@ -386,8 +407,10 @@ defmodule Website45sV3Web.PlayAlongComponents do
         class={[
           "play-seat play-seat-#{place}",
           @winner == player && "play-seat-wins",
+          @bidder == player && "play-seat-bidder",
           @turn == player && "play-seat-turn"
         ]}
+        data-late={@late[player]}
       >
         <span class="play-name">{player}</span>
         {render_slot(@seat, player)}
@@ -396,6 +419,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
         </span>
         <span :if={player == @leader} class="play-tag play-tag-first">First card played</span>
         <span :if={@winner == player} class="play-wins">wins</span>
+        <span :if={@bidder == player} class="play-wins">high bidder</span>
       </div>
     </div>
     """

@@ -341,17 +341,11 @@ test('an incoming anchor opens and scrolls to a previously hidden rule', t => {
   assert.equal(scrolls.length, 2)
 })
 
-test('the server-driven next exercise opens its disclosure and focuses the scene', t => {
+test('the server-driven way on goes to the next section once its exercise is open', t => {
   const details = {open: false, closest: () => details.open ? null : details}
-  let focused = false
-  const target = {
-    parentElement: details, closest: () => null,
-    querySelector: selector => selector === '.play-toggle' ? {
-      focus: opts => { focused = opts.preventScroll },
-    } : null,
-  }
+  const target = {parentElement: details, closest: () => null}
   const {events, listeners} = fixture(t, {
-    tops: [400, 1200, 3000], targets: {'play-reneging': target},
+    tops: [400, 1200, 3000], targets: {reneging: target},
   })
   const nextLink = {
     closest: selector => selector === 'a[href^="#"]' ? nextLink : null,
@@ -362,10 +356,9 @@ test('the server-driven next exercise opens its disclosure and focuses the scene
   assert.equal(prevented, true)
   assert.equal(details.open, false)
 
-  events['rules:play-along-next']({id: 'play-reneging'})
+  events['rules:play-along-next']({id: 'reneging'})
   assert.equal(details.open, true)
-  assert.equal(window.location.hash, '#play-reneging')
-  assert.equal(focused, true)
+  assert.equal(window.location.hash, '#reneging')
 })
 
 // An exercise as the page has it: `.play` holding its toggle, open or not.

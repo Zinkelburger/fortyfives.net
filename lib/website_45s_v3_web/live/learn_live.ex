@@ -52,8 +52,10 @@ defmodule Website45sV3Web.LearnLive do
     end
   end
 
-  # Keep the outcome visible until the player asks to continue. Scroll only
-  # after the next exercise has replaced the open one in the layout.
+  # Keep the outcome visible until the player asks to continue. The way on
+  # goes to the heading of the next exercise's section, so its rules are read
+  # before it. Scroll only after the next exercise has replaced the open one
+  # in the layout.
   def handle_event("play_along_next", %{"scene" => name}, socket) do
     with scene when not is_nil(scene) <- scene(name),
          true <- scene == socket.assigns.play_open,
@@ -62,7 +64,7 @@ defmodule Website45sV3Web.LearnLive do
       {:noreply,
        socket
        |> assign(play_open: next)
-       |> push_event("rules:play-along-next", %{id: "play-#{next}"})}
+       |> push_event("rules:play-along-next", %{id: PlayAlong.section(next)})}
     else
       _ -> {:noreply, socket}
     end

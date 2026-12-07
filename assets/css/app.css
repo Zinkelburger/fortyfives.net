@@ -4759,6 +4759,8 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .dialog-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line, #284457); gap: 8px; }
 .dialog-header h2 { font-size: 1.2rem; margin: 0; font-weight: 700; letter-spacing: normal; }
 .dialog-body { overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; min-height: 0; }
+/* Help's way back to the table: one full-width button under the body. */
+.dialog-footer { display: grid; padding: 10px 16px 14px; border-top: 1px solid var(--line, #284457); }
 .quick-rules { display: grid; gap: 10px; font-size: .9375rem; line-height: 1.45; }
 .quick-rules strong { margin-right: 4px; }
 .quick-rules a { min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; }

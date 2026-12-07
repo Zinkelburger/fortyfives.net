@@ -243,7 +243,8 @@ defmodule Website45sV3Web.GameLive do
   # If a bot takes the seat first, or the game pauses on their clock, the
   # marks stay: every step at once, as what they would have tapped
   # (`review_kind/1`). Back at the table they get them again straight away
-  # (`coach_due`).
+  # (`coach_due`). Marks that are up, or that Help was opened for, stay up
+  # through a pause of any kind in the same way: they never wait for Resume.
   #
   # Tutorial: in the first hand of the first game a browser plays, or of a
   # game started from the rules page's Play vs bots (`?tutorial=1`), every
@@ -265,18 +266,35 @@ defmodule Website45sV3Web.GameLive do
 
   defp review_kind(%{watching: true}), do: nil
 
-  defp review_kind(%{coach_ready: true, auto_playing: bot, idle_paused: paused} = assigns)
+  defp review_kind(%{coach_ready: true, auto_playing: bot, paused: paused} = assigns)
        when bot or paused do
     kind = review_act(assigns)
-    if kind && (tutorial_on?(assigns) or kind not in assigns.coach_seen), do: kind
+    if kind && review_wanted?(assigns, kind), do: kind
   end
 
   defp review_kind(_assigns), do: nil
 
-  defp review_act(%{game_state: %{phase: :bidding}}), do: :bid
+  # A bot in the seat shows the phase's steps whoever's turn it is; a pause
+  # only those of a move that is this player's to make.
   defp review_act(%{game_state: %{phase: :discard}, confirm_discard_clicked: false}), do: :keep
+  defp review_act(%{game_state: %{phase: :discard}}), do: nil
+
+  defp review_act(%{auto_playing: false, game_state: %{current_player_id: mover}, user_id: me})
+       when mover != me,
+       do: nil
+
+  defp review_act(%{game_state: %{phase: :bidding}}), do: :bid
   defp review_act(%{game_state: %{phase: :playing, hand: [_ | _]}}), do: :play
   defp review_act(_assigns), do: nil
+
+  # Steps the browser has not shown yet come up when a bot or the clock
+  # takes the move. Ones that were up, are owed or were asked for in Help
+  # stay through any pause.
+  defp review_wanted?(assigns, kind) do
+    tutorial_on?(assigns) or assigns.coach_asked or assigns.coach == kind or
+      kind in assigns.coach_due or
+      ((assigns.auto_playing or assigns.idle_paused) and kind not in assigns.coach_seen)
+  end
 
   defp note_review(socket) do
     case review_kind(socket.assigns) do
@@ -386,8 +404,8 @@ defmodule Website45sV3Web.GameLive do
 
   defp played_before?(_socket, _game_id), do: false
 
-  # Help was opened: the marks are on the table when it closes, now or on
-  # this player's next move.
+  # Help was opened: the marks are on the table when it closes, now (paused
+  # or not, `review_kind/1`) or on this player's next move.
   defp ask_coach(socket), do: assign(socket, coach_asked: true, coach: socket.assigns.act)
 
   # Whether this game's first hand is the tutorial (see "Steps"): asked for
@@ -555,6 +573,11 @@ defmodule Website45sV3Web.GameLive do
     else
       {:noreply, socket}
     end
+  end
+
+  # Help's own way back to the table: what closing it does, said on a button.
+  def handle_event("help_show", _params, socket) do
+    {:noreply, socket |> assign(rules_visible: false) |> ask_coach()}
   end
 
   def handle_event("help_tab", %{"tab" => tab}, socket) do
@@ -1094,6 +1117,12 @@ defmodule Website45sV3Web.GameLive do
               {render_scoring(Map.put(assigns, :in_dialog, true))}
             <% end %>
           </div>
+          <%!-- Under the body, so it stays in reach whatever the part's length. --%>
+          <footer :if={@rules_visible and @in_hand and not @watching} class="dialog-footer">
+            <button id="help-show" type="button" class="blue-button" phx-click="help_show">
+              Show me on the table
+            </button>
+          </footer>
         </section>
       </dialog>
     <% end %>

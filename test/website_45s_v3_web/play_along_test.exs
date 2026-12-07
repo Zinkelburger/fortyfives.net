@@ -95,6 +95,10 @@ defmodule Website45sV3Web.PlayAlongTest do
       toggle = LazyHTML.query(closed, ".play-actions ~ .play-reasons .play-reasons-toggle")
       assert LazyHTML.text(toggle) =~ title
       assert LazyHTML.attribute(toggle, "aria-expanded") == ["false"]
+
+      assert closed |> LazyHTML.query(".play-reasons") |> LazyHTML.attribute("phx-hook") ==
+               ["PlayReasons"]
+
       assert closed |> LazyHTML.query(".play-reasons ul[hidden]") |> Enum.count() == 1
 
       # Nothing but the instruction is over the table.

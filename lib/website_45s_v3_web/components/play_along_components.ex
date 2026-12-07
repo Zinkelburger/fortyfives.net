@@ -465,7 +465,8 @@ defmodule Website45sV3Web.PlayAlongComponents do
 
   # Why the exercise asks for what it does: a row under its button that
   # opens the reasons. It is under the table, the hand and the button, so
-  # those fit one phone screen and nothing over them comes or goes.
+  # those fit one phone screen and nothing over them comes or goes. Opened,
+  # the page moves to show the reasons (assets/js/play_reasons.mjs).
   attr :scene, :atom, required: true
   attr :open, :boolean, required: true
   attr :title, :string, required: true
@@ -473,7 +474,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
 
   defp reasons(assigns) do
     ~H"""
-    <div class="play-reasons">
+    <div id={"play-#{@scene}-why-row"} class="play-reasons" phx-hook="PlayReasons">
       <button
         id={"play-#{@scene}-why"}
         type="button"

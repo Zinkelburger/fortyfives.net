@@ -24,6 +24,7 @@ import {Turnstile} from "./turnstile_hook.mjs"
 import {RulesNav} from "./rules_nav.mjs"
 import {HandReplay} from "./hand_replay.mjs"
 import {KeepDeal} from "./keep_deal.mjs"
+import {PlayReasons} from "./play_reasons.mjs"
 import {createAnalysisNet} from "./analysis_net.mjs"
 import {MoveTree, KeepInView} from "./move_tree.mjs"
 import {createSessionRecorder} from "./session_recorder.mjs"
@@ -121,6 +122,7 @@ Hooks.RulesNav = RulesNav
 Hooks.ClientErrors = createClientErrors().hook
 Hooks.HandReplay = HandReplay
 Hooks.KeepDeal = KeepDeal
+Hooks.PlayReasons = PlayReasons
 
 Hooks.GameDialog = {
   mounted() {

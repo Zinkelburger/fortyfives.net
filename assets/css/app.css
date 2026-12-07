@@ -2793,6 +2793,7 @@ input[type='checkbox'], input[type='radio'] {
    opens the reasons. */
 .play-reasons {
         margin-top: 8px;
+        scroll-margin: calc(var(--learn-bar) + 12px) 0 16px;
 }
 
 .play-reasons-toggle {

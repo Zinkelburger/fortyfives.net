@@ -167,6 +167,24 @@ defmodule Website45sV3Web.ClientEventsTest do
       assert_push_event(view, "rules:play-along-next", %{id: "keep"})
     end
 
+    test "the kitty coming to the reader is not a tap", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/rules")
+      view |> element("#play-discarding .play-toggle") |> render_click()
+      assert has_element?(view, "#play-discarding[data-stage='pickup'] .play-middle .play-back")
+
+      tap(view, "discarding", "pickup")
+
+      assert has_element?(
+               view,
+               "#play-discarding[data-stage='turn'] .play-hand button[data-from]"
+             )
+
+      assert events() == []
+
+      tap(view, "discarding", "toggle", "5_spades")
+      assert [%SiteEvent{data: %{"scene" => "discarding", "stage" => "started"}}] = events()
+    end
+
     test "a tap that names no scene records nothing", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/rules")
 

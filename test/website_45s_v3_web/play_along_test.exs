@@ -56,9 +56,50 @@ defmodule Website45sV3Web.PlayAlongTest do
     end
   end
 
+  test "the bid's two best cards are outlined, with why they make 20, before and after it" do
+    done = %{PlayAlong.new().bidding | stage: :done}
+
+    for state <- [PlayAlong.new().bidding, done] do
+      doc =
+        render_component(&Website45sV3Web.PlayAlongComponents.play_along/1,
+          scene: :bidding,
+          state: state,
+          open: true
+        )
+        |> LazyHTML.from_fragment()
+
+      assert doc |> LazyHTML.query(".play-hand-card-lit img") |> LazyHTML.attribute("alt") ==
+               ["5 of Spades", "Ace of Hearts"]
+
+      assert doc |> LazyHTML.query(".play-reasons li") |> Enum.count() == 3
+    end
+  end
+
   describe "discarding" do
-    test "the scripted keep ends the scene; another keep is answered with a hint" do
+    test "the kitty comes to the reader before anything can be kept" do
       scenes = PlayAlong.new()
+      assert scenes.discarding.stage == :pickup
+      assert tap(scenes, :discarding, "toggle", code(5, :spades)) == scenes
+      assert tap(scenes, :discarding, "confirm") == scenes
+
+      held = tap(scenes, :discarding, "pickup")
+      assert held.discarding.stage == :turn
+      assert tap(held, :discarding, "pickup") == held
+
+      # It is not the reader's doing: nothing to start over yet.
+      assert PlayAlong.untouched?(:discarding, scenes.discarding)
+      assert PlayAlong.untouched?(:discarding, held.discarding)
+
+      refute PlayAlong.untouched?(
+               :discarding,
+               tap(held, :discarding, "toggle", code(5, :spades)).discarding
+             )
+
+      assert tap(held, :discarding, "reset") == scenes
+    end
+
+    test "the scripted keep ends the scene; another keep is answered with a hint" do
+      scenes = tap(PlayAlong.new(), :discarding, "pickup")
       assert tap(scenes, :discarding, "confirm").discarding.stage == :turn
 
       other = scenes |> tap(:discarding, "toggle", code(7, :clubs)) |> tap(:discarding, "confirm")
@@ -72,6 +113,21 @@ defmodule Website45sV3Web.PlayAlongTest do
         end)
 
       assert tap(kept, :discarding, "confirm").discarding.stage == :done
+    end
+
+    test "the instruction keeps its place once the keep is confirmed" do
+      scenes = tap(PlayAlong.new(), :discarding, "pickup")
+
+      for scenes <- [scenes, put_in(scenes.discarding.stage, :done)] do
+        html =
+          render_component(&Website45sV3Web.PlayAlongComponents.play_along/1,
+            scene: :discarding,
+            state: scenes.discarding,
+            open: true
+          )
+
+        assert html =~ "Keep the 5 of Spades and the Ace of Hearts."
+      end
     end
 
     test "the deal goes from the dealer's left round to the dealer" do
@@ -98,15 +154,29 @@ defmodule Website45sV3Web.PlayAlongTest do
         doc |> LazyHTML.query(selector) |> LazyHTML.attribute(name)
       end
 
-      before = render.(PlayAlong.new().discarding)
-      assert attr.(before, "#play-discarding", "phx-hook") == ["KeepDeal"]
+      # The kitty lies on the table, then is in the hand, each card naming
+      # the one on the table it was.
+      first = render.(PlayAlong.new().discarding)
+      assert attr.(first, "#play-discarding", "phx-hook") == ["KeepDeal"]
+      assert attr.(first, "#play-discarding", "data-stage") == ["pickup"]
+      assert keys.(first, ".play-middle .play-back") == ~w(kitty-0 kitty-1 kitty-2)
+      assert length(keys.(first, ".play-hand-card")) == 5
+      assert first |> LazyHTML.query(".play-hand button") |> Enum.count() == 0
+      assert first |> LazyHTML.query(".play-foot") |> Enum.count() == 0
+
+      held = tap(PlayAlong.new(), :discarding, "pickup")
+      before = render.(held.discarding)
+      assert before |> LazyHTML.query(".play-middle") |> Enum.count() == 1
+      assert keys.(before, ".play-middle .play-back") == []
+      assert attr.(before, ".play-hand [data-from]", "data-from") == ~w(kitty-0 kitty-1 kitty-2)
+      assert before |> LazyHTML.query(".play-foot") |> Enum.count() == 0
       assert before |> LazyHTML.query(".play-seat-top [data-deck]") |> Enum.count() == 1
       assert length(keys.(before, ".play-back")) == 15
       assert length(keys.(before, ".play-hand-card")) == 8
       assert attr.(before, "[data-deal]", "data-deal") == []
 
       kept =
-        Enum.reduce([code(5, :spades), code(1, :hearts)], PlayAlong.new(), fn card, scenes ->
+        Enum.reduce([code(5, :spades), code(1, :hearts)], held, fn card, scenes ->
           tap(scenes, :discarding, "toggle", card)
         end)
 
@@ -132,19 +202,40 @@ defmodule Website45sV3Web.PlayAlongTest do
     end
 
     test "no more than five cards can be kept, and only cards that are held" do
-      scenes = PlayAlong.new()
+      start = tap(PlayAlong.new(), :discarding, "pickup")
       held = PlayAlong.script().dealt ++ PlayAlong.script().kitty
 
-      scenes = Enum.reduce(held, scenes, &tap(&2, :discarding, "toggle", Card.encode(&1)))
+      scenes = Enum.reduce(held, start, &tap(&2, :discarding, "toggle", Card.encode(&1)))
       assert length(scenes.discarding.selected) == 5
 
-      assert tap(PlayAlong.new(), :discarding, "toggle", code(2, :clubs)).discarding.selected ==
-               []
+      assert tap(start, :discarding, "toggle", code(2, :clubs)).discarding.selected == []
     end
   end
 
   describe "the tricks" do
     defp at_trick(scenes, scene, index), do: put_in(scenes, [scene, :index], index)
+
+    test "every instruction of a scene holds one place, only the current one read" do
+      assert length(PlayAlong.prompts(:playing)) == 3
+
+      for stage <- [:turn, :played] do
+        state = %{PlayAlong.new().playing | stage: stage, index: 1}
+
+        doc =
+          render_component(&Website45sV3Web.PlayAlongComponents.play_along/1,
+            scene: :playing,
+            state: state,
+            open: true
+          )
+          |> LazyHTML.from_fragment()
+
+        shown = LazyHTML.query(doc, ".play-instructions > .play-instruction:not([aria-hidden])")
+        assert LazyHTML.text(shown) =~ "Play the King of Diamonds."
+
+        assert doc |> LazyHTML.query(".play-instructions > [aria-hidden=true]") |> Enum.count() ==
+                 2
+      end
+    end
 
     test "a card the game allows but the script does not want is answered with a hint" do
       scenes =

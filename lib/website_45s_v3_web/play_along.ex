@@ -201,9 +201,18 @@ defmodule Website45sV3Web.PlayAlong do
   def new do
     Map.new(@scenes, fn
       {:bidding, _} -> {:bidding, %{stage: :turn, bid: nil, suit: nil, hint: nil}}
-      {:discarding, _} -> {:discarding, %{stage: :turn, selected: [], hint: nil}}
+      {:discarding, _} -> {:discarding, %{stage: :pickup, selected: [], hint: nil}}
       {scene, _tricks} -> {scene, %{stage: :turn, index: 0, selected: nil, hint: nil}}
     end)
+  end
+
+  @doc """
+  Whether the reader has yet to do anything in `scene`. The kitty coming to
+  them at the start of the keep is not their doing.
+  """
+  def untouched?(scene, state) do
+    start = Map.fetch!(new(), scene)
+    state == start or (scene == :discarding and state == %{start | stage: :turn})
   end
 
   @doc """
@@ -259,6 +268,10 @@ defmodule Website45sV3Web.PlayAlong do
         %{state | hint: "That bid is allowed. In this hand, bid 20 in spades."}
     end
   end
+
+  # The keep opens with the kitty still on the table. It comes to the reader
+  # by itself, once they can see the table (keep_deal.mjs asks for it).
+  defp act(:discarding, %{stage: :pickup} = state, "pickup", _arg), do: %{state | stage: :turn}
 
   # Discarding: tap the cards to keep (1 to 5), then Confirm Keep.
   defp act(:discarding, %{stage: :turn} = state, "toggle", arg) do
@@ -341,6 +354,11 @@ defmodule Website45sV3Web.PlayAlong do
 
   @doc "The bids a reader may pick in the bidding scene, as `{bid, allowed?}`."
   def bid_options, do: for(bid <- Rules.bid_values(), do: {bid, bid_allowed?(bid)})
+
+  @doc "What a trick scene asks of the reader at each of its tricks, in order."
+  def prompts(scene) do
+    for number <- Keyword.fetch!(@scenes, scene), do: Enum.at(@tricks, number - 1).prompt
+  end
 
   @doc "The trick (numbered from 1 in `:number`) a trick scene is on."
   def trick_at(scene, index) do

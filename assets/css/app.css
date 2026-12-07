@@ -2563,6 +2563,24 @@ input[type='checkbox'], input[type='radio'] {
         margin-left: calc(var(--play-card) * -0.16);
 }
 
+/* The keep's table has the kitty between the partner and the reader. Its
+   place stays once it is picked up, so the table keeps its size. */
+.play-table-kitty {
+        grid-template-areas:
+                "left top right"
+                "left mid right"
+                "left you right";
+}
+
+.play-middle {
+        grid-area: mid;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        min-height: calc(var(--play-card) * 0.36 * 245 / 160 + 1.5em);
+}
+
 .play-deck {
         display: inline-block;
         width: calc(var(--play-card) * 0.24);
@@ -2611,6 +2629,20 @@ input[type='checkbox'], input[type='radio'] {
    controls the player just used. */
 .learn-page .play-instruction {
         margin: 0 0 12px;
+}
+
+/* A scene's instructions lie over one another, only the current one seen:
+   the place is as tall as the longest, whatever the width. */
+.play-instructions {
+        display: grid;
+}
+
+.play-instructions > .play-instruction {
+        grid-area: 1 / 1;
+}
+
+.play-instructions > [aria-hidden="true"] {
+        visibility: hidden;
 }
 
 .play-instruction strong,
@@ -2717,6 +2749,17 @@ input[type='checkbox'], input[type='radio'] {
 
 .play-hand-card-dim img {
         opacity: 0.5;
+}
+
+/* The cards a note is about, in the gold of a winning card at the table. */
+.play-hand-card-lit img {
+        outline: 3px solid #f5c451;
+        outline-offset: -1px;
+}
+
+/* Why the bid asked for is a good one, under the instruction. */
+.learn-page .play-reasons .learn-list {
+        margin-bottom: 14px;
 }
 
 .play-mark {

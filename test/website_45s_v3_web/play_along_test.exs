@@ -96,9 +96,6 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert LazyHTML.text(toggle) =~ title
       assert LazyHTML.attribute(toggle, "aria-expanded") == ["false"]
 
-      assert closed |> LazyHTML.query(".play-reasons") |> LazyHTML.attribute("phx-hook") ==
-               ["PlayReasons"]
-
       assert closed |> LazyHTML.query(".play-reasons ul[hidden]") |> Enum.count() == 1
 
       # Nothing but the instruction is over the table.
@@ -244,6 +241,7 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert attr.(before, ".play-hand [data-from]", "data-from") == ~w(kitty-0 kitty-1 kitty-2)
       assert attr.(before, ".play-actions button", "phx-value-do") == ["confirm"]
       assert before |> LazyHTML.query(".play-foot .play-reset") |> Enum.count() == 1
+
       assert before |> LazyHTML.query(".play-seat-top [data-deck]") |> Enum.count() == 1
       assert length(keys.(before, ".play-back")) == 15
       assert length(keys.(before, ".play-hand-card")) == 8

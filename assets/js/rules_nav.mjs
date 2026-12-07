@@ -45,6 +45,25 @@ function revealDisclosures(target) {
   return true
 }
 
+// Where an exercise may show in the window: under the Contents bar and
+// clear of the bottom (its scroll margins in app.css).
+function room(play) {
+  const margins = getComputedStyle(play)
+  return {
+    top: parseFloat(margins.scrollMarginTop) || 0,
+    bottom: window.innerHeight - (parseFloat(margins.scrollMarginBottom) || 0),
+  }
+}
+
+// How tall an exercise is without its foot (Start over, the way on) and
+// the gap over it.
+function tall(play) {
+  const foot = play.querySelector('.play-foot')
+  const height = play.getBoundingClientRect().height
+  if (!foot) return height
+  return height - foot.getBoundingClientRect().height - (parseFloat(getComputedStyle(foot).marginTop) || 0)
+}
+
 export const RulesNav = {
   mounted() {
     const el = this.el
@@ -65,6 +84,10 @@ export const RulesNav = {
       this.frame = requestAnimationFrame(() => { this.frame = null; this.update() })
     }
     this.onClick = event => {
+      // What was tapped in an exercise keeps its place when the page moves
+      // to show what the tap added (see updated).
+      const tapped = event.target.closest?.('.play button, .play a')
+      if (tapped) this.tapped = tapped
       if (event.defaultPrevented) return
       const anchor = event.target.closest?.('a[href^="#"]')
       const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
@@ -127,6 +150,7 @@ export const RulesNav = {
     window.addEventListener('hashchange', this.onHash)
     window.addEventListener('popstate', this.onHash)
     this.handleEvent('rules:play-along-next', ({id}) => this.goTo(id))
+    this.handleEvent('rules:play-along-shown', ({id}) => this.show(id))
     this.onBeforePrint = () => {
       if (this.printDisclosures) return
       this.printDisclosures = this.el.querySelectorAll('details.learn-disclosure:not([open])')
@@ -145,6 +169,33 @@ export const RulesNav = {
     // rather than being brought back to the top.
     if (window.location?.hash) this.onHash()
     else this.reveal()
+  },
+
+  // One rule for every tap in an open exercise (a play-along), whatever it
+  // was: if the server's answer made the exercise taller and it now ends
+  // under the window, the page moves just far enough to show its end. What
+  // was tapped stays under the bar; if the tap took that away, the table
+  // does. An exercise that did not grow, or that was only just opened (see
+  // show), moves nothing here. Nor does Start over turning up under it at
+  // the first tap: that alone is not worth moving the keys under a finger.
+  beforeUpdate() {
+    const play = this.el.querySelector('.play-open')
+    this.playWas = play ? {id: play.id, height: tall(play)} : null
+  },
+
+  updated() {
+    const was = this.playWas
+    this.playWas = null
+    const play = was && document.getElementById(was.id)
+    if (!play?.classList.contains('play-open')) return
+    if (tall(play) <= was.height + 1) return
+    const box = play.getBoundingClientRect()
+    const {top, bottom} = room(play)
+    const kept = this.tapped?.isConnected && play.contains(this.tapped)
+      ? this.tapped
+      : play.querySelector('.play-table') || play
+    const by = Math.min(box.bottom - bottom, kept.getBoundingClientRect().top - top)
+    if (by > 1) window.scrollBy({top: by})
   },
 
   destroyed() {
@@ -222,6 +273,21 @@ export const RulesNav = {
     this.layOut()
     if (window.location.hash === hash) target.scrollIntoView()
     else window.location.hash = hash
+  },
+
+  // An exercise the reader opened by its own row: the page moves just far
+  // enough to show all of it between the bar and the window's bottom (its
+  // scroll margins in app.css), or, when it is taller than that, brings its
+  // title to the top. One already in view moves nothing. (scrollIntoView's
+  // 'nearest' would put the title of one nearly that tall under the bar.)
+  show(id) {
+    const play = document.getElementById(id)
+    if (!play?.getBoundingClientRect) return
+    const box = play.getBoundingClientRect()
+    const {top, bottom} = room(play)
+    if (box.top >= top && box.bottom <= bottom) return
+    const tall = box.bottom - box.top > bottom - top
+    window.scrollBy({top: tall || box.top < top ? box.top - top : box.bottom - bottom})
   },
 
   // An exercise (a play-along) is opened by the server: a link to one, or

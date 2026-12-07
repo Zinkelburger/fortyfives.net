@@ -361,6 +361,96 @@ test('the server-driven way on goes to the next section once its exercise is ope
   assert.equal(window.location.hash, '#reneging')
 })
 
+test('an exercise opened by its row is brought into view, moving no more than needed', t => {
+  // The window is 800 tall; the bar and the margins leave 60 to 784.
+  const box = {top: 0, bottom: 0}
+  const play = {getBoundingClientRect: () => box}
+  const {events, scrolls} = fixture(t, {tops: [400, 1200, 3000], targets: {'play-bidding': play}})
+  const outer = globalThis.getComputedStyle
+  globalThis.getComputedStyle = el =>
+    el === play ? {scrollMarginTop: '60px', scrollMarginBottom: '16px'} : outer(el)
+  const shown = (top, bottom) => {
+    Object.assign(box, {top, bottom})
+    scrolls.length = 0
+    events['rules:play-along-shown']({id: 'play-bidding'})
+    return scrolls.map(scroll => scroll.top)
+  }
+  assert.deepEqual(shown(100, 700), [], 'all in view: nothing moves')
+  assert.deepEqual(shown(60, 784), [])
+  assert.deepEqual(shown(700, 1300), [516], 'its end comes up to the bottom')
+  assert.deepEqual(shown(20, 600), [-40], 'its title comes down under the bar')
+  assert.deepEqual(shown(700, 1500), [640], 'taller than the room: its title to the top')
+  assert.deepEqual(shown(90, 800), [16], 'nearly as tall: its end still fits')
+  events['rules:play-along-shown']({id: 'play-gone'})
+})
+
+// An open exercise the server's answer makes taller: its box before and
+// after, its table, and what was tapped (still on the page or not).
+function grown(t, {before, after, table, tapped, foot = 0}) {
+  let box = before
+  const tableEl = {getBoundingClientRect: () => ({top: table})}
+  // The foot (Start over) is there only after the answer.
+  const footEl = {getBoundingClientRect: () => ({height: foot})}
+  const play = {
+    id: 'play-discarding', classList: {contains: name => name === 'play-open'},
+    getBoundingClientRect: () => ({...box, height: box.bottom - box.top}),
+    querySelector: selector => selector === '.play-table' ? tableEl
+      : selector === '.play-foot' && foot && box === after ? footEl : null,
+    contains: el => el === tapped,
+  }
+  const {hook, scrolls, listeners} = fixture(t, {tops: [400, 1200, 3000], targets: {'play-discarding': play}})
+  const outer = globalThis.getComputedStyle
+  globalThis.getComputedStyle = el =>
+    el === play ? {scrollMarginTop: '60px', scrollMarginBottom: '16px'} : outer(el)
+  const inner = hook.el.querySelector
+  hook.el.querySelector = selector => selector === '.play-open' ? play : inner(selector)
+  if (tapped) {
+    listeners.click({target: {closest: selector => selector === '.play button, .play a' ? tapped : null}})
+  }
+  hook.beforeUpdate()
+  box = after
+  hook.updated()
+  return scrolls.map(scroll => scroll.top)
+}
+
+test('a tap that makes the exercise taller brings its new end into view', t => {
+  // The window is 800 tall: the exercise may show from 60 to 784.
+  assert.deepEqual(grown(t, {before: {top: 100, bottom: 780}, after: {top: 100, bottom: 900}, table: 300}), [116])
+})
+
+test('what was tapped stays under the bar; if it is gone, the table does', t => {
+  const row = {isConnected: true, getBoundingClientRect: () => ({top: 130})}
+  assert.deepEqual(
+    grown(t, {before: {top: -400, bottom: 180}, after: {top: -400, bottom: 900}, table: -200, tapped: row}),
+    [70])
+  const gone = {isConnected: false, getBoundingClientRect: () => ({top: 700})}
+  assert.deepEqual(
+    grown(t, {before: {top: 0, bottom: 780}, after: {top: 0, bottom: 1100}, table: 160, tapped: gone}),
+    [100])
+})
+
+test('an exercise that did not grow, or already ends in view, moves nothing', t => {
+  assert.deepEqual(grown(t, {before: {top: 100, bottom: 780}, after: {top: 100, bottom: 600}, table: 300}), [])
+  assert.deepEqual(grown(t, {before: {top: 100, bottom: 500}, after: {top: 100, bottom: 700}, table: 300}), [])
+  // Only Start over turned up under it.
+  assert.deepEqual(
+    grown(t, {before: {top: 100, bottom: 780}, after: {top: 100, bottom: 834}, table: 300, foot: 54}), [])
+  // With more than that added, the page shows the end, Start over too.
+  assert.deepEqual(
+    grown(t, {before: {top: 100, bottom: 780}, after: {top: 100, bottom: 934}, table: 300, foot: 54}), [150])
+  // The table is already at the bar: there is nowhere to go.
+  assert.deepEqual(grown(t, {before: {top: -100, bottom: 780}, after: {top: -100, bottom: 900}, table: 60}), [])
+})
+
+test('an exercise only just opened is left to the way it was opened', t => {
+  const {hook, scrolls} = fixture(t, {tops: [400, 1200, 3000]})
+  const inner = hook.el.querySelector
+  hook.el.querySelector = selector => selector === '.play-open' ? null : inner(selector)
+  hook.beforeUpdate()
+  hook.updated()
+  assert.deepEqual(scrolls, [])
+})
+
 // An exercise as the page has it: `.play` holding its toggle, open or not.
 function exercise(name, open) {
   const scrolls = []

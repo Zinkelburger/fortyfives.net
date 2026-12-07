@@ -2299,8 +2299,10 @@ input[type='checkbox'], input[type='radio'] {
         border: 1px solid #4d7491;
         border-radius: 12px;
         background: var(--learn-panel);
-        /* A jump from one scene to the next lands with the title in view. */
+        /* A jump from one scene to the next lands with the title in view;
+           one opened by its row is shown clear of the window's bottom. */
         scroll-margin-top: calc(var(--learn-bar) + 12px);
+        scroll-margin-bottom: 16px;
 }
 
 .play-head {
@@ -2676,7 +2678,6 @@ input[type='checkbox'], input[type='radio'] {
         visibility: hidden;
 }
 
-.play-instruction strong,
 .play-why strong {
         color: #ffffff;
 }
@@ -2793,7 +2794,6 @@ input[type='checkbox'], input[type='radio'] {
    opens the reasons. */
 .play-reasons {
         margin-top: 8px;
-        scroll-margin: calc(var(--learn-bar) + 12px) 0 16px;
 }
 
 .play-reasons-toggle {

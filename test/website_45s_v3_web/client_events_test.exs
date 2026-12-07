@@ -139,12 +139,15 @@ defmodule Website45sV3Web.ClientEventsTest do
       {:ok, view, _html} = live(conn, ~p"/rules")
       refute has_element?(view, ".play-open")
 
+      # The page is told which one opened, to bring it into view.
       view |> element("#play-discarding .play-toggle") |> render_click()
       assert has_element?(view, "#play-discarding.play-open")
+      assert_push_event(view, "rules:play-along-shown", %{id: "play-discarding"})
 
       view |> element("#play-bidding .play-toggle") |> render_click()
       assert has_element?(view, "#play-bidding.play-open")
       refute has_element?(view, "#play-discarding.play-open")
+      assert_push_event(view, "rules:play-along-shown", %{id: "play-bidding"})
 
       tap(view, "bidding", "bid", "20")
       tap(view, "bidding", "suit", "spades")

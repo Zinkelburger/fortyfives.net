@@ -136,10 +136,10 @@ defmodule Website45sV3Web.PlayAlongComponents do
 
     ~H"""
     <p :if={!@done} class="play-instruction">
-      <strong>Choose 20 and spades, then Confirm Bid.</strong> Opponent 2 already bid 15.
+      Choose 20 and spades, then Confirm Bid. Opponent 2 already bid 15.
     </p>
     <p :if={@done} class="play-instruction">
-      <strong>You bid 20 in spades.</strong> Opponent 1 and your partner go after you.
+      You bid 20 in spades. Opponent 1 and your partner go after you.
     </p>
     <.table script={@script} turn={!@done && "You"} bidder={@done && @script.bidder} late={@late}>
       <:seat :let={player}>
@@ -260,10 +260,10 @@ defmodule Website45sV3Web.PlayAlongComponents do
          where it is when the kitty is picked up. --%>
     <div class="play-instructions">
       <p class="play-instruction" aria-hidden={@stage != :pickup && "true"}>
-        <strong>Pick up the kitty.</strong> You are the high bidder, so its 3 cards are yours.
+        Pick up the kitty. You are the high bidder, so its 3 cards are yours.
       </p>
       <p class="play-instruction" aria-hidden={@stage == :pickup && "true"}>
-        <strong>Keep the 5 of Spades and the Ace of Hearts.</strong> Select them, then Confirm Keep.
+        Keep the 5 of Spades and the Ace of Hearts. Select them, then Confirm Keep.
       </p>
     </div>
     <p class="play-status">
@@ -466,7 +466,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
   # Why the exercise asks for what it does: a row under its button that
   # opens the reasons. It is under the table, the hand and the button, so
   # those fit one phone screen and nothing over them comes or goes. Opened,
-  # the page moves to show the reasons (assets/js/play_reasons.mjs).
+  # the page moves to show the reasons (RulesNav's updated, rules_nav.mjs).
   attr :scene, :atom, required: true
   attr :open, :boolean, required: true
   attr :title, :string, required: true
@@ -474,7 +474,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
 
   defp reasons(assigns) do
     ~H"""
-    <div id={"play-#{@scene}-why-row"} class="play-reasons" phx-hook="PlayReasons">
+    <div class="play-reasons">
       <button
         id={"play-#{@scene}-why"}
         type="button"

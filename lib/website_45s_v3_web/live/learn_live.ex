@@ -33,14 +33,21 @@ defmodule Website45sV3Web.LearnLive do
      )}
   end
 
-  # Opening one exercise closes the other, while keeping its progress.
+  # Opening one exercise closes the other, while keeping its progress. The
+  # page then moves to show the one opened (rules_nav.mjs).
   def handle_event("play_along_show", %{"scene" => name}, socket) do
     case scene(name) do
       nil ->
         {:noreply, socket}
 
+      scene when scene == socket.assigns.play_open ->
+        {:noreply, assign(socket, play_open: nil)}
+
       scene ->
-        {:noreply, assign(socket, play_open: if(scene != socket.assigns.play_open, do: scene))}
+        {:noreply,
+         socket
+         |> assign(play_open: scene)
+         |> push_event("rules:play-along-shown", %{id: "play-#{scene}"})}
     end
   end
 

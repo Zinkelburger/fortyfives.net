@@ -2562,7 +2562,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert rows == [
                ["Each trick", "5"],
                ["Highest trump", "5"],
-               ["Hand", "30"],
+               ["Available per hand", "30"],
                ["Game", "120"]
              ]
     end

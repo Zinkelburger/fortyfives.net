@@ -170,13 +170,13 @@ defmodule Website45sV3Web.RulesGuide do
 
   @doc """
   What scores what, as `{what, points}` rows to look up: the numbers of the
-  Score rule (`quick_rules/1`), with a whole hand's 30.
+  Score rule (`quick_rules/1`), with the 30 there are to take in a hand.
   """
   def points do
     [
       {"Each trick", 5},
       {"Highest trump", 5},
-      {"Hand", 30},
+      {"Available per hand", 30},
       {"Game", Rules.winning_score()}
     ]
   end

@@ -2583,8 +2583,33 @@ input[type='checkbox'], input[type='radio'] {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 3px;
+        gap: 6px;
         min-height: calc(var(--play-card) * 0.36 * 245 / 160 + 1.5em);
+}
+
+/* Short enough that the kitty and its label fit the place kept for them. */
+.play-middle > .play-tag {
+        line-height: 1.2;
+}
+
+/* The kitty while it waits to be picked up: in the gold of the cards an
+   instruction is about. */
+.play-backs-lit {
+        position: relative;
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: none;
+        outline: 3px solid #f5c451;
+        outline-offset: 2px;
+        cursor: pointer;
+}
+
+/* A tap near it counts. */
+.play-backs-lit::after {
+        content: "";
+        position: absolute;
+        inset: -8px -14px -22px;
 }
 
 .play-deck {
@@ -2883,6 +2908,23 @@ input[type='checkbox'], input[type='radio'] {
         background: #1c3a50;
         color: #8fb0c8;
         cursor: not-allowed;
+}
+
+/* The one button the exercise waits on: a ring goes out from it until it
+   is pressed. */
+.play-confirm-wanted {
+        box-shadow: 0 0 0 3px rgba(129, 203, 248, 0.35);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+        .play-confirm-wanted {
+                animation: play-wanted 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+        }
+}
+
+@keyframes play-wanted {
+        from { box-shadow: 0 0 0 0 rgba(129, 203, 248, 0.8); }
+        to { box-shadow: 0 0 0 0.6rem rgba(129, 203, 248, 0); }
 }
 
 .play-count {

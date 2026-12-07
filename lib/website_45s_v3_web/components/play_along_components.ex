@@ -258,9 +258,16 @@ defmodule Website45sV3Web.PlayAlongComponents do
       )
 
     ~H"""
-    <p class="play-instruction">
-      <strong>Keep the 5 of Spades and the Ace of Hearts.</strong> Select them, then Confirm Keep.
-    </p>
+    <%!-- Both instructions take one place, so the table under them stays
+         where it is when the kitty is picked up. --%>
+    <div class="play-instructions">
+      <p class="play-instruction" aria-hidden={@stage != :pickup && "true"}>
+        <strong>Pick up the kitty.</strong> You are the high bidder, so its 3 cards are yours.
+      </p>
+      <p class="play-instruction" aria-hidden={@stage == :pickup && "true"}>
+        <strong>Keep the 5 of Spades and the Ace of Hearts.</strong> Select them, then Confirm Keep.
+      </p>
+    </div>
     <div class="play-reasons">
       <p class="learn-list-head"><strong>Why keep only these two</strong></p>
       <ul class="learn-list learn-points">
@@ -278,9 +285,9 @@ defmodule Website45sV3Web.PlayAlongComponents do
         <PageHTML.pip suit={@script.trump} /><span class="sr-only">{PageHTML.suit_name(@script.trump)}</span>
       </span>
     </p>
-    <%!-- The kitty lies on the table until it comes to the reader's hand.
-         After Confirm Keep the discards go and the dealer deals each seat
-         back up to five (assets/js/keep_deal.mjs moves the cards). --%>
+    <%!-- The kitty lies on the table, outlined, until the reader picks it
+         up. After Confirm Keep the discards go and the dealer deals each
+         seat back up to five (assets/js/keep_deal.mjs moves the cards). --%>
     <.table script={@script} deck kitty={if @stage == :pickup, do: length(@script.kitty), else: 0}>
       <:seat :let={player}>
         <span :if={player != "You"} class="play-backs">
@@ -300,7 +307,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
       flip
       deal={@deal}
       from={@from}
-      lit={if @done, do: [], else: @script.keep}
+      lit={if @stage == :turn, do: @script.keep, else: []}
       scene={@stage == :turn && :discarding}
       action="toggle"
       selected={@state.selected}
@@ -311,8 +318,19 @@ defmodule Website45sV3Web.PlayAlongComponents do
       }
       wide={@stage == :turn}
     />
-    <div :if={!@done} class="play-actions">
+    <div :if={@stage == :pickup} class="play-actions">
       <button
+        id="play-discarding-pickup"
+        type="button"
+        class="play-confirm play-confirm-wanted"
+        {on_tap(:discarding, "pickup")}
+      >
+        Pick up the kitty
+      </button>
+    </div>
+    <div :if={@stage == :turn} class="play-actions">
+      <button
+        id="play-discarding-confirm"
         type="button"
         class="play-confirm"
         disabled={@count == 0}
@@ -455,8 +473,9 @@ defmodule Website45sV3Web.PlayAlongComponents do
   # with their place in that order.
   attr :bidder, :any, default: nil
   attr :late, :map, default: %{}
-  # For the keep: how many cards of the kitty still lie in the middle. Its
-  # place is kept once they are gone, so the table stays the size it was.
+  # For the keep: how many cards of the kitty still lie in the middle, where
+  # a tap picks them up. Its place is kept once they are gone, so the table
+  # stays the size it was.
   attr :kitty, :any, default: nil
   # For the tricks: the reader's seat and their partner's keep room under the
   # card for what it did (led, wins), so the table and the hand under it stay
@@ -501,10 +520,17 @@ defmodule Website45sV3Web.PlayAlongComponents do
         <span :if={@bidder == player} class="play-wins">high bidder</span>
       </div>
       <div :if={@kitty} class="play-middle">
-        <span :if={@kitty > 0} class="play-backs">
+        <%!-- The kitty can be picked up from the table too. --%>
+        <button
+          :if={@kitty > 0}
+          id="play-kitty"
+          type="button"
+          class="play-backs play-backs-lit"
+          {on_tap(:discarding, "pickup")}
+        >
           <span :for={at <- 0..(@kitty - 1)//1} class="play-back" data-flip={"kitty-#{at}"}></span>
-          <span class="sr-only">{@kitty} cards</span>
-        </span>
+          <span class="sr-only">Pick up the kitty: {@kitty} cards</span>
+        </button>
         <span :if={@kitty > 0} class="play-tag">kitty</span>
       </div>
     </div>

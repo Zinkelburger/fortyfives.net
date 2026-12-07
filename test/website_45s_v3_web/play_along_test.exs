@@ -76,7 +76,7 @@ defmodule Website45sV3Web.PlayAlongTest do
   end
 
   describe "discarding" do
-    test "the kitty comes to the reader before anything can be kept" do
+    test "the reader picks up the kitty before anything can be kept" do
       scenes = PlayAlong.new()
       assert scenes.discarding.stage == :pickup
       assert tap(scenes, :discarding, "toggle", code(5, :spades)) == scenes
@@ -86,15 +86,9 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert held.discarding.stage == :turn
       assert tap(held, :discarding, "pickup") == held
 
-      # It is not the reader's doing: nothing to start over yet.
+      # Picking it up is the reader's first tap; Start over puts it back.
       assert PlayAlong.untouched?(:discarding, scenes.discarding)
-      assert PlayAlong.untouched?(:discarding, held.discarding)
-
-      refute PlayAlong.untouched?(
-               :discarding,
-               tap(held, :discarding, "toggle", code(5, :spades)).discarding
-             )
-
+      refute PlayAlong.untouched?(:discarding, held.discarding)
       assert tap(held, :discarding, "reset") == scenes
     end
 
@@ -115,18 +109,30 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert tap(kept, :discarding, "confirm").discarding.stage == :done
     end
 
-    test "the instruction keeps its place once the keep is confirmed" do
-      scenes = tap(PlayAlong.new(), :discarding, "pickup")
+    test "both instructions hold one place, only the current one read" do
+      start = PlayAlong.new()
+      held = tap(start, :discarding, "pickup")
 
-      for scenes <- [scenes, put_in(scenes.discarding.stage, :done)] do
-        html =
+      for {scenes, read} <- [
+            {start, "Pick up the kitty."},
+            {held, "Keep the 5 of Spades and the Ace of Hearts."},
+            {put_in(held.discarding.stage, :done), "Keep the 5 of Spades and the Ace of Hearts."}
+          ] do
+        doc =
           render_component(&Website45sV3Web.PlayAlongComponents.play_along/1,
             scene: :discarding,
             state: scenes.discarding,
             open: true
           )
+          |> LazyHTML.from_fragment()
 
-        assert html =~ "Keep the 5 of Spades and the Ace of Hearts."
+        shown = LazyHTML.query(doc, ".play-instructions > .play-instruction:not([aria-hidden])")
+
+        assert doc |> LazyHTML.query(".play-instructions > .play-instruction") |> Enum.count() ==
+                 2
+
+        assert Enum.count(shown) == 1
+        assert LazyHTML.text(shown) =~ read
       end
     end
 
@@ -159,10 +165,21 @@ defmodule Website45sV3Web.PlayAlongTest do
       first = render.(PlayAlong.new().discarding)
       assert attr.(first, "#play-discarding", "phx-hook") == ["KeepDeal"]
       assert attr.(first, "#play-discarding", "data-stage") == ["pickup"]
-      assert keys.(first, ".play-middle .play-back") == ~w(kitty-0 kitty-1 kitty-2)
+
+      assert keys.(first, ".play-middle .play-backs-lit .play-back") ==
+               ~w(kitty-0 kitty-1 kitty-2)
+
       assert length(keys.(first, ".play-hand-card")) == 5
       assert first |> LazyHTML.query(".play-hand button") |> Enum.count() == 0
+      assert first |> LazyHTML.query(".play-hand-card-lit") |> Enum.count() == 0
       assert first |> LazyHTML.query(".play-foot") |> Enum.count() == 0
+
+      # The one button is the way to pick it up.
+      assert first |> LazyHTML.query(".play-actions button") |> LazyHTML.text() =~
+               "Pick up the kitty"
+
+      assert attr.(first, ".play-actions button", "phx-value-do") == ["pickup"]
+      assert attr.(first, ".play-middle button.play-backs-lit", "phx-value-do") == ["pickup"]
 
       held = tap(PlayAlong.new(), :discarding, "pickup")
       before = render.(held.discarding)
@@ -175,7 +192,8 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert before |> LazyHTML.query(".play-middle") |> Enum.count() == 1
       assert keys.(before, ".play-middle .play-back") == []
       assert attr.(before, ".play-hand [data-from]", "data-from") == ~w(kitty-0 kitty-1 kitty-2)
-      assert before |> LazyHTML.query(".play-foot") |> Enum.count() == 0
+      assert attr.(before, ".play-actions button", "phx-value-do") == ["confirm"]
+      assert before |> LazyHTML.query(".play-foot .play-reset") |> Enum.count() == 1
       assert before |> LazyHTML.query(".play-seat-top [data-deck]") |> Enum.count() == 1
       assert length(keys.(before, ".play-back")) == 15
       assert length(keys.(before, ".play-hand-card")) == 8

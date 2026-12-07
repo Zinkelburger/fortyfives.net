@@ -206,14 +206,8 @@ defmodule Website45sV3Web.PlayAlong do
     end)
   end
 
-  @doc """
-  Whether the reader has yet to do anything in `scene`. The kitty coming to
-  them at the start of the keep is not their doing.
-  """
-  def untouched?(scene, state) do
-    start = Map.fetch!(new(), scene)
-    state == start or (scene == :discarding and state == %{start | stage: :turn})
-  end
+  @doc "Whether the reader has yet to do anything in `scene`."
+  def untouched?(scene, state), do: state == Map.fetch!(new(), scene)
 
   @doc """
   Applies a tap (`"do"` in the event's params, with its `"arg"`) to one
@@ -269,8 +263,8 @@ defmodule Website45sV3Web.PlayAlong do
     end
   end
 
-  # The keep opens with the kitty still on the table. It comes to the reader
-  # by itself, once they can see the table (keep_deal.mjs asks for it).
+  # The keep opens with the kitty still on the table, until the reader picks
+  # it up (the keep's first button).
   defp act(:discarding, %{stage: :pickup} = state, "pickup", _arg), do: %{state | stage: :turn}
 
   # Discarding: tap the cards to keep (1 to 5), then Confirm Keep.

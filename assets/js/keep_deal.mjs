@@ -1,6 +1,5 @@
 // The keep play-along on the rules page (PlayAlongComponents.discarding/1).
-// It opens with the kitty on the table: once the reader has the table in
-// front of them, and a moment more, the hook asks the page for it and its
+// It opens with the kitty on the table: when the reader picks it up, its
 // three cards go to their hand one by one. Once Confirm Keep is taken,
 // everyone's discards fade, what each player kept closes up, and the dealer
 // deals each seat back up to five, from the dealer's left, as At a glance
@@ -15,7 +14,6 @@
 // in the hand names the card on the table it was (data-from).
 
 export const TIMING = {
-  pause: 800, // the kitty in view, before it is picked up
   pickup: 250, // between the kitty's cards
   discard: 320, // the discards leaving
   close: 300, // what is kept closing up
@@ -100,10 +98,6 @@ function fly(card, source, delay) {
 }
 
 export const KeepDeal = {
-  mounted() {
-    this.watch()
-  },
-
   beforeUpdate() {
     this.was = this.el.dataset.stage
     this.origin = this.el.querySelector('.play-body')?.getBoundingClientRect()
@@ -119,7 +113,6 @@ export const KeepDeal = {
     const {was, before, origin} = this
     const stage = this.el.dataset.stage
     this.before = null
-    this.watch()
     if (!origin || reducedMotion()) return
     if (was === 'pickup' && stage === 'turn') this.pickUp(before, origin)
     if (was === 'turn' && stage === 'done') this.deal(before, origin)
@@ -127,40 +120,6 @@ export const KeepDeal = {
 
   destroyed() {
     clearTimeout(this.timer)
-    this.unwatch()
-  },
-
-  // While the kitty lies on the table: once most of the table has stayed on
-  // screen for a moment (not just passed through as the page moved), ask
-  // for the kitty. The table is under the exercise's own text, so a reader
-  // still at the rules over it has not reached it.
-  watch() {
-    const table = this.el.dataset.stage === 'pickup' ? this.el.querySelector('.play-table') : null
-    if (table === (this.watched || null)) return
-    this.unwatch()
-    if (!table) return
-    this.watched = table
-    const ask = () => {
-      this.asking = setTimeout(
-        () => this.pushEvent('play_along', {scene: 'discarding', do: 'pickup'}),
-        reducedMotion() ? 0 : TIMING.pause
-      )
-    }
-    if (typeof IntersectionObserver !== 'function') return ask()
-    this.observer = new IntersectionObserver(
-      entries => {
-        clearTimeout(this.asking)
-        if (entries[entries.length - 1].isIntersecting) ask()
-      },
-      {threshold: 0.75}
-    )
-    this.observer.observe(table)
-  },
-
-  unwatch() {
-    this.observer?.disconnect()
-    clearTimeout(this.asking)
-    this.observer = this.watched = null
   },
 
   // The kitty's cards leave the table for the hand one after another, and

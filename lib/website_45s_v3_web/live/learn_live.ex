@@ -75,11 +75,7 @@ defmodule Website45sV3Web.LearnLive do
 
     if scene && scene == socket.assigns.play_open do
       scenes = PlayAlong.handle(socket.assigns.play_along, params)
-      socket = assign(socket, play_along: scenes)
-      # The kitty reaching the reader is the page's doing, not a tap.
-      if params["do"] == "pickup",
-        do: {:noreply, socket},
-        else: {:noreply, track_play(socket, scene, scenes)}
+      {:noreply, socket |> assign(play_along: scenes) |> track_play(scene, scenes)}
     else
       {:noreply, socket}
     end

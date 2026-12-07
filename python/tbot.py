@@ -401,7 +401,8 @@ class PhxWeb:
     # ── Mid-game detours: rejoin and abandon ────────────────────────
 
     def go_to_lobby_with_active_game(self) -> None:
-        self.open_lobby(f"{self.origin}/play")
+        # Plain /play leads a player seated at a friend table back to its game.
+        self.open_lobby(f"{self.origin}/play?tab=public")
         WebDriverWait(self.driver, ACTION_TIMEOUT).until(
             EC.presence_of_element_located((By.ID, "rejoin-game-button"))
         )

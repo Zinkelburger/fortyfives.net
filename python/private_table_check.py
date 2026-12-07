@@ -159,8 +159,8 @@ def run(url: str, out: Path):
         check("the creator's seat opens while they send the link",
               seats(friend) == "1/4" and cards(friend) == ["Anonymous"], f"{seats(friend)} {cards(friend)}")
         check("nobody is shown as away", not present(friend, ".player-card-away"))
-        check("a friend table has no Join or Leave",
-              not present(friend, "#join-queue-button") and not present(friend, "#leave-queue-button"))
+        check("a friend table has Leave Game, and no Join",
+              not present(friend, "#join-queue-button") and present(friend, "#leave-table-button"))
         friend.save_screenshot(str(out / "2-friend-alone.png"))
 
         come_back(creator)
@@ -168,6 +168,30 @@ def run(url: str, out: Path):
         until(friend, lambda d: seats(d) == "2/4", "the friend to see the creator back")
         check("the creator is seated again after coming back", seats(creator) == "2/4", seats(creator))
         creator.save_screenshot(str(out / "3-creator-back.png"))
+
+        # Play leads back to the table a player is at, until they tap Leave
+        # Game; then its code brings them back.
+        code = link.rsplit("/", 1)[-1]
+        friend.get(f"{url}/play")
+        until(friend, lambda d: d.current_url == link, "Play to lead back to the table")
+        connected(friend)
+        until(friend, lambda d: present(d, ".seat-mine"), "the friend's seat after coming back by Play")
+        check("Play leads back to the friend table", seats(friend) == "2/4", seats(friend))
+        tap(friend, "#leave-table-button")
+        until(friend, lambda d: d.current_url.endswith("/play?tab=private"), "Leave Game to leave the table's page")
+        until(creator, lambda d: seats(d) == "1/4", "the seat of the friend who left to open")
+        friend.get(f"{url}/play")
+        connected(friend)
+        check("after Leave Game, Play is the public queue",
+              present(friend, "#join-queue-button") and friend.current_url.endswith("/play"), friend.current_url)
+        friend.get(f"{url}/play?tab=private")
+        connected(friend)
+        friend.find_element(By.ID, "code-input").send_keys(code)
+        tap(friend, "#join-code-button")
+        until(friend, lambda d: d.current_url == link, "the table by its code")
+        connected(friend)
+        until(creator, lambda d: seats(d) == "2/4", "the friend back at the table")
+        check("the code brings a player who left back", present(friend, ".seat-mine"))
 
         third.get(link)
         connected(third)

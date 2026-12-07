@@ -229,19 +229,102 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       {:error, {:live_redirect, %{to: lobby_path}}} = render_click(view, "create_private")
       {:ok, lobby, html} = live(conn, lobby_path)
-      assert has_element?(lobby, ~s(a.tab[href="/play"]), "Public Queue")
+      assert has_element?(lobby, ~s(a.tab[href="/play?tab=public"]), "Public Queue")
       assert has_element?(lobby, ~s(.tab.active[aria-current="page"]), "Play a Friend")
-
-      render_click(lobby, "leave")
-      refute has_element?(lobby, ".seat-mine")
       refute html =~ "Join Private Game"
+      close_tab(lobby)
 
-      {:ok, queue, _} = live(conn, ~p"/play")
+      {:ok, queue, _} = live(conn, ~p"/play?tab=public")
 
       assert {:error, {:live_redirect, %{to: ^lobby_path}}} =
                queue |> element("a.tab", "Play a Friend") |> render_click()
 
       assert {:error, {:live_redirect, %{to: ^lobby_path}}} = live(conn, ~p"/play?tab=private")
+    end
+  end
+
+  describe "going back to a friend table" do
+    setup do
+      RateLimiter.reset()
+      on_exit(&RateLimiter.reset/0)
+    end
+
+    test "/play leads to the table the player sat down at, once its page is gone", %{conn: conn} do
+      code = code_lobby(unique("qlt_user_"))
+      friend = unique("qlt_user_")
+      conn = anon_conn(conn, friend)
+      path = "/play/#{code}"
+
+      assert {:ok, _queue, _html} = live(conn, ~p"/play")
+
+      {:ok, lobby, _html} = live(conn, path)
+      assert has_element?(lobby, ".seat-mine")
+      close_tab(lobby)
+      wait_until(fn -> not PrivateQueueManager.seated?(code, friend) end)
+
+      # The request itself is sent on, and the page seats them again.
+      assert conn |> get(~p"/play") |> redirected_to(302) == path
+      assert {:error, {:live_redirect, %{to: ^path}}} = live(conn, ~p"/play")
+      {:ok, back, _html} = live(conn, path)
+      assert has_element?(back, ".seat-mine")
+    end
+
+    test "the Public Queue tab is the queue, and joining it leaves the table behind",
+         %{conn: conn} do
+      code = code_lobby(unique("qlt_user_"))
+      friend = unique("qlt_user_")
+      conn = anon_conn(conn, friend)
+      {:ok, lobby, _html} = live(conn, "/play/#{code}")
+      close_tab(lobby)
+
+      {:ok, queue, html} = live(conn, ~p"/play?tab=public")
+      assert html =~ "Join Queue"
+
+      # The queue's own tab does not send them back either.
+      queue |> element("a.tab", "Public Queue") |> render_click()
+      assert render(queue) =~ "Join Queue"
+
+      render_click(queue, "join")
+      on_exit(fn -> QueueStarter.remove_player({"Anonymous", friend}) end)
+      assert PrivateQueueManager.table_of(friend) == nil
+      assert {:ok, _queue, _html} = live(conn, ~p"/play")
+    end
+
+    test "Leave Game gives up the seat and the table; its code brings them back", %{conn: conn} do
+      code = code_lobby(unique("qlt_user_"))
+      friend = unique("qlt_user_")
+      conn = anon_conn(conn, friend)
+      {:ok, lobby, _html} = live(conn, "/play/#{code}")
+      assert has_element?(lobby, ".seat-mine")
+      assert has_element?(lobby, "#add-bot-button")
+
+      assert {:error, {:live_redirect, %{to: "/play?tab=private"}}} =
+               lobby |> element("#leave-table-button", "Leave Game") |> render_click()
+
+      refute PrivateQueueManager.seated?(code, friend)
+      assert {:ok, _queue, html} = live(conn, ~p"/play")
+      assert html =~ "Join Queue"
+
+      {:ok, panel, html} = live(conn, ~p"/play?tab=private")
+      assert html =~ "Create Private Game"
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               panel |> form("#code-form", code: code) |> render_submit()
+
+      {:ok, back, _html} = live(conn, to)
+      assert has_element?(back, ".seat-mine")
+      assert PrivateQueueManager.table_of(friend) == code
+    end
+
+    test "a table that has closed is not gone back to", %{conn: conn} do
+      owner = unique("qlt_user_")
+      code = code_lobby(owner)
+      conn = anon_conn(conn, owner)
+      assert {:error, {:live_redirect, %{to: _path}}} = live(conn, ~p"/play")
+
+      :sys.replace_state(PrivateQueueManager, &%{&1 | queues: Map.delete(&1.queues, code)})
+      assert {:ok, _queue, html} = live(conn, ~p"/play")
+      assert html =~ "Join Queue"
     end
   end
 
@@ -992,7 +1075,7 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       # One that no longer passes is dropped.
       {:ok, view, _html} =
-        conn |> put_connect_params(%{"_name" => "Bot3"}) |> live(~p"/play")
+        conn |> put_connect_params(%{"_name" => "Bot3"}) |> live(~p"/play?tab=public")
 
       assert has_element?(view, "#edit-name-button", "Anonymous")
     end
@@ -1386,7 +1469,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       private_id = create_private_lobby(unique("qlt_user_"))
 
       {:ok, lobby, _html} = conn |> anon_conn(user) |> live(~p"/play/private/#{private_id}")
-      {:ok, public, _html} = conn |> anon_conn(user) |> live(~p"/play")
+      {:ok, public, _html} = conn |> anon_conn(user) |> live(~p"/play?tab=public")
       seating = PrivateQueueManager.seating(private_id)
 
       for view <- [lobby, public], seat <- ["9", "-1", 2, %{"x" => 1}, nil] do
@@ -1679,6 +1762,29 @@ defmodule Website45sV3Web.QueueLiveTest do
       :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
     end
 
+    test "/play leads a seated player to the game; the queue shows its card", %{conn: conn} do
+      owner = unique("qlt_user_")
+      {_private_id, pid} = start_table(owner)
+      game_path = "/game/#{GameController.get_game_state(pid).game_name}"
+      conn = anon_conn(conn, owner)
+
+      assert conn |> get(~p"/play") |> redirected_to(302) == game_path
+      assert {:error, {:redirect, %{to: ^game_path}}} = live(conn, ~p"/play")
+
+      {:ok, view, html} = live(conn, ~p"/play?tab=public")
+      assert html =~ "You have a game in progress"
+
+      # Play a Friend is where they make another table, or join one.
+      {:ok, _panel, html} = live(conn, ~p"/play?tab=private")
+      assert html =~ "You have a game in progress"
+      assert html =~ "Create Private Game"
+
+      # Abandoned from the card, the table is left for good.
+      render_click(view, "abandon_game")
+      assert {:ok, _queue, html} = live(conn, ~p"/play")
+      assert html =~ "Join Queue"
+    end
+
     test "a latecomer takes a bot's seat and plays at once", %{conn: conn} do
       owner = unique("qlt_user_")
       late = unique("qlt_user_")
@@ -1802,7 +1908,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       {_private_id, pid} = start_table(owner)
       finish(pid)
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{owner}")
-      {:ok, view, html} = conn |> anon_conn(owner) |> live(~p"/play")
+      {:ok, view, html} = conn |> anon_conn(owner) |> live(~p"/play?tab=public")
       assert html =~ "You have a game in progress"
 
       # The card's leave reaches the game just behind the next game's start:

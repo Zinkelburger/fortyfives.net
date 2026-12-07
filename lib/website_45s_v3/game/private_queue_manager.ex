@@ -22,11 +22,16 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   the link drops the page's socket within seconds, and the seat opens. The
   lobby page seats its player again when it is back (`QueueLive`), in the
   first open seat. So everyone seated when a table fills is there.
+
+  What is kept for a player is only which table they are at (`table_of/1`),
+  so that `/play` leads back to it: the last one they made or sat down at,
+  until they leave it (`forget_table/1`) or it closes. It holds no seat.
   """
   use GenServer
   require Logger
 
   alias Website45sV3.Game.ActiveGames
+  alias Website45sV3.Game.GameController
   alias Website45sV3.Game.Matchmaking
   alias Website45sV3.Game.Partners
   alias Website45sV3.Game.QueueHolders
@@ -58,7 +63,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   def start_link(_args) do
     GenServer.start_link(
       __MODULE__,
-      %{queues: %{}, last_created: %{}, holders: QueueHolders.new()},
+      %{queues: %{}, last_created: %{}, holders: QueueHolders.new(), tables: %{}},
       name: __MODULE__
     )
   end
@@ -163,13 +168,29 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @doc """
-  The lobby still filling that the player sits in, or else the newest one
-  they made that nobody sits in, so the lobby page's "Play a Friend" tab
-  leads back to it.
+  The friend table the player is at, while it is open (a lobby still
+  filling, or a table playing or between games): the last one they made or
+  sat down at. `/play` and the "Play a Friend" tab lead back to it.
   `nil` if there is none.
   """
-  def lobby_of(user_id) do
-    GenServer.call(__MODULE__, {:lobby_of, user_id})
+  def table_of(user_id) do
+    GenServer.call(__MODULE__, {:table_of, user_id})
+  end
+
+  @doc """
+  The player sat down at table `id` while it was playing (a lobby notes its
+  own players).
+  """
+  def at_table(id, user_id) do
+    GenServer.call(__MODULE__, {:at_table, id, user_id})
+  end
+
+  @doc """
+  The player is no longer at a friend table: they left it, or went to play
+  somewhere else.
+  """
+  def forget_table(user_id) do
+    GenServer.call(__MODULE__, {:forget_table, user_id})
   end
 
   @doc """
@@ -283,17 +304,19 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     {:reply, seated?(state, id, user_id), state}
   end
 
-  def handle_call({:lobby_of, user_id}, _from, state) do
-    seated = Enum.find(state.queues, fn {id, _queue} -> seated?(state, id, user_id) end)
+  def handle_call({:table_of, user_id}, _from, state) do
+    id = state.tables[user_id]
+    {:reply, if(id && table_open?(state, id), do: id), state}
+  end
 
-    made =
-      state.queues
-      # One they made and left is theirs to come back to only while nobody
-      # else sits in it; once friends have it, it is the friends' lobby.
-      |> Enum.filter(fn {_id, queue} -> queue.owner == user_id and queue.players == [] end)
-      |> Enum.max_by(fn {_id, queue} -> queue.created_at end, fn -> nil end)
+  def handle_call({:at_table, id, user_id}, _from, state) do
+    if valid_queue_id?(id),
+      do: {:reply, :ok, at_table(state, id, user_id)},
+      else: {:reply, :ok, state}
+  end
 
-    {:reply, with({id, _queue} <- seated || made, do: id), state}
+  def handle_call({:forget_table, user_id}, _from, state) do
+    {:reply, :ok, %{state | tables: Map.delete(state.tables, user_id)}}
   end
 
   defp handle_create_queue(id, owner_id, remote_ip, state) do
@@ -323,7 +346,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
         queues = Map.put(state.queues, id, new_queue(owner_id))
         last_created = Map.put(state.last_created, owner_id, now)
-        {:reply, :ok, %{state | queues: queues, last_created: last_created}}
+        state = %{state | queues: queues, last_created: last_created}
+        {:reply, :ok, at_table(state, id, owner_id)}
     end
   end
 
@@ -341,7 +365,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     cond do
       Enum.any?(players, fn {_n, id2} -> id2 == user_id end) ->
         holders = QueueHolders.hold(state.holders, caller, {id, user_id}, opts[:on_drop])
-        state = %{state | holders: holders}
+        state = at_table(%{state | holders: holders}, id, user_id)
 
         # A tab that did not do the join can still move the player.
         {_result, state} =
@@ -372,7 +396,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
         holders = QueueHolders.hold(state.holders, caller, {id, user_id}, opts[:on_drop])
 
         queue = queue |> shown_as(user_id, incoming_name) |> ask_seat(user_id, opts[:seat])
-        state = seat_players(id, queue, updated_players, %{state | holders: holders})
+        state = at_table(%{state | holders: holders}, id, user_id)
+        state = seat_players(id, queue, updated_players, state)
         announce(id)
         {:reply, :ok, prune_holders(state)}
     end
@@ -508,8 +533,10 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       |> Map.new()
 
     schedule_sweep()
+    state = %{state | queues: live, last_created: last_created}
+    tables = Map.filter(state.tables, fn {_user_id, id} -> table_open?(state, id) end)
 
-    {:noreply, prune_holders(%{state | queues: live, last_created: last_created})}
+    {:noreply, prune_holders(%{state | tables: tables})}
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
@@ -540,6 +567,15 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       :error ->
         {:not_queued, state}
     end
+  end
+
+  defp at_table(state, id, user_id), do: put_in(state.tables[user_id], id)
+
+  # A table between two games has let go of its link for a moment
+  # (`GameController.table_moving?/1`).
+  defp table_open?(state, id) do
+    Map.has_key?(state.queues, id) or GameController.table_game(id) != nil or
+      GameController.table_moving?(id)
   end
 
   defp seated?(state, id, user_id) do

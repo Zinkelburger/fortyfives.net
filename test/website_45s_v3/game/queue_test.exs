@@ -636,7 +636,8 @@ defmodule Website45sV3.Game.QueueTest do
           }
         },
         last_created: %{},
-        holders: %{}
+        holders: %{},
+        tables: %{}
       }
 
       {:noreply, state} = PrivateQueueManager.handle_info(:sweep, state)
@@ -890,7 +891,8 @@ defmodule Website45sV3.Game.QueueTest do
           }
         },
         last_created: %{"someone" => 0},
-        holders: %{}
+        holders: %{},
+        tables: %{}
       }
 
       {:noreply, state} = PrivateQueueManager.handle_info(:sweep, state)

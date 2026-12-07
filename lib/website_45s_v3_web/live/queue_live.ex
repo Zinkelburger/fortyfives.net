@@ -3,9 +3,12 @@ defmodule Website45sV3Web.QueueLive do
   The lobby page.
 
   `/play` shows the public matchmaking queue (plus a "Play a Friend" tab for
-  creating private lobbies) and `/play/private/:id` shows one private lobby,
-  under the same two tabs: "Play a Friend" leads back to the player's lobby
-  while it is open (`PrivateQueueManager.lobby_of/1`).
+  creating private lobbies) and `/play/:id` shows one private lobby, under
+  the same two tabs. A player who is at a friend table
+  (`PrivateQueueManager.table_of/1`) is taken to it by `/play` and by "Play
+  a Friend", and by `/play` to its game if they are seated in one;
+  `/play?tab=public` is the queue whatever table they are at. "Leave Game"
+  on the table's page ends that: its code brings them back.
   Once the lobby's table is playing, the same link shows the table: someone
   who comes late takes an open seat there and plays at once (see
   `GameController.table/1`).
@@ -94,7 +97,7 @@ defmodule Website45sV3Web.QueueLive do
         seating: [],
         table: nil,
         table_lobby: nil,
-        my_lobby: nil,
+        arriving: true,
         tab: "public",
         handoff: nil,
         code_input: "",
@@ -131,7 +134,6 @@ defmodule Website45sV3Web.QueueLive do
       assign(socket,
         queue: %{},
         active_game: ActiveGame.fetch(socket.assigns.user_id),
-        my_lobby: nil,
         lobby_path: ~p"/play",
         page_title: @public_title
       )
@@ -551,22 +553,48 @@ defmodule Website45sV3Web.QueueLive do
   # The active tab lives in the URL (`/play?tab=private`) so it can be linked
   # to and survives a reload. Unknown values fall back to the public queue.
   def handle_params(params, _uri, socket) do
-    socket =
-      socket
-      |> assign(tab: tab_from_params(params))
-      |> refresh_lobby()
+    arriving = socket.assigns.arriving
+    socket = assign(socket, tab: tab_from_params(params), arriving: false)
+
+    case own_table(socket, params, arriving) do
+      # The game page lives in another `live_session`: a full redirect.
+      {:game, game_name} ->
+        {:noreply, redirect(socket, to: ~p"/game/#{game_name}")}
+
+      {:table, id} ->
+        {:noreply, push_navigate(socket, to: TableLink.path(id))}
+
+      nil ->
+        if connected?(socket),
+          do: {:noreply, act_on_params(params, socket)},
+          else: {:noreply, socket}
+    end
+  end
+
+  # Where the player already is, when the address names no place. Someone
+  # arriving at plain `/play` goes to the friend table they are at, or to
+  # its game if they are seated in it; the Play a Friend tab is that table
+  # too. A tab named in the address is that tab for a player seated in a
+  # game, with the game's card: Play a Friend is where they make or join
+  # another table. `/play?tab=public` is always the queue. Looked up each
+  # time: a table can close, start its game or be left while this page is
+  # open.
+  defp own_table(%{assigns: %{live_action: :new}} = socket, params, arriving) do
+    %{tab: tab, active_game: game, user_id: user_id} = socket.assigns
+    plain = arriving and not Enum.any?(~w(tab start h r), &Map.has_key?(params, &1))
 
     cond do
-      # The player's lobby is open: the tab is that lobby.
-      lobby = open_lobby(socket) ->
-        {:noreply, push_navigate(socket, to: TableLink.path(lobby))}
-
-      not connected?(socket) ->
-        {:noreply, socket}
-
-      true ->
-        {:noreply, act_on_params(params, socket)}
+      plain and match?(%{private: true}, game) -> {:game, game.id}
+      game != nil -> nil
+      plain or tab == "private" -> table_of(user_id)
+      true -> nil
     end
+  end
+
+  defp own_table(_socket, _params, _arriving), do: nil
+
+  defp table_of(user_id) do
+    with id when is_binary(id) <- PrivateQueueManager.table_of(user_id), do: {:table, id}
   end
 
   # What a connected page's address asks it to do once; the address then
@@ -649,6 +677,7 @@ defmodule Website45sV3Web.QueueLive do
     # A game that is gone drops its seat records a moment later; an
     # immediate "Join Queue" click must not be refused meanwhile.
     ActiveGames.remove_player(user_id, game_id)
+    PrivateQueueManager.forget_table(user_id)
     assign(socket, active_game: nil)
   end
 
@@ -660,19 +689,6 @@ defmodule Website45sV3Web.QueueLive do
   defp page_path(%{assigns: %{private_id: id}}) when is_binary(id), do: TableLink.path(id)
   defp page_path(%{assigns: %{tab: "private"}}), do: ~p"/play?tab=private"
   defp page_path(_socket), do: ~p"/play"
-
-  # Looked up each time the Play a Friend tab opens: a lobby can expire,
-  # start its game or be left while this page is open.
-  defp refresh_lobby(%{assigns: %{tab: "private", live_action: :new}} = socket),
-    do: assign(socket, my_lobby: PrivateQueueManager.lobby_of(socket.assigns.user_id))
-
-  defp refresh_lobby(socket), do: socket
-
-  defp open_lobby(%{assigns: %{tab: "private", live_action: :new, my_lobby: id}})
-       when is_binary(id),
-       do: id
-
-  defp open_lobby(_socket), do: nil
 
   defp tab_from_params(%{"id" => _private_id}), do: "private"
   defp tab_from_params(%{"tab" => tab}) when tab in @tabs, do: tab
@@ -723,6 +739,7 @@ defmodule Website45sV3Web.QueueLive do
 
         with :ok <- NetworkSeats.claim(user_id, client_ip),
              {:ok, game_name} <- take_seat(pid, String.to_integer(seat), {display_name, user_id}) do
+          PrivateQueueManager.at_table(socket.assigns.private_id, user_id)
           SiteTracking.track(socket, "queue_join", %{data: %{queue: "private", table: true}})
           {:noreply, push_navigate(socket, to: ~p"/game/#{game_name}")}
         else
@@ -790,6 +807,16 @@ defmodule Website45sV3Web.QueueLive do
   def handle_event("leave", _params, socket) do
     {:noreply, leave(socket)}
   end
+
+  # "Leave Game" at a friend table: out of the seat, whichever pages hold
+  # it, and `/play` no longer leads here. The table's code brings them back.
+  def handle_event("leave_table", _params, %{assigns: %{live_action: :private_game}} = socket) do
+    socket = if socket.assigns.in_queue, do: leave(socket), else: socket
+    PrivateQueueManager.forget_table(socket.assigns.user_id)
+    {:noreply, push_navigate(socket, to: ~p"/play?tab=private")}
+  end
+
+  def handle_event("leave_table", _params, socket), do: {:noreply, socket}
 
   # A player without an account names themselves; an empty name goes back
   # to Anonymous. A seat they hold takes the new name at once.
@@ -922,6 +949,7 @@ defmodule Website45sV3Web.QueueLive do
              :ok <- NetworkSeats.claim(user_id, client_ip),
              :ok <- Matchmaking.start_game(bots_game_players(socket), queue: "bots") do
           charge_bots(client_ip, 3)
+          PrivateQueueManager.forget_table(user_id)
           SiteTracking.track(socket, "queue_join", %{data: %{queue: "bots", from: from}})
           assign(socket, tutorial_game: ActiveGames.find_game(user_id))
         else
@@ -1326,7 +1354,7 @@ defmodule Website45sV3Web.QueueLive do
             )
 
           _ ->
-            QueueStarter.add_player({display_name, user_id}, socket.assigns.client_ip, opts)
+            join_public(socket, opts)
         end
       end
 
@@ -1359,6 +1387,14 @@ defmodule Website45sV3Web.QueueLive do
         NetworkSeats.refused(user_id)
         join_refused(socket, reason)
     end
+  end
+
+  # In the public queue the player is no longer at a friend table.
+  defp join_public(socket, opts) do
+    %{display_name: display_name, user_id: user_id, client_ip: client_ip} = socket.assigns
+
+    with :ok <- QueueStarter.add_player({display_name, user_id}, client_ip, opts),
+         do: PrivateQueueManager.forget_table(user_id)
   end
 
   # Their network holds as many seats as it may for now: said on the page,
@@ -1646,8 +1682,9 @@ defmodule Website45sV3Web.QueueLive do
   defp mine?({_name, id}, user_id, in_queue), do: in_queue and id == user_id
 
   # "Public Queue" and "Play a Friend" over every lobby page. On a private
-  # lobby's page the friend tab is that page; elsewhere it leads to the
-  # player's open lobby, or to the tab that makes one.
+  # lobby's page the friend tab is that page, and the queue is named in full
+  # (`?tab=public`), or it would lead straight back here; elsewhere the
+  # friend tab leads to the player's table, or to the tab that makes one.
   attr :tab, :string, required: true
   attr :on_lobby, :boolean, default: false
 
@@ -1656,7 +1693,7 @@ defmodule Website45sV3Web.QueueLive do
     <nav class="tabs" aria-label="Lobby type">
       <.link
         :if={@on_lobby}
-        navigate={~p"/play"}
+        navigate={~p"/play?tab=public"}
         class="tab"
       >
         Public Queue
@@ -1956,6 +1993,21 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
+  # A friend table's way out, where the public queue has Leave Queue.
+  defp leave_table_button(assigns) do
+    ~H"""
+    <button
+      id="leave-table-button"
+      type="button"
+      phx-click="leave_table"
+      phx-disable-with=""
+      class="text-sm font-semibold leading-6 text-white rounded-lg bg-zinc-900 py-2 px-3 red-button queue-toggle"
+    >
+      Leave Game
+    </button>
+    """
+  end
+
   # The link without its scheme, so a phone shows all of it; the code at
   # its end stands out, to be read out across a room. Copy and Share send
   # the whole address (`data-url`).
@@ -2109,6 +2161,9 @@ defmodule Website45sV3Web.QueueLive do
         <p :if={!@active_game && !Enum.member?(@seating, nil)} class="queue-status">
           Table full
         </p>
+        <div :if={!@active_game} class="queue-actions queue-actions-single">
+          <.leave_table_button />
+        </div>
         <.network_limit :if={@network_limit} limit={@network_limit} />
       </div>
     </div>
@@ -2155,7 +2210,8 @@ defmodule Website45sV3Web.QueueLive do
 
         <.server_full :if={@in_queue and @server_full} />
         <ActiveGame.card :if={@active_game} game={@active_game} />
-        <div :if={!@active_game} class="queue-actions queue-actions-single">
+        <div :if={!@active_game} class="queue-actions">
+          <.leave_table_button />
           <.add_bot_button seats={map_size(@queue)} />
         </div>
         <.network_limit :if={@network_limit} limit={@network_limit} />

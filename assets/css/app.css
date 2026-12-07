@@ -3914,28 +3914,17 @@ input[type='checkbox'], input[type='radio'] {
         margin: 0 auto;
 }
 
-/* A private table's one button, "Add a bot": filled, centred, as wide as
-   its label. */
+/* A playing table's one button, "Leave Game": centred, as wide as its
+   label. */
 .queue-actions.queue-actions-single {
         display: flex;
         justify-content: center;
 }
 
-.queue-actions.queue-actions-single .bot-button-wrap,
-.queue-actions.queue-actions-single .request-bot-button {
+.queue-actions.queue-actions-single .queue-toggle {
         width: auto;
-}
-
-.queue-actions-single .request-bot-button {
-        justify-content: center;
         padding-inline: 20px;
-        background-color: #2563eb;
-        box-shadow: none;
-        color: #fff;
 }
-
-.queue-actions-single .request-bot-button:hover { background-color: #2f6ff0; }
-.queue-actions-single .request-bot-button:active { background-color: #1d4ed8; }
 
 .queue-actions button {
         margin-bottom: 0;
@@ -4089,17 +4078,17 @@ input[type='checkbox'], input[type='radio'] {
         background-color: rgba(129, 203, 248, 0.14);
 }
 
-.queue-actions:has(#leave-queue-button) .request-bot-button {
+.queue-actions:has(#leave-queue-button, #leave-table-button) .request-bot-button {
         background-color: #2563eb;
         box-shadow: none;
         color: #fff;
 }
 
-.queue-actions:has(#leave-queue-button) .request-bot-button:hover {
+.queue-actions:has(#leave-queue-button, #leave-table-button) .request-bot-button:hover {
         background-color: #2f6ff0;
 }
 
-.queue-actions:has(#leave-queue-button) .request-bot-button:active {
+.queue-actions:has(#leave-queue-button, #leave-table-button) .request-bot-button:active {
         background-color: #1d4ed8;
 }
 
@@ -4468,7 +4457,7 @@ input[type='checkbox'], input[type='radio'] {
 
 /* Under a table's seats, likewise "Add a bot" steps back. */
 .queue-page:has(.code-input:not(:placeholder-shown)) .queue-actions .request-bot-button,
-.queue-page:has(.code-input:not(:placeholder-shown)) .queue-actions:has(#leave-queue-button) .request-bot-button {
+.queue-page:has(.code-input:not(:placeholder-shown)) .queue-actions:has(#leave-queue-button, #leave-table-button) .request-bot-button {
         background-color: transparent;
         box-shadow: inset 0 0 0 1px #4d7491;
         color: #d2e8f9;

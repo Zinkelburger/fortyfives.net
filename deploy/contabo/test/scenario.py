@@ -232,8 +232,9 @@ class Rehearsal:
         out = self.slots("retire", ok_codes=(1,))
         check("game(s)" in out, "retire refuses while blue has a game")
 
-        # The seated player leaves the game from blue's lobby page.
-        game.goto(SITE + "/play")
+        # The seated player leaves the game from blue's lobby page (plain
+        # /play would lead back to the friend table's game).
+        game.goto(SITE + "/play?tab=public")
         self.connected(game)
         check(self.slot(game) == "blue", "seated player's lobby page is served by blue")
         game.click("#abandon-game-button")

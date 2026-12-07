@@ -648,7 +648,9 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
+  # Out for good: `/play` must not lead back to the table.
   def handle_event("exit_game", _params, socket) do
+    PrivateQueueManager.forget_table(socket.assigns.user_id)
     {:noreply, leave_table(socket, ~p"/play", "game")}
   end
 
@@ -956,7 +958,7 @@ defmodule Website45sV3Web.GameLive do
       data-dealer={to_string(@dealer)}
     >
       <header class="game-header">
-        <a href="/play" class="game-brand" aria-label="Back to lobby (you can rejoin)">
+        <a href="/play?tab=public" class="game-brand" aria-label="Back to lobby (you can rejoin)">
           <img src={~p"/images/logo-mark.png"} alt="Forty Fives" width="44" height="40" />
         </a>
         <.top_score score={@score} />

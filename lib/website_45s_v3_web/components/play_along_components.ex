@@ -33,6 +33,8 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :scene, :atom, required: true
   attr :state, :map, required: true
   attr :open, :boolean, default: false
+  # Whether the scene's "Why ..." row under its button is open.
+  attr :why, :boolean, default: false
 
   def play_along(assigns) do
     next_scene = PlayAlong.next_scene(assigns.scene)
@@ -74,8 +76,8 @@ defmodule Website45sV3Web.PlayAlongComponents do
       </div>
       <div id={"play-#{@scene}-body"} class="play-body" hidden={!@open}>
         <%= if @open do %>
-          <.bidding :if={@scene == :bidding} state={@state} script={@script} />
-          <.discarding :if={@scene == :discarding} state={@state} script={@script} />
+          <.bidding :if={@scene == :bidding} state={@state} script={@script} why={@why} />
+          <.discarding :if={@scene == :discarding} state={@state} script={@script} why={@why} />
           <.tricks
             :if={@scene in [:playing, :reneging, :scoring]}
             scene={@scene}
@@ -105,6 +107,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
 
   attr :state, :map, required: true
   attr :script, :map, required: true
+  attr :why, :boolean, default: false
 
   defp bidding(assigns) do
     done = assigns.state.stage == :done
@@ -138,25 +141,6 @@ defmodule Website45sV3Web.PlayAlongComponents do
     <p :if={@done} class="play-instruction">
       <strong>You bid 20 in spades.</strong> Opponent 1 and your partner go after you.
     </p>
-    <%!-- Over the table, and kept once the bid is in: the table, the hand
-         and the keys then fit one phone screen, and nothing over the table
-         comes or goes. The two cards it names are outlined in the hand. --%>
-    <div class="play-reasons">
-      <p class="learn-list-head"><strong>Why 20 is a good bid on this hand</strong></p>
-      <ul class="learn-list learn-points">
-        <li>
-          <strong>5 of Spades:</strong>
-          It is a guaranteed 10 points. It wins a trick, and it is the highest trump.
-        </li>
-        <li>
-          <strong>Ace of Hearts:</strong> It is likely 5 points. It is the third-highest trump.
-        </li>
-        <li>
-          <strong>Your partner and the kitty:</strong>
-          Between them you will likely take one more trick.
-        </li>
-      </ul>
-    </div>
     <.table script={@script} turn={!@done && "You"} bidder={@done && @script.bidder} late={@late}>
       <:seat :let={player}>
         <span class={["play-bid", !@bids[player] && "play-bid-waiting"]}>
@@ -211,11 +195,25 @@ defmodule Website45sV3Web.PlayAlongComponents do
     <.why result={@done} hint={@state.hint}>
       <.lead :if={@done} text="You won the bid. Spades are trump, and you pick up the kitty." />
     </.why>
+    <%!-- The two cards it names are outlined in the hand. --%>
+    <.reasons scene={:bidding} open={@why} title="Why 20 is a good bid on this hand">
+      <li>
+        <strong>5 of Spades:</strong>
+        It is a guaranteed 10 points. It wins a trick, and it is the highest trump.
+      </li>
+      <li>
+        <strong>Ace of Hearts:</strong> It is likely 5 points. It is the third-highest trump.
+      </li>
+      <li>
+        <strong>Your partner and the kitty:</strong> Between them you will likely take one more trick.
+      </li>
+    </.reasons>
     """
   end
 
   attr :state, :map, required: true
   attr :script, :map, required: true
+  attr :why, :boolean, default: false
 
   defp discarding(assigns) do
     stage = assigns.state.stage
@@ -267,17 +265,6 @@ defmodule Website45sV3Web.PlayAlongComponents do
       <p class="play-instruction" aria-hidden={@stage == :pickup && "true"}>
         <strong>Keep the 5 of Spades and the Ace of Hearts.</strong> Select them, then Confirm Keep.
       </p>
-    </div>
-    <div class="play-reasons">
-      <p class="learn-list-head"><strong>Why keep only these two</strong></p>
-      <ul class="learn-list learn-points">
-        <li><strong>5 of Spades and Ace of Hearts:</strong> They are your trumps.</li>
-        <li>
-          <strong>The other six cards:</strong>
-          None is a trump. It is better to discard them: the dealer deals you three new cards,
-          and they may be trumps.
-        </li>
-      </ul>
     </div>
     <p class="play-status">
       <span>
@@ -343,6 +330,19 @@ defmodule Website45sV3Web.PlayAlongComponents do
     <.why result={@done} hint={@state.hint}>
       <.lead :if={@done} text="This is your hand. You discarded six and the dealer dealt you three." />
     </.why>
+    <.reasons
+      :if={@stage != :pickup}
+      scene={:discarding}
+      open={@why}
+      title="Why keep only these two"
+    >
+      <li><strong>5 of Spades and Ace of Hearts:</strong> They are your trumps.</li>
+      <li>
+        <strong>The other six cards:</strong>
+        None is a trump. It is better to discard them: the dealer deals you three new cards,
+        and they may be trumps.
+      </li>
+    </.reasons>
     """
   end
 
@@ -459,6 +459,38 @@ defmodule Website45sV3Web.PlayAlongComponents do
     </.why>
     <div :if={@state.stage == :played} class="play-actions">
       <button type="button" class="play-confirm" {on_tap(@scene, "next")}>Next trick</button>
+    </div>
+    """
+  end
+
+  # Why the exercise asks for what it does: a row under its button that
+  # opens the reasons. It is under the table, the hand and the button, so
+  # those fit one phone screen and nothing over them comes or goes.
+  attr :scene, :atom, required: true
+  attr :open, :boolean, required: true
+  attr :title, :string, required: true
+  slot :inner_block, required: true
+
+  defp reasons(assigns) do
+    ~H"""
+    <div class="play-reasons">
+      <button
+        id={"play-#{@scene}-why"}
+        type="button"
+        class="play-reasons-toggle"
+        aria-expanded={to_string(@open)}
+        aria-controls={"play-#{@scene}-reasons"}
+        phx-click="play_along_why"
+        phx-value-scene={@scene}
+      >
+        {@title}
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <ul id={"play-#{@scene}-reasons"} class="learn-list learn-points" hidden={!@open}>
+        {render_slot(@inner_block)}
+      </ul>
     </div>
     """
   end

@@ -28,6 +28,7 @@ defmodule Website45sV3Web.LearnLive do
        replay: RulesGuide.replay(),
        play_along: PlayAlong.new(),
        play_open: nil,
+       play_why: MapSet.new(),
        play_tracked: MapSet.new()
      )}
   end
@@ -40,6 +41,19 @@ defmodule Website45sV3Web.LearnLive do
 
       scene ->
         {:noreply, assign(socket, play_open: if(scene != socket.assigns.play_open, do: scene))}
+    end
+  end
+
+  # The "Why ..." row under an exercise's button opens and closes its reasons.
+  def handle_event("play_along_why", %{"scene" => name}, socket) do
+    case scene(name) do
+      nil ->
+        {:noreply, socket}
+
+      scene ->
+        why = socket.assigns.play_why
+        toggle = if scene in why, do: &MapSet.delete/2, else: &MapSet.put/2
+        {:noreply, assign(socket, play_why: toggle.(why, scene))}
     end
   end
 

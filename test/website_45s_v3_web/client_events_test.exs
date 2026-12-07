@@ -187,6 +187,27 @@ defmodule Website45sV3Web.ClientEventsTest do
       assert [_started] = events()
     end
 
+    test "the why row opens and closes, and is not a tap in the scene", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/rules")
+      view |> element("#play-bidding .play-toggle") |> render_click()
+      assert has_element?(view, "#play-bidding-why[aria-expanded='false']")
+      assert has_element?(view, "#play-bidding-reasons[hidden]")
+
+      view |> element("#play-bidding-why") |> render_click()
+      assert has_element?(view, "#play-bidding-why[aria-expanded='true']")
+      refute has_element?(view, "#play-bidding-reasons[hidden]")
+      assert has_element?(view, "#play-bidding-reasons li", "5 of Spades:")
+
+      # It stays open through the bid, and nothing is there to start over.
+      refute has_element?(view, "#play-bidding .play-reset")
+      tap(view, "bidding", "bid", "20")
+      assert has_element?(view, "#play-bidding-why[aria-expanded='true']")
+
+      view |> element("#play-bidding-why") |> render_click()
+      assert has_element?(view, "#play-bidding-reasons[hidden]")
+      assert [%SiteEvent{data: %{"scene" => "bidding", "stage" => "started"}}] = events()
+    end
+
     test "a tap that names no scene records nothing", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/rules")
 

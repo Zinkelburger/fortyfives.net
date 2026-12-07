@@ -75,6 +75,52 @@ defmodule Website45sV3Web.PlayAlongTest do
     end
   end
 
+  test "why is a row under the exercise's button, closed until it is tapped" do
+    for {scene, state, title} <- [
+          {:bidding, PlayAlong.new().bidding, "Why 20 is a good bid on this hand"},
+          {:discarding, tap(PlayAlong.new(), :discarding, "pickup").discarding,
+           "Why keep only these two"}
+        ] do
+      render = fn why ->
+        render_component(&Website45sV3Web.PlayAlongComponents.play_along/1,
+          scene: scene,
+          state: state,
+          open: true,
+          why: why
+        )
+        |> LazyHTML.from_fragment()
+      end
+
+      closed = render.(false)
+      toggle = LazyHTML.query(closed, ".play-actions ~ .play-reasons .play-reasons-toggle")
+      assert LazyHTML.text(toggle) =~ title
+      assert LazyHTML.attribute(toggle, "aria-expanded") == ["false"]
+      assert closed |> LazyHTML.query(".play-reasons ul[hidden]") |> Enum.count() == 1
+
+      # Nothing but the instruction is over the table.
+      assert closed |> LazyHTML.query(".play-reasons ~ .play-table") |> Enum.count() == 0
+
+      open = render.(true)
+
+      assert open
+             |> LazyHTML.query(".play-reasons-toggle")
+             |> LazyHTML.attribute("aria-expanded") == ["true"]
+
+      assert open |> LazyHTML.query(".play-reasons ul[hidden]") |> Enum.count() == 0
+    end
+
+    # While the kitty is on the table there is nothing kept to explain.
+    doc =
+      render_component(&Website45sV3Web.PlayAlongComponents.play_along/1,
+        scene: :discarding,
+        state: PlayAlong.new().discarding,
+        open: true
+      )
+      |> LazyHTML.from_fragment()
+
+    assert doc |> LazyHTML.query(".play-reasons") |> Enum.count() == 0
+  end
+
   describe "discarding" do
     test "the reader picks up the kitty before anything can be kept" do
       scenes = PlayAlong.new()

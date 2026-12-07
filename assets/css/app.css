@@ -2789,9 +2789,51 @@ input[type='checkbox'], input[type='radio'] {
         outline-offset: -1px;
 }
 
-/* Why the bid asked for is a good one, under the instruction. */
+/* Why the exercise asks for what it does: a row under its button that
+   opens the reasons. */
+.play-reasons {
+        margin-top: 8px;
+}
+
+.play-reasons-toggle {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 44px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #81cbf8;
+        font: inherit;
+        font-weight: 700;
+        text-align: left;
+        cursor: pointer;
+}
+
+.play-reasons-toggle svg {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        transition: transform 0.18s ease-out;
+}
+
+.play-reasons-toggle[aria-expanded="true"] svg {
+        transform: rotate(180deg);
+}
+
 .learn-page .play-reasons .learn-list {
-        margin-bottom: 14px;
+        margin: 2px 0 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+        .play-reasons-toggle svg {
+                transition: none;
+        }
 }
 
 .play-mark {

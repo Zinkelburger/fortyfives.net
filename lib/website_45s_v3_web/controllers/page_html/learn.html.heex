@@ -100,6 +100,7 @@
             scene={:bidding}
             state={@play_along.bidding}
             open={@play_open == :bidding}
+            why={:bidding in @play_why}
           />
         </section>
 
@@ -123,6 +124,7 @@
             scene={:discarding}
             state={@play_along.discarding}
             open={@play_open == :discarding}
+            why={:discarding in @play_why}
           />
         </section>
 

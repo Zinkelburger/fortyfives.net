@@ -381,7 +381,9 @@ defmodule Website45sV3.Game.PrivateQueueManager do
         # One game per session: rejoin (or abandon) the running game first.
         {:reply, {:error, :already_in_game}, state}
 
-      not queue_admission_allowed?(remote_ip) ->
+      # Coming back to the table they are at (a phone back from another
+      # app: the seat went with the page) is not another join.
+      state.tables[user_id] != id and not queue_admission_allowed?(remote_ip) ->
         {:reply, {:error, :rate_limited}, state}
 
       true ->

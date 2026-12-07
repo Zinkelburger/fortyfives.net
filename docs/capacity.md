@@ -61,9 +61,9 @@ IPv6 is grouped by /64.
 
 | What | Budget |
 | --- | --- |
-| Queue joins | 120 an hour per network |
-| Private tables created | 10 an hour per network |
-| Bots added | 30 per 10 minutes per network (so about 10 solo games per 10 minutes) |
+| Queue joins | 120 an hour per network, times the room (below) |
+| Private tables created | 10 an hour per network, times the room |
+| Bots added | 30 per 10 minutes per network (so about 10 solo games per 10 minutes), times the room |
 | Logins | 30 per 15 minutes per network, 8 failures per account |
 | Registrations | 5 an hour per network |
 | Emails | 20 an hour per network, 5 per address, 5 per account |
@@ -73,6 +73,39 @@ IPv6 is grouped by /64.
 
 These limit how fast one network can ask. How many seats one network holds
 at once is `NetworkSeats`' limit, in the table above.
+
+**Room (since 2026-12-07).** The owner asked that limits bind only when the
+server is under pressure, and then by degrees: "feels strict to start
+restricting for no reason / legitimate users". The three budgets that guard
+the server's room (queue joins, tables created, bots added) are multiplied
+by `RateLimiter.room/0`:
+
+| Seated, of the seat cap | A budget is worth | Joins an hour | Tables an hour | Bots per 10 min |
+| --- | --- | --- | --- | --- |
+| under 1/2 | 10 times its figure | 1,200 | 100 | 300 |
+| under 3/4 | 3 times | 360 | 30 | 90 |
+| 3/4 and over | its figure | 120 | 10 | 30 |
+
+The bot budget goes by the fuller of the seat cap and the bot pool
+(`BotSupervisor.max_bots/0`), since bots can be added without a person
+sitting down. The steps are application env `:rate_limit_room` (default in
+`RateLimiter`; the test suite sets `[]`, which keeps the figures). The
+multipliers and shares are the agent's choice, not the owner's.
+
+Every other budget (logins, registrations, emails, wrong table codes,
+username changes, seat moves, site events, recording) is its figure at any
+load. Guessing a password or a table's code, or mailing a stranger, is not
+something the server's load shows.
+
+What the figures had cost real players, read from production's `refused`
+site events (2026-11-10 to 2026-12-07): the join budget and the table
+budget refused nobody, ever. The bot budget refused 9 visitors 71 times
+between 2026-11-10 and 2026-11-23, on five days.
+
+Coming back to the private table a player is at (a phone back from another
+app; the lobby seat goes with the page) is not charged as a join since
+2026-12-07 (`PrivateQueueManager.admit_player`): only the first time a
+player sits at a table is, and again after Leave Game.
 
 ## Measurements
 
@@ -217,6 +250,17 @@ the limits above, not tested:
   phone on mobile data can share its address with strangers; a refusal
   is a `refused` site event with reason `network_limit`, so it can be
   counted.
+- Since 2026-12-07 the join, table and bot budgets are ten times their
+  figures while the server is under half full (see "Room"). What that
+  gives a flood on a quiet server, worked out and not tested: one network
+  can add 300 bots per 10 minutes, and the budget drops to 90 once half
+  the 1,600-bot pool is in use and to 30 past three quarters, so the
+  pool's last quarter still fills at the old rate. One network can make
+  100 tables an hour; an empty lobby is reaped after 15 minutes, so it
+  holds about 25 at a time against the cap of 500 lobbies, which about 20
+  networks could fill (about 200 before). The table budget does not
+  tighten as lobbies fill, only as seats do. Seats held are `NetworkSeats`'
+  limit, which did not change.
 - A paused game holds its seats with nobody playing, for 30 minutes.
   From 2026-12-02 to 2026-12-07 that dropped to 15 minutes once half the
   seats were taken and 5 once three quarters were; the owner had it made

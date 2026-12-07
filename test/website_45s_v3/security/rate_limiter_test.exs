@@ -242,6 +242,49 @@ defmodule Website45sV3.Security.RateLimiterTest do
     end
   end
 
+  describe "room" do
+    setup do
+      Application.delete_env(:website_45s_v3, :rate_limit_room)
+      on_exit(fn -> Application.put_env(:website_45s_v3, :rate_limit_room, []) end)
+    end
+
+    test "queue, table and bot budgets loosen as the server empties" do
+      assert RateLimiter.room(0.0) == 10
+      assert RateLimiter.room(0.49) == 10
+      assert RateLimiter.room(0.5) == 3
+      assert RateLimiter.room(0.74) == 3
+      assert RateLimiter.room(0.75) == 1
+      assert RateLimiter.room(1.0) == 1
+    end
+
+    test "on a quiet server a budget is worth ten times its figure" do
+      put_limits(
+        queue: [window_ms: 60_000, max_ip: 2, max_create_ip: 1],
+        bots: [window_ms: 60_000, max_ip: 1]
+      )
+
+      ip = "203.0.113.60"
+
+      for _ <- 1..20, do: assert(:ok = RateLimiter.check_queue_join(ip))
+      assert {:error, :rate_limited} = RateLimiter.check_queue_join(ip)
+
+      for _ <- 1..10, do: assert(:ok = RateLimiter.check_private_queue_create(ip))
+      assert {:error, :rate_limited} = RateLimiter.check_private_queue_create(ip)
+
+      assert RateLimiter.bot_spawn_room?(ip, 10)
+      refute RateLimiter.bot_spawn_room?(ip, 11)
+      for _ <- 1..10, do: assert(:ok = RateLimiter.check_bot_spawn(ip))
+      assert {:error, :rate_limited} = RateLimiter.check_bot_spawn(ip)
+    end
+
+    test "budgets that guard accounts and inboxes are their figures at any load" do
+      put_limits(registration: [window_ms: 60_000, max_ip: 1])
+
+      assert :ok = RateLimiter.check_registration("203.0.113.61")
+      assert {:error, :rate_limited} = RateLimiter.check_registration("203.0.113.61")
+    end
+  end
+
   describe "registration" do
     test "signups from one network are capped" do
       put_limits(registration: [window_ms: 60_000, max_ip: 2])

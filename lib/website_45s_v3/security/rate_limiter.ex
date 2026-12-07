@@ -16,9 +16,22 @@ defmodule Website45sV3.Security.RateLimiter do
 
   Limits are per node. The public edge should retain its own distributed limits
   when the application is deployed on more than one node.
+
+  The queue, table and bot budgets guard the server's room, nobody's account
+  or inbox, so they are only as tight as the server is full (`room/0`): ten
+  times their figure while it is under half full, three times under three
+  quarters, the figure itself after that. A quiet server refuses nobody who
+  is only playing; one that is filling up, by players or by a flood, goes
+  back to the figures step by step. Every other budget here is the same
+  whatever the load: guessing a password or a table's code, or mailing a
+  stranger, does not show as load.
   """
 
   use GenServer
+
+  alias Website45sV3.Game.ActiveGames
+  alias Website45sV3.Game.BotSupervisor
+  alias Website45sV3.Game.GameSupervisor
 
   @table __MODULE__
 
@@ -41,6 +54,11 @@ defmodule Website45sV3.Security.RateLimiter do
   @day_ms 24 * 60 * 60 * 1000
   @default_site_events [window_ms: @day_ms, max_network: 10_000]
   @default_recordings [window_ms: @day_ms, max_network_bytes: 30_000_000]
+
+  # {full below this share, times its figure a room budget is worth}; past
+  # the last share a budget is its figure. Application env
+  # `:rate_limit_room`; `[]` keeps the figures at any load.
+  @default_room [{1 / 2, 10}, {3 / 4, 3}]
 
   @defaults [
     login: @default_login,
@@ -179,18 +197,54 @@ defmodule Website45sV3.Security.RateLimiter do
 
   ## Queues
 
+  @doc """
+  How many times its figure a queue, table or bot budget is worth now: by
+  how much of the seat cap (`GameSupervisor.max_players/0`) is in use, the
+  measure `Website45sV3.Game.NetworkSeats` goes by.
+  """
+  def room, do: room(seats_share())
+
+  @doc "`room/0` with `share` (0.0 to 1.0) of the server in use."
+  def room(share) do
+    :website_45s_v3
+    |> Application.get_env(:rate_limit_room, @default_room)
+    |> Enum.find_value(1, fn {below, times} -> if share < below, do: times end)
+  end
+
+  # A share that cannot be read counts as full: the figures apply.
+  defp seats_share do
+    ActiveGames.seated_count() / max(GameSupervisor.max_players(), 1)
+  rescue
+    _error -> 1.0
+  end
+
+  # The bot budget goes by the bot pool as well, whichever is fuller: bots
+  # can be added without a person sitting down.
+  defp bot_room do
+    room(max(seats_share(), BotSupervisor.bot_count() / max(BotSupervisor.max_bots(), 1)))
+  rescue
+    _error -> 1
+  catch
+    :exit, _reason -> 1
+  end
+
+  defp roomy(limit, times) when is_integer(limit), do: limit * times
+  defp roomy(limit, _times), do: limit
+
   def check_queue_join(remote_ip) do
     config = limits(:queue)
-    hit([{{:queue_ip, network_key(remote_ip)}, config[:max_ip]}], config[:window_ms])
+
+    hit(
+      [{{:queue_ip, network_key(remote_ip)}, roomy(config[:max_ip], room())}],
+      config[:window_ms]
+    )
   end
 
   def check_private_queue_create(remote_ip) do
     config = limits(:queue)
+    limit = roomy(config[:max_create_ip], room())
 
-    hit(
-      [{{:private_queue_create_network, network_key(remote_ip)}, config[:max_create_ip]}],
-      config[:window_ms]
-    )
+    hit([{{:private_queue_create_network, network_key(remote_ip)}, limit}], config[:window_ms])
   end
 
   @doc """
@@ -245,7 +299,8 @@ defmodule Website45sV3.Security.RateLimiter do
   """
   def check_bot_spawn(remote_ip) do
     config = limits(:bots)
-    hit([{{:bot_network, network_key(remote_ip)}, config[:max_ip]}], config[:window_ms])
+    limit = roomy(config[:max_ip], bot_room())
+    hit([{{:bot_network, network_key(remote_ip)}, limit}], config[:window_ms])
   end
 
   @doc """
@@ -269,7 +324,7 @@ defmodule Website45sV3.Security.RateLimiter do
             [] -> 0
           end
 
-        used + count <= config[:max_ip]
+        used + count <= roomy(config[:max_ip], bot_room())
     end
   end
 

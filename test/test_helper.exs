@@ -15,6 +15,11 @@ exclude = Enum.map(missing, &{:weights, &1}) ++ if(missing == [], do: [], else: 
 # (network_seats_test.exs, queue_live_test.exs) and off for the rest.
 Application.put_env(:website_45s_v3, :network_seats, enabled: false)
 
+# The suite's server is always empty, where the queue, table and bot budgets
+# are worth ten times their figures (`RateLimiter.room/0`). Tests of a budget
+# set its figure and expect it; the room has its own (rate_limiter_test.exs).
+Application.put_env(:website_45s_v3, :rate_limit_room, [])
+
 # A game stopping writes its log before its monitors hear of it; on a busy
 # machine that takes longer than the default 100 ms.
 ExUnit.start(capture_log: true, exclude: exclude, assert_receive_timeout: 1_000)

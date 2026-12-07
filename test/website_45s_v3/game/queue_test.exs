@@ -617,6 +617,39 @@ defmodule Website45sV3.Game.QueueTest do
       assert PrivateQueueManager.queue_players(private_id) == [{"Alice", user_id}]
     end
 
+    test "coming back to your table is not another join against the network's budget" do
+      previous = Application.get_env(:website_45s_v3, :security_rate_limits)
+
+      Application.put_env(:website_45s_v3, :security_rate_limits,
+        queue: [window_ms: 60_000, max_ip: 1, max_create_ip: 100]
+      )
+
+      on_exit(fn ->
+        Application.put_env(:website_45s_v3, :security_rate_limits, previous)
+        RateLimiter.reset()
+      end)
+
+      private_id = create_lobby()
+      user_id = unique("user_")
+      ip = "203.0.113.8"
+
+      # A phone going to another app and back, again and again.
+      for _ <- 1..5 do
+        assert :ok = PrivateQueueManager.add_player(private_id, {"Alice", user_id}, ip)
+        :ok = PrivateQueueManager.remove_player(private_id, user_id)
+      end
+
+      # Someone new on the same network is a join, and the budget is spent.
+      assert {:error, :rate_limited} =
+               PrivateQueueManager.add_player(private_id, {"Bob", unique("user_")}, ip)
+
+      # Leave Game forgets the table: coming back by its code is a join.
+      :ok = PrivateQueueManager.forget_table(user_id)
+
+      assert {:error, :rate_limited} =
+               PrivateQueueManager.add_player(private_id, {"Alice", user_id}, ip)
+    end
+
     test "a lobby left empty is reaped by the sweeper well before the full TTL" do
       long_ago = System.monotonic_time(:millisecond) - 30 * 60 * 1000
 

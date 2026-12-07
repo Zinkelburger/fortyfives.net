@@ -649,9 +649,13 @@ defmodule Website45sV3Web.QueueLive do
     %{private_id: id, table: table, in_queue: in_queue} = socket.assigns
 
     if is_binary(id) and table == nil and not in_queue and free_to_sit?(socket) and
-         not Slot.draining?(),
-       do: socket |> leave_friend_table() |> join_queue(),
-       else: socket
+         not Slot.draining?() do
+      from = friend_table_id(socket)
+      socket = socket |> leave_friend_table() |> join_queue()
+      if socket.assigns.in_queue, do: socket, else: back_to_table(socket, from)
+    else
+      socket
+    end
   end
 
   # No game holds the player back: they have none, or a friend table's,
@@ -681,6 +685,38 @@ defmodule Website45sV3Web.QueueLive do
     do: abandon(socket, "table")
 
   defp leave_friend_table(socket), do: socket
+
+  # The friend table the player is seated at, by the id its link opens.
+  defp friend_table_id(%{assigns: %{active_game: %{private: true, id: game_id}}}) do
+    case Registry.lookup(Website45sV3.Registry, game_id) do
+      [{pid, _}] -> GameController.table_id(pid)
+      [] -> nil
+    end
+  catch
+    :exit, _ -> nil
+  end
+
+  defp friend_table_id(_socket), do: nil
+
+  # A move gives up the seat at the table it starts from before the new
+  # table has taken the player (it will not seat anyone who is in a game).
+  # When the new table refuses them, they get the seat they left back: a
+  # bot has it and it is open, to anyone, so it can be gone by now. The
+  # page shows their game's card again either way it stands.
+  defp back_to_table(socket, from) when is_binary(from) do
+    %{user_id: user_id, display_name: display_name} = socket.assigns
+
+    with nil <- ActiveGames.find_game(user_id),
+         %{pid: pid, seats: seats} <- read_settled_table(from),
+         seat when is_integer(seat) <- Enum.find_index(seats, & &1.open),
+         {:ok, _game_name} <- take_seat(pid, seat, {display_name, user_id}) do
+      PrivateQueueManager.at_table(from, user_id)
+    end
+
+    assign(socket, active_game: ActiveGame.fetch(user_id))
+  end
+
+  defp back_to_table(socket, _from), do: socket
 
   defp abandon(%{assigns: %{active_game: %{id: game_id} = game}} = socket, from) do
     ActiveGame.abandon(socket.assigns.user_id, game)
@@ -742,6 +778,7 @@ defmodule Website45sV3Web.QueueLive do
          )}
 
       true ->
+        from = friend_table_id(socket)
         socket = leave_friend_table(socket)
 
         with :ok <- NetworkSeats.claim(user_id, client_ip),
@@ -751,15 +788,15 @@ defmodule Website45sV3Web.QueueLive do
           {:noreply, push_navigate(socket, to: ~p"/game/#{game_name}")}
         else
           {:error, {:network_limit, _limit} = reason} ->
-            {:noreply, join_refused(socket, reason)}
+            {:noreply, socket |> join_refused(reason) |> back_to_table(from)}
 
           {:error, :server_full} ->
             NetworkSeats.refused(user_id)
-            {:noreply, join_refused(socket, :server_full)}
+            {:noreply, socket |> join_refused(:server_full) |> back_to_table(from)}
 
           _refused ->
             NetworkSeats.refused(user_id)
-            {:noreply, refresh_table(socket)}
+            {:noreply, socket |> refresh_table() |> back_to_table(from)}
         end
     end
   end

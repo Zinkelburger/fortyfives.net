@@ -2019,6 +2019,63 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert Enum.at(GameController.table(old).seats, 0).open
     end
 
+    test "a seat someone else got to first leaves the player at their own table", %{conn: conn} do
+      {private_id, pid} = start_table(unique("qlt_user_"))
+      mover = unique("qlt_user_")
+      friend = unique("qlt_user_")
+      {old_id, old} = start_table(mover)
+      {:ok, _name} = GameController.take_seat(old, 1, {"Friend", friend})
+      old_game = GameController.get_game_state(old).game_name
+
+      {:ok, view, _html} = conn |> anon_conn(mover) |> live(~p"/play/private/#{private_id}")
+
+      # Someone takes the seat between the page drawing it and the tap.
+      {:ok, _name} = GameController.take_seat(pid, 1, {"Quick", unique("qlt_user_")})
+      html = render_click(view, "sit", %{"seat" => "1"})
+
+      # Not at the new table, and back in the seat they had at their own.
+      refute mover in GameController.get_game_state(pid).player_ids
+      assert ActiveGames.find_game(mover) == old_game
+      state = GameController.get_game_state(old)
+      assert Enum.at(state.player_ids, 0) == mover
+      refute MapSet.member?(state.abandoned_players, mover)
+      assert PrivateQueueManager.table_of(mover) == old_id
+      assert html =~ "You have a game in progress"
+    end
+
+    test "a lobby that refuses a player from another friend table leaves them at theirs",
+         %{conn: conn} do
+      limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, limits) end)
+
+      mover = unique("qlt_user_")
+      friend = unique("qlt_user_")
+      {_old_id, old} = start_table(mover)
+      {:ok, _name} = GameController.take_seat(old, 1, {"Friend", friend})
+      old_game = GameController.get_game_state(old).game_name
+      code = code_lobby(unique("qlt_user_"))
+
+      # The network's joins are spent.
+      RateLimiter.reset()
+      queue = Keyword.merge(limits[:queue] || [], max_ip: 1)
+
+      Application.put_env(
+        :website_45s_v3,
+        :security_rate_limits,
+        Keyword.put(limits, :queue, queue)
+      )
+
+      RateLimiter.check_queue_join("127.0.0.1")
+
+      {:ok, view, _html} = conn |> anon_conn(mover) |> live("/play/#{code}")
+
+      refute has_element?(view, ".seat-mine")
+      assert PrivateQueueManager.queue_players(code) == []
+      assert ActiveGames.find_game(mover) == old_game
+      refute MapSet.member?(GameController.get_game_state(old).abandoned_players, mover)
+      assert render(view) =~ "You have a game in progress"
+    end
+
     test "a code typed while seated at a friend table goes to that table", %{conn: conn} do
       mover = unique("qlt_user_")
       start_table(mover)

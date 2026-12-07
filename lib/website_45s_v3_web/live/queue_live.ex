@@ -665,19 +665,9 @@ defmodule Website45sV3Web.QueueLive do
 
   defp leave_friend_table(socket), do: socket
 
-  # The card can be a game behind: a private table that has started its
-  # next game since has the player in it, or moves on while this leave
-  # waits on it. The table's `rematch_id` finds the seat in its next game
-  # (see `GameController.leave/3`). Any other game the player is in by now
-  # is not the card's and is left alone.
   defp abandon(%{assigns: %{active_game: %{id: game_id} = game}} = socket, from) do
-    user_id = socket.assigns.user_id
-    GameController.leave(game_id, user_id, game[:rematch_id])
+    ActiveGame.abandon(socket.assigns.user_id, game)
     SiteTracking.track(socket, "abandon", %{game_name: game_id, data: %{from: from}})
-    # A game that is gone drops its seat records a moment later; an
-    # immediate "Join Queue" click must not be refused meanwhile.
-    ActiveGames.remove_player(user_id, game_id)
-    PrivateQueueManager.forget_table(user_id)
     assign(socket, active_game: nil)
   end
 

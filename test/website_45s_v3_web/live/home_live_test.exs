@@ -3,6 +3,7 @@ defmodule Website45sV3Web.HomeLiveTest do
 
   import Phoenix.LiveViewTest
 
+  alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.GameSupervisor
 
   test "GET / renders the home page with a strict CSP", %{conn: conn} do
@@ -67,12 +68,32 @@ defmodule Website45sV3Web.HomeLiveTest do
 
     assert html =~ "You have a game in progress"
     assert has_element?(view, ~s(#rejoin-game-button[href="/game/#{game_name}"]), "Rejoin Game")
-    refute has_element?(view, "#abandon-game-button")
+    assert has_element?(view, "#abandon-game-button", "Abandon")
 
     # The card goes when the game does.
     send(pid, :terminate_game)
     ref = Process.monitor(pid)
     assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 2_000
     refute has_element?(view, "#rejoin-game-button")
+  end
+
+  test "Abandon on the home page's card leaves the game", %{conn: conn} do
+    user = "home_user_#{System.unique_integer([:positive])}"
+    n = System.unique_integer([:positive])
+    game_name = "home_game_#{n}"
+    players = [{"Me", user} | for(s <- 1..3, do: {"Bot#{s}", "bot_#{n}_#{s}"})]
+    {:ok, pid} = GameSupervisor.start_game(game_name, players)
+    on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+
+    conn =
+      conn |> Phoenix.ConnTest.init_test_session(%{}) |> Plug.Conn.put_session(:user_id, user)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    refute view |> element("#abandon-game-button") |> render_click() =~ "Rejoin Game"
+    assert ActiveGames.find_game(user) == nil
+
+    # A stray tap after the card has gone does nothing.
+    render_hook(view, "abandon_game", %{})
+    assert Process.alive?(view.pid)
   end
 end

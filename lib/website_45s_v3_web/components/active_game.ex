@@ -1,12 +1,13 @@
 defmodule Website45sV3Web.ActiveGame do
   @moduledoc """
   The running game a visitor is seated in, and the card that takes them back
-  to it: in the lobby, with Abandon, and on the home page.
+  to it or out of it (Abandon): in the lobby and on the home page.
   """
   use Website45sV3Web, :html
 
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.GameController
+  alias Website45sV3.Game.PrivateQueueManager
 
   @doc """
   The user's running game as the card draws it, or `nil`. `alone` is true
@@ -24,6 +25,25 @@ defmodule Website45sV3Web.ActiveGame do
   catch
     # The game ended between the lookup and the read.
     :exit, _ -> nil
+  end
+
+  @doc """
+  The player leaves the card's game for good: a bot takes the seat, and
+  `/play` no longer leads to its table.
+
+  The card can be a game behind: a private table that has started its next
+  game since has the player in it, or moves on while this leave waits on
+  it. The table's `rematch_id` finds the seat in its next game (see
+  `GameController.leave/3`). Any other game the player is in by now is not
+  the card's and is left alone.
+  """
+  def abandon(user_id, %{id: game_id} = game) do
+    GameController.leave(game_id, user_id, game[:rematch_id])
+    # A game that is gone drops its seat records a moment later; an
+    # immediate "Join Queue" click must not be refused meanwhile.
+    ActiveGames.remove_player(user_id, game_id)
+    PrivateQueueManager.forget_table(user_id)
+    :ok
   end
 
   defp describe(game_name, state, user_id) do
@@ -44,7 +64,6 @@ defmodule Website45sV3Web.ActiveGame do
   end
 
   attr :game, :map, required: true
-  attr :abandon, :boolean, default: true
 
   def card(assigns) do
     ~H"""
@@ -62,7 +81,6 @@ defmodule Website45sV3Web.ActiveGame do
           Rejoin Game
         </.link>
         <button
-          :if={@abandon}
           id="abandon-game-button"
           type="button"
           phx-click="abandon_game"

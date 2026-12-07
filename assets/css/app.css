@@ -4676,10 +4676,13 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 /* Paused: the time left before the game ends beside "Paused", and the
    table held still and greyed, cards out of reach. */
 .pause-clock { flex: none; min-width: 4em; padding: 1px 8px; border: 1px solid #49677b; border-radius: 999px; color: #d2e8f9; font-size: .8125rem; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
-/* Resume, under the hand, is the one thing left bright. */
-.game-live[data-paused="true"] .phase-area, .game-live[data-paused="true"] .hand-panel > :not(.hand-actions) { filter: saturate(.35) brightness(.8); }
-/* The filter makes the keys a layer of their own; a step mark that hangs
-   under them has to stay over the hand's panel. */
+/* Resume, under the hand, and any step marks are left bright: the grey
+   goes on what is beside a mark (the keys, the seat's own words), never on
+   a box that holds one. */
+.game-live[data-paused="true"] .phase-area > :not(.bidding-panel), .game-live[data-paused="true"] .bid-key,
+.game-live[data-paused="true"] .hand-panel > :not(.hand-actions):not(.hand-seat), .game-live[data-paused="true"] .hand-seat-me { filter: saturate(.35) brightness(.8); }
+/* The filter makes each key a layer of its own; a step mark that hangs
+   under them has to stay over them and the hand's panel. */
 .game-live[data-paused="true"] .phase-area { position: relative; z-index: 1; }
 .game-live[data-paused="true"] .card-button { cursor: default; }
 /* A bot has the seat: gold status line, dimmed hand, ringed panel. */
@@ -4821,6 +4824,22 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .dialog-body { overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; min-height: 0; }
 /* Help's way back to the table: one full-width button under the body. */
 .dialog-footer { display: grid; padding: 10px 16px 14px; border-top: 1px solid var(--line, #284457); }
+/* Help is one size whichever part is open (as tall as its longest, or the
+   screen), so the list and the button stay where they were tapped. */
+.help-dialog { height: 38rem; }
+.help-dialog .dialog-body { flex: 1; }
+.dialog-header .help-more { min-height: 44px; display: inline-flex; align-items: center; margin-left: auto; padding: 0 8px; font-size: .9375rem; text-decoration: underline; white-space: nowrap; }
+@media (min-width: 600px) { .help-dialog { height: 34rem; } }
+/* A short screen gives the body the room: closer rows, and no list of
+   points, which the Score rule above it already gives. */
+@media (max-height: 600px) {
+  .help-dialog .dialog-body { padding-block: 10px; }
+  .help-dialog .dialog-footer { padding-block: 8px; }
+  .help-dialog .help-pane { gap: 10px; }
+  .help-dialog .help-head { min-height: 36px; padding-bottom: 8px; }
+  .help-dialog .help-steps li { min-height: 40px; }
+  .help-dialog .help-points { display: none; }
+}
 .quick-rules { display: grid; gap: 10px; font-size: .9375rem; line-height: 1.45; }
 .quick-rules strong { margin-right: 4px; }
 .quick-rules a { min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; }
@@ -5467,22 +5486,25 @@ button.seat-chip:focus-visible { outline: 3px solid var(--accent); outline-offse
 /* The ? dialog: the parts of a hand down the left, in a darker well, and
    the open one beside them. It opens on the part being played, marked
    "Current" in the well and "Current phase" beside its heading. */
-.help { grid-template-columns: 6.25rem minmax(0, 1fr); gap: 0 16px; align-items: start; min-height: 20rem; }
+.help { grid-template-columns: 6.25rem minmax(0, 1fr); gap: 0 16px; align-items: start; min-height: 100%; }
 .help-rail { display: grid; gap: 2px; align-content: start; align-self: stretch; padding: 6px; border-radius: 12px; background: #061826; box-shadow: inset 0 1px 3px #0007; }
 .help-tab { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-weight: 500; line-height: 1.2; text-align: left; cursor: pointer; touch-action: manipulation; }
-.help-tab:hover { background: #0f2a3e; color: #f0f7fc; }
+/* Not on touch, where the last tab tapped would keep it. */
+@media (hover: hover) { .help-tab:not([aria-selected="true"]):hover { background: #0f2a3e; color: #f0f7fc; } }
 .help-tab[aria-selected="true"] { background: #1d4560; color: #f0f7fc; font-weight: 700; }
 .help-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .help-tab-now { min-height: 50px; color: #f0f7fc; box-shadow: inset 0 0 0 1px #81cbf880; }
 .help-now { display: inline-flex; align-items: center; gap: 4px; font-size: .625rem; font-weight: 800; line-height: 1; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
 .help-now::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 /* The four parts of a hand come first; what is looked up sits under a rule. */
-.help-tab-ref { position: relative; margin-top: 13px; }
+/* (Named from the rail: the dialog's own `button { margin: 0 }` outweighs
+   one class, and the rule then lands inside the tab above.) */
+.help-rail .help-tab-ref { position: relative; margin-top: 13px; }
 .help-tab-ref::before { content: ""; position: absolute; left: 10px; right: 10px; top: -8px; border-top: 1px solid #1d3646; }
-.help-tab-ref ~ .help-tab-ref { margin-top: 0; }
+.help-rail .help-tab-ref ~ .help-tab-ref { margin-top: 0; }
 .help-tab-ref ~ .help-tab-ref::before { content: none; }
 /* Watch bots is an action, not a part: under its own rule, in the accent. */
-.help-tab-ref ~ .help-watch { margin-top: 13px; color: var(--accent); }
+.help-rail .help-tab-ref ~ .help-watch { margin-top: 13px; color: var(--accent); }
 .help-tab-ref ~ .help-watch::before { content: ""; }
 .help-pane { display: flex; flex-direction: column; gap: 12px; align-self: stretch; min-width: 0; }
 .help-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-height: 44px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
@@ -5509,7 +5531,12 @@ button.seat-chip:focus-visible { outline: 3px solid var(--accent); outline-offse
 .help-rank { display: flex; align-items: baseline; gap: 8px; }
 .help-rank-suit { flex: none; min-width: 2.3em; font-size: 1.0625rem; line-height: 1; white-space: nowrap; }
 .help-rank-cards { font-weight: 600; font-variant-numeric: tabular-nums; word-spacing: .2em; }
-.help-pane .help-more { display: flex; margin-top: auto; padding-top: 4px; border-top: 1px solid var(--line); }
+/* What scores what: the words on the left, the points in a column. */
+.help-points { display: grid; margin: 0; border: 1px solid var(--line); border-radius: 10px; background: #0f2e44; overflow: hidden; }
+.help-points > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 4px 14px; }
+.help-points > div + div { border-top: 1px solid var(--line); }
+.help-points dt { margin: 0; color: #d2e8f9; }
+.help-points dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; color: #f0f7fc; }
 @media (max-width: 400px) {
   .help { grid-template-columns: 5.25rem minmax(0, 1fr); gap: 0 10px; }
   .help-rail { padding: 4px; border-radius: 10px; }

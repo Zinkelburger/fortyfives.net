@@ -1087,9 +1087,11 @@ defmodule Website45sV3Web.GameLive do
         role="dialog"
       >
         <div class="dialog-backdrop" phx-click="close_game_dialog" aria-hidden="true"></div>
-        <section class="game-dialog-panel">
+        <%!-- Help is one size whichever part is open, so its list stays put. --%>
+        <section class={["game-dialog-panel", @rules_visible && "help-dialog"]}>
           <header class="dialog-header">
             <h2 id="game-dialog-title">{dialog_title(assigns)}</h2>
+            <TableHelp.rules_link :if={@rules_visible} />
             <button
               id="close-score-overlay"
               type="button"

@@ -87,6 +87,13 @@ defmodule Website45sV3Web.TableHelp do
     """
   end
 
+  @doc "The link to the rules page, for the dialog's header: it is every part's."
+  def rules_link(assigns) do
+    ~H"""
+    <a id="help-rules" class="help-more" href="/rules" target="_blank" rel="noopener">Full rules ↗</a>
+    """
+  end
+
   @doc """
   The `?` dialog: the parts of a hand down the left, the open one beside
   them. `now` is the part the game is in. `can_watch` adds Watch bots,
@@ -142,7 +149,6 @@ defmodule Website45sV3Web.TableHelp do
         </div>
         <p :if={@rule} class="help-rule">{@rule.brief} {@rule.detail}</p>
         <.pane tab={@tab} game={@game} />
-        <a class="help-more" href="/rules" target="_blank" rel="noopener">Full rules ↗</a>
       </div>
     </div>
     """
@@ -181,6 +187,12 @@ defmodule Website45sV3Web.TableHelp do
 
   defp pane(%{tab: :score} = assigns) do
     ~H"""
+    <dl class="help-points">
+      <div :for={{what, points} <- RulesGuide.points()}>
+        <dt>{what}</dt>
+        <dd>{points}</dd>
+      </div>
+    </dl>
     <p class="help-note">Scores shows every hand.</p>
     """
   end

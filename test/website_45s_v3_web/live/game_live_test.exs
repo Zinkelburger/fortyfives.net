@@ -2535,6 +2535,38 @@ defmodule Website45sV3Web.GameLiveTest do
       assert marks(html) == [["step-bid"]]
     end
 
+    test "Help is one size on every part, with the rules link in its header", %{conn: conn} do
+      {view, _html, _pid} = my_bid(conn, unique("help_user_"))
+
+      view |> element("#open-rules") |> render_click()
+      assert has_element?(view, ".game-dialog-panel.help-dialog")
+      assert has_element?(view, ~s(.dialog-header > a#help-rules[href="/rules"]), "Full rules")
+      refute has_element?(view, "#help-pane a")
+
+      # Scores, in the same dialog, is as tall as its sheet and has no link.
+      view |> element("#open-scores") |> render_click()
+      assert has_element?(view, ".game-dialog-panel")
+      refute has_element?(view, ".help-dialog")
+      refute has_element?(view, "#help-rules")
+    end
+
+    test "Help's Score part lists what scores what", %{conn: conn} do
+      {view, _html, _pid} = my_bid(conn, unique("help_user_"))
+      view |> element("#open-rules") |> render_click()
+      view |> element("#help-tab-score") |> render_click()
+
+      rows =
+        ~r{<dt>([^<]+)</dt>\s*<dd>\s*(\d+)\s*</dd>}
+        |> Regex.scan(render(view), capture: :all_but_first)
+
+      assert rows == [
+               ["Each trick", "5"],
+               ["Highest trump", "5"],
+               ["Hand", "30"],
+               ["Game", "120"]
+             ]
+    end
+
     test "Help has no button to the table once the hand is over", %{conn: conn} do
       {view, _html, pid} = my_bid(conn, user = unique("help_user_"))
       :sys.replace_state(pid, &%{&1 | phase: :scoring})

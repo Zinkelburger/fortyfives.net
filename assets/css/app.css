@@ -5043,13 +5043,14 @@ dialog.score-overlay::backdrop { background: transparent; }
 .score-history:focus-visible { outline: 3px solid var(--accent, #81cbf8); outline-offset: 2px; }
 .score-change { margin-left: 6px; font-size: .8125rem; color: var(--muted, #a9c7db); }
 /* The table's score sheet: one row a hand, latest first. Every total is
-   the same size, the hand's points beside it (a column with no heading);
-   the latest row, the game score, is bold on a lighter band. */
+   the same size, the hand's points beside it; the columns' headings are
+   for screen readers only, so their row is just the rule under the names.
+   The latest row, the game score, is bold on a lighter band. */
 .score-sheet { border: 1px solid #335067; border-radius: 12px; background: #0a2436; }
 .score-sheet table { border-collapse: separate; border-spacing: 0; font-size: 1rem; }
 .score-sheet thead { position: sticky; top: 0; z-index: 1; }
-.score-sheet thead th { padding: 10px 8px 4px; background: #0a2436; border-bottom: 0; vertical-align: bottom; font-weight: 400; color: var(--muted, #a9c7db); }
-.score-sheet thead .score-cols th { padding: 2px 6px 7px; border-bottom: 1px solid #335067; font-size: .8125rem; }
+.score-sheet thead th { padding: 10px 8px 8px; background: #0a2436; border-bottom: 0; vertical-align: bottom; font-weight: 400; color: var(--muted, #a9c7db); }
+.score-sheet thead .score-cols th { padding: 0; height: 0; line-height: 0; border-bottom: 1px solid #335067; }
 /* A rule down the middle between the two sides. */
 .score-sheet .score-split { border-left: 1px solid #335067; }
 .score-sheet .score-side-name { display: block; font-size: .9375rem; line-height: 1.25; }

@@ -220,7 +220,7 @@ defmodule Website45sV3Web.TableHelp do
         pausable: solo or assigns.game[:can_pause] == true,
         turn: duration(turn_ms(solo)),
         pause: duration(GameController.timing(:pause_timeout)),
-        link: assigns.game[:table_id] != nil
+        code: Website45sV3Web.TableLink.code(assigns.game)
       )
 
     ~H"""
@@ -249,9 +249,9 @@ defmodule Website45sV3Web.TableHelp do
         <dt>Left the page</dt>
         <dd>Rejoin Game, in the lobby.</dd>
       </div>
-      <div :if={@link}>
+      <div :if={@code}>
         <dt>Invite</dt>
-        <dd>Copy table link, in Scores.</dd>
+        <dd>Code {@code}.</dd>
       </div>
     </dl>
     """

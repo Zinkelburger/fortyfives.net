@@ -1094,7 +1094,12 @@ defmodule Website45sV3Web.GameLive do
         <%!-- Help is one size whichever part is open, so its list stays put. --%>
         <section class={["game-dialog-panel", @rules_visible && "help-dialog"]}>
           <header class="dialog-header">
-            <h2 id="game-dialog-title">{dialog_title(assigns)}</h2>
+            <h2 id="game-dialog-title">
+              {dialog_title(assigns)}<span
+                :if={!@rules_visible && TableLink.code(@game_state)}
+                id="table-code"
+              > · {TableLink.code(@game_state)}</span>
+            </h2>
             <TableHelp.rules_link :if={@rules_visible} />
             <button
               id="close-score-overlay"
@@ -2189,7 +2194,6 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:games, games_won(assigns, teams))
       |> assign(:pairs, next_seats(assigns))
       |> assign(:ready, assigns.game_state[:ready] == true)
-      |> assign(:table_id, assigns.game_state[:table_id])
       |> then(fn a ->
         waiting = a.table_open and a.game_state.phase == :final_scoring
         counted = not a.in_dialog and not waiting
@@ -2228,9 +2232,9 @@ defmodule Website45sV3Web.GameLive do
               </th>
             </tr>
             <tr class="score-cols">
-              <th scope="col">Score</th>
+              <th scope="col"><span class="sr-only">Score</span></th>
               <th scope="col"><span class="sr-only">This hand</span></th>
-              <th scope="col" class="score-split">Score</th>
+              <th scope="col" class="score-split"><span class="sr-only">Score</span></th>
               <th scope="col"><span class="sr-only">This hand</span></th>
             </tr>
           </thead>
@@ -2256,16 +2260,6 @@ defmodule Website45sV3Web.GameLive do
       >
         Games: You <strong>{elem(@games, 0)}</strong> · Them <strong>{elem(@games, 1)}</strong>
       </p>
-      <button
-        :if={@in_dialog and @table_open and @table_id}
-        id="copy-table-link"
-        type="button"
-        class="blue-button pass-button"
-        phx-hook="CopyPageLink"
-        phx-update="ignore"
-        data-url={TableLink.url(@table_id)}
-        data-track="link_copied"
-      >Copy table link</button>
       <p :if={@seconds} class="game-hint">
         {if @game_state.phase == :final_scoring, do: "Leaving in", else: "Next hand in"}
         <span

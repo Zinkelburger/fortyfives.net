@@ -16,4 +16,12 @@ defmodule Website45sV3Web.TableLink do
 
   def url(id) when is_binary(id),
     do: Phoenix.VerifiedRoutes.unverified_url(Website45sV3Web.Endpoint, path(id))
+
+  @doc """
+  The code friends type to come to a game's table, from the game's state as
+  a player sees it, while the table takes newcomers; nil at any other game.
+  The Scores title and Help show it, to be read out.
+  """
+  def code(%{table_open: true, table_id: id}), do: if(TableCode.valid?(id), do: id)
+  def code(_game_state), do: nil
 end

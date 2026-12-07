@@ -1196,49 +1196,58 @@ defmodule Website45sV3Web.GameLiveTest do
       assert GameController.get_game_state(pid).next_order == [1, 0, 2, 3]
     end
 
-    test "a private table's Scores dialog copies the table's link", %{conn: conn} do
+    test "a private table's Scores title has the table's code, and no link to copy", %{conn: conn} do
       user = unique("table_user_")
-      table_id = Ecto.UUID.generate()
-      link = Website45sV3Web.Endpoint.url() <> "/play/private/#{table_id}"
+      code = "KWPX"
 
       # While its game is played, and at its final scores.
       {game_name, pid} = start_game(user)
-      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{id: table_id}})
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{id: code}})
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      refute has_element?(view, "#copy-table-link")
       view |> element("#open-scores") |> render_click()
+      assert view |> element("#game-dialog-title") |> render() =~ "Scores"
+      assert has_element?(view, "#game-dialog-title #table-code", "· KWPX")
+      refute has_element?(view, "#copy-table-link")
+      refute render(view) =~ "Copy table link"
 
-      assert has_element?(
-               view,
-               ~s(#game-dialog #copy-table-link[phx-hook=CopyPageLink][data-url="#{link}"]),
-               "Copy table link"
-             )
-
-      finish_private_table(pid, %{id: table_id})
+      finish_private_table(pid, %{id: code})
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      refute has_element?(view, "#copy-table-link")
       view |> element("#open-scores") |> render_click()
-      assert has_element?(view, ~s(#game-dialog #copy-table-link[data-url="#{link}"]))
+      assert has_element?(view, "#game-dialog-title #table-code", "· KWPX")
+
+      # Help's title has none; its Table part gives the code.
+      view |> element("#open-rules") |> render_click()
+      refute has_element?(view, "#table-code")
 
       # Not at a public game.
       stop_game(pid, user)
       {game_name, _pid} = start_game(user)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       view |> element("#open-scores") |> render_click()
-      refute has_element?(view, "#copy-table-link")
+      refute has_element?(view, "#table-code")
     end
 
-    test "a draining slot's table link is not offered", %{conn: conn} do
+    test "the score sheet's columns have no visible Score label", %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      view |> element("#open-scores") |> render_click()
+
+      assert has_element?(view, "#game-dialog .score-cols th .sr-only", "Score")
+      refute view |> element("#game-dialog .score-cols") |> render() =~ ~r{<th[^>]*>\s*Score}
+    end
+
+    test "a draining slot's table code is not offered", %{conn: conn} do
       user = unique("table_user_")
       {game_name, pid} = start_game(user)
-      finish_private_table(pid, %{id: Ecto.UUID.generate()})
+      finish_private_table(pid, %{id: "KWPX"})
       :persistent_term.put({Website45sV3.Slot, :draining}, true)
       on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)
 
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       view |> element("#open-scores") |> render_click()
       assert has_element?(view, "#game-dialog")
-      refute has_element?(view, "#copy-table-link")
+      refute has_element?(view, "#table-code")
     end
 
     test "Next game tapped just after another player's goes to the next game", %{conn: conn} do

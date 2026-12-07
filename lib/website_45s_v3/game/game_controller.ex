@@ -59,20 +59,9 @@ defmodule Website45sV3.Game.GameController do
     all_bot_timeout: 300_000,
     unattended_timeout: 60_000,
     no_show_check: 60_000,
-    # How long a paused game waits for its player (see `pause/2`), at most:
-    # less on a busy server (`pause_limit/0`).
-    pause_timeout: 1_800_000,
-    # How often a paused game looks at the limit again.
-    pause_check: 30_000
+    # How long a paused game waits for its player (see `pause/2`).
+    pause_timeout: 1_800_000
   }
-
-  # How long a pause may last, by how full the server is. A paused game
-  # holds its seats with nobody playing, so the fuller the server, the
-  # sooner they come back: {seated below this share of the seat cap,
-  # milliseconds}. `:full` is `:pause_timeout`; the last figure is for a
-  # server fuller than every share.
-  @pause_steps [{1 / 2, :full}, {3 / 4, 900_000}]
-  @pause_floor 300_000
 
   @doc """
   A game timing in milliseconds, honouring the `:game_timings` config.
@@ -81,25 +70,6 @@ defmodule Website45sV3.Game.GameController do
     :website_45s_v3
     |> Application.get_env(:game_timings, [])
     |> Keyword.get(key, Map.fetch!(@default_timings, key))
-  end
-
-  @doc """
-  How long a game paused now may stay paused, in milliseconds: `:pause_timeout`
-  (30 minutes) while fewer than half the server's seats are taken, 15 minutes
-  under three quarters, 5 minutes after that. A game already paused has
-  what is left of its pause cut to a limit that drops (see `pause_check/1`).
-  """
-  def pause_limit, do: pause_limit(ActiveGames.seated_count(), GameSupervisor.max_players())
-
-  @doc "The pause limit with `seated` people in games on a server capped at `cap`."
-  def pause_limit(seated, cap) do
-    full = timing(:pause_timeout)
-
-    case Enum.find(@pause_steps, fn {share, _ms} -> seated < cap * share end) do
-      {_share, :full} -> full
-      {_share, ms} -> min(ms, full)
-      nil -> min(@pause_floor, full)
-    end
   end
 
   # The messages that move a trick or score screen on (see
@@ -402,10 +372,7 @@ defmodule Website45sV3.Game.GameController do
       turn_ends: if(alone?(state, player_id), do: :pause, else: :bot),
       paused: paused?(state),
       idle_paused: match?(%{pause: %{by: :idle}}, state),
-      pause_deadline: if(paused?(state), do: state.pause.deadline),
-      # Set when the server being busy has cut this pause short.
-      pause_limit:
-        if(paused?(state) and state.pause.limit < timing(:pause_timeout), do: state.pause.limit)
+      pause_deadline: if(paused?(state), do: state.pause.deadline)
     }
   end
 
@@ -1106,7 +1073,7 @@ defmodule Website45sV3.Game.GameController do
   # `by` is `:player` (the Pause button) or `:idle` (their clock ran out).
   defp pause_game(state, by) do
     now = now_ms()
-    limit = pause_limit()
+    limit = timing(:pause_timeout)
     token = make_ref()
 
     # Cancelled before it fired, or fired with its message still on the
@@ -1115,10 +1082,8 @@ defmodule Website45sV3.Game.GameController do
 
     pause = %{
       by: by,
-      limit: limit,
       deadline: now + limit,
       timer: {Process.send_after(self(), {:pause_timeout, token}, limit), token},
-      check: Process.send_after(self(), {:pause_check, token}, timing(:pause_check)),
       held: held,
       clocks: idle_clocks_left(state, now)
     }
@@ -1126,35 +1091,6 @@ defmodule Website45sV3.Game.GameController do
     %{state | pause: pause, transitions: []}
     |> cancel_turn_timer()
     |> cancel_discard_timers()
-  end
-
-  # A game that has sat paused is held to the limit as it is now. When the
-  # server has filled since and the limit is lower, what the pause has left
-  # is cut to the new limit, counted from now: 20 minutes left become 15
-  # when the limit drops to 15, and 10 minutes left stay 10. A limit that
-  # rises again does not give the time back.
-  defp pause_check(%{pause: pause} = state) do
-    {_ref, token} = pause.timer
-    check = Process.send_after(self(), {:pause_check, token}, timing(:pause_check))
-    limit = pause_limit()
-
-    if limit < pause.limit do
-      now = now_ms()
-      deadline = min(pause.deadline, now + limit)
-      {ref, _token} = pause.timer
-      Process.cancel_timer(ref)
-      timer = {Process.send_after(self(), {:pause_timeout, token}, max(deadline - now, 0)), token}
-
-      new_state = %{
-        state
-        | pause: %{pause | limit: limit, deadline: deadline, timer: timer, check: check}
-      }
-
-      broadcast_state(new_state)
-      new_state
-    else
-      %{state | pause: %{pause | check: check}}
-    end
   end
 
   # The time each running idle clock has left: `{:turn, player_id, phase}`
@@ -1179,7 +1115,6 @@ defmodule Website45sV3.Game.GameController do
   defp unpause_game(%{pause: pause} = state) do
     {ref, _token} = pause.timer
     Process.cancel_timer(ref)
-    Process.cancel_timer(pause.check)
 
     state =
       pause.held
@@ -1927,14 +1862,12 @@ defmodule Website45sV3.Game.GameController do
         |> List.replace_at(from, Enum.at(state.next_order, position))
         |> List.replace_at(position, seat)
 
-      # Everyone taps Next game again for the new partners, and sees who
-      # changed them.
+      # Taps on Next game stand: a change of partners takes none back.
       count = if state.partners_changed, do: state.partners_changed.n + 1, else: 1
 
       new_state = %{
         state
         | next_order: order,
-          ready: MapSet.new(),
           partners_changed: %{
             by: player_id,
             name: state.player_map[player_id],
@@ -2065,11 +1998,6 @@ defmodule Website45sV3.Game.GameController do
     do: {:stop, :normal, state}
 
   defp handle_message({:pause_timeout, _stale_token}, state), do: {:noreply, state}
-
-  defp handle_message({:pause_check, token}, %{pause: %{timer: {_ref, token}}} = state),
-    do: {:noreply, pause_check(state)}
-
-  defp handle_message({:pause_check, _stale_token}, state), do: {:noreply, state}
 
   defp handle_message(_msg, state), do: {:noreply, state}
 

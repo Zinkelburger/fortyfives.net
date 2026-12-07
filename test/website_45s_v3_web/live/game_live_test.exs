@@ -1121,7 +1121,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert has_element?(ann_view, ".next-pairs .seat-pair:first-child", "Ben")
       refute render(ann_view) =~ "changed partners"
 
-      # A change of partners takes back every Next game tapped before it.
+      # A change of partners takes back no Next game tapped before it.
       ann_view |> element("#next-game-button") |> render_click()
       GameController.get_game_state(pid)
       assert has_element?(ann_view, "#next-game-button[aria-pressed=true]", "Ready")
@@ -1131,8 +1131,8 @@ defmodule Website45sV3Web.GameLiveTest do
       view |> element("#swap-partners") |> render_click()
       GameController.get_game_state(pid)
       assert has_element?(view, ".next-pairs .seat-pair:first-child", "Ann")
-      assert has_element?(ann_view, "#next-game-button[aria-pressed=false]", "Next game")
-      refute has_element?(view, ".player-card-ready")
+      assert has_element?(ann_view, "#next-game-button[aria-pressed=true]", "Ready")
+      assert has_element?(view, ".next-pairs .player-card-ready", "Ann")
       view |> element("#swap-partners") |> render_click()
       GameController.get_game_state(pid)
       assert has_element?(view, ".next-pairs .seat-pair:first-child", "Ben")
@@ -1149,9 +1149,6 @@ defmodule Website45sV3Web.GameLiveTest do
 
       # The next game starts once both pages at the table have tapped.
       view |> element("#next-game-button") |> render_click()
-      GameController.get_game_state(pid)
-      assert has_element?(ann_view, ".next-pairs .player-card-ready", "Me")
-      ann_view |> element("#next-game-button") |> render_click()
       {"/game/" <> next, _flash} = assert_redirect(view)
       on_exit(fn -> kill_game(next) end)
     end
@@ -2040,34 +2037,6 @@ defmodule Website45sV3Web.GameLiveTest do
 
       assert html =~ ~s(id="pause-clock")
       assert html =~ ~r/id="player-hand"[^>]*data-locked="true"/
-    end
-
-    test "a pause cut short by a busy server says so over Resume game", %{conn: conn} do
-      user = unique("pause_user_")
-      {game_name, pid} = start_solo_game(user)
-      drive_to_discard(pid)
-      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-
-      # A quiet server: the full pause, nothing said.
-      assert GameController.pause(game_name, user) == :ok
-      assert has_element?(view, "#resume-game-button")
-      assert view |> element("#pause-note") |> render() =~ ~r/>\s*<\/p>/
-      assert GameController.unpause(game_name, user) == :ok
-
-      # Every seat the server has is taken.
-      Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
-
-      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
-
-      assert GameController.pause(game_name, user) == :ok
-
-      assert has_element?(
-               view,
-               "#pause-note",
-               "Due to demand, pauses are limited to 5 minutes."
-             )
-
-      assert view |> element("#pause-clock") |> render() =~ ~r/[45]:\d\d/
     end
 
     test "a pause on the hand's results holds their countdown; the win is celebrated once",

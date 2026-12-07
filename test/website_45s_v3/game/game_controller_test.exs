@@ -1317,106 +1317,21 @@ defmodule Website45sV3.Game.GameControllerTest do
                Website45sV3.Repo.get_by(GameLog, game_name: game)
     end
 
-    test "a pause may last less the fuller the server is" do
-      full = GameController.timing(:pause_timeout)
-      assert full == 1_800_000
-      assert GameController.pause_limit(0, 500) == full
-      assert GameController.pause_limit(249, 500) == full
-      assert GameController.pause_limit(250, 500) == 900_000
-      assert GameController.pause_limit(374, 500) == 900_000
-      assert GameController.pause_limit(375, 500) == 300_000
-      assert GameController.pause_limit(500, 500) == 300_000
-
-      # Never longer than the pause timeout itself.
-      override_timings(pause_timeout: 60_000)
-      assert GameController.pause_limit(400, 500) == 60_000
-    end
-
-    test "a game paused on a busy server gets the shorter pause, and its view says so" do
+    test "a pause lasts thirty minutes, however full the server, then the game ends" do
+      assert GameController.timing(:pause_timeout) == 1_800_000
+      override_timings(pause_timeout: 150)
       {pid, game, human} = start_solo_game()
-      assert solo_view(pid, human).pause_limit == nil
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
 
-      # Its own seat is every seat there is: over three quarters full.
+      # Its own seat is every seat there is.
       Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
       on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
 
       started = System.system_time(:millisecond)
       :ok = GameController.pause(game, human)
-      view = solo_view(pid, human)
       now = System.system_time(:millisecond)
-
-      assert view.pause_limit == 300_000
-      assert view.pause_deadline in (started + 300_000)..(now + 300_000)
-
-      :ok = GameController.unpause(game, human)
-      assert solo_view(pid, human).pause_limit == nil
-    end
-
-    test "a quiet server's pause is not marked as limited" do
-      {pid, game, human} = start_solo_game()
-      :ok = GameController.pause(game, human)
-      assert %{paused: true, pause_limit: nil} = solo_view(pid, human)
-    end
-
-    test "a paused game's time left is cut to the new limit when the server fills" do
-      override_timings(pause_check: 20)
-      {pid, game, human} = start_solo_game()
-      join_presence(pid, [human])
-      :ok = GameController.pause(game, human)
-      assert solo_view(pid, human).pause_limit == nil
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{human}")
-
-      # Twenty of its thirty minutes left when the server fills.
-      before = System.system_time(:millisecond)
-
-      :sys.replace_state(pid, fn state ->
-        put_in(state.pause.deadline, before + 1_200_000)
-      end)
-
-      Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
-      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
-
-      # Five minutes from now, and the table's pages are told.
-      assert_receive {:update_state, %{paused: true, pause_limit: 300_000} = view}, 1_000
-      now = System.system_time(:millisecond)
-      assert view.pause_deadline in (before + 300_000)..(now + 300_000)
-
-      # The server emptying again does not give the time back.
-      Application.delete_env(:website_45s_v3, :max_seated_players)
-      Process.sleep(80)
-      assert solo_view(pid, human).pause_deadline == view.pause_deadline
-    end
-
-    test "a paused game with less left than the new limit keeps what it has" do
-      override_timings(pause_check: 20)
-      {pid, game, human} = start_solo_game()
-      join_presence(pid, [human])
-      :ok = GameController.pause(game, human)
-      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{human}")
-
-      # Two minutes left.
-      deadline = System.system_time(:millisecond) + 120_000
-      :sys.replace_state(pid, fn state -> put_in(state.pause.deadline, deadline) end)
-
-      Application.put_env(:website_45s_v3, :max_seated_players, ActiveGames.seated_count())
-      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_seated_players) end)
-
-      assert_receive {:update_state, %{pause_limit: 300_000, pause_deadline: ^deadline}}, 1_000
-    end
-
-    test "the pause ends when the cut time runs out" do
-      override_timings(pause_check: 20, pause_timeout: 150)
-      {pid, game, human} = start_solo_game()
-      Process.unlink(pid)
-      ref = Process.monitor(pid)
-
-      # A quiet server's pause, here 150 ms; the game is told it has hours.
-      :ok = GameController.pause(game, human)
-
-      :sys.replace_state(pid, fn state ->
-        state = put_in(state.pause.limit, 3_600_000)
-        put_in(state.pause.deadline, System.system_time(:millisecond) + 3_600_000)
-      end)
+      assert solo_view(pid, human).pause_deadline in (started + 150)..(now + 150)
 
       refute_receive {:DOWN, ^ref, _, _, _}, 50
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
@@ -1653,17 +1568,15 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert Enum.map(view.next_seats, &{&1.ready, &1.away}) ==
                [{true, false}, {true, false}, {false, false}, {false, true}]
 
-      # A second tap takes it back; changing partners takes back every tap.
+      # A second tap takes it back; changing partners takes no tap back.
       send(pid, {:not_ready, second})
       refute GameController.player_view(GameController.get_game_state(pid), second).ready
       send(pid, {:next_game, second})
       send(pid, {:swap_seat, first, 1})
       state = GameController.get_game_state(pid)
       assert state.phase == :final_scoring
-      assert state.ready == MapSet.new()
+      assert state.ready == MapSet.new([first, second])
       assert %{by: ^first, name: "Player1", n: 1} = state.partners_changed
-
-      for id <- [first, second], do: send(pid, {:next_game, id})
       refute_received {:redirect, _}
 
       # Third's page goes: nobody left at the table has yet to tap.

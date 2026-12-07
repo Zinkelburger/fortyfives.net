@@ -177,7 +177,7 @@ defmodule Website45sV3Web.RulesGuide do
       {"Each trick", 5},
       {"Highest trump", 5},
       {"Available per hand", 30},
-      {"Game", Rules.winning_score()}
+      {"To win", Rules.winning_score()}
     ]
   end
 

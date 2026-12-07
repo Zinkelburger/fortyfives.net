@@ -2563,7 +2563,7 @@ defmodule Website45sV3Web.GameLiveTest do
                ["Each trick", "5"],
                ["Highest trump", "5"],
                ["Available per hand", "30"],
-               ["Game", "120"]
+               ["To win", "120"]
              ]
     end
 

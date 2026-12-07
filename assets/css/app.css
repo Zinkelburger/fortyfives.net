@@ -2378,6 +2378,9 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .play-reset {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
         flex: none;
         min-height: 44px;
         margin-left: auto;
@@ -2390,6 +2393,18 @@ input[type='checkbox'], input[type='radio'] {
         text-decoration: underline;
         text-decoration-thickness: 1px;
         text-underline-offset: 3px;
+}
+
+/* An arrow going back round, before the words. */
+.play-reset svg {
+        flex: none;
+        width: 1.05em;
+        height: 1.05em;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
 }
 
 .learn-page .play-status {

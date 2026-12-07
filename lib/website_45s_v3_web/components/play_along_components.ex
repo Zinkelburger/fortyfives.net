@@ -97,7 +97,13 @@ defmodule Website45sV3Web.PlayAlongComponents do
                 <path d="M12 5v14M6 13l6 6 6-6" />
               </svg>
             </a>
-            <button type="button" class="play-reset" {on_tap(@scene, "reset")}>Start over</button>
+            <button type="button" class="play-reset" {on_tap(@scene, "reset")}>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 12a8 8 0 1 0 2.34-5.66" />
+                <path d="M4 4v5h5" />
+              </svg>
+              Start over
+            </button>
           </div>
         <% end %>
       </div>

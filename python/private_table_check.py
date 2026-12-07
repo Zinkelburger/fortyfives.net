@@ -5,15 +5,15 @@ the page's socket closing under it, which is what a phone does to a
 backgrounded browser within seconds.
 
   1. The creator makes a table and is seated without tapping Join.
-  2. The creator switches apps to send the link: the seat is kept, shown as
-     away to a friend who opens the link and joins.
-  3. The creator comes back and still has the seat.
+  2. The creator switches apps to send the link: the seat opens. A friend
+     who opens the link is seated and sees nobody else.
+  3. The creator comes back and is seated again without a tap.
   4. A third player taps "Add a bot" without joining first: they are seated
      and the bot fills the table, so the game starts with all three in it.
   5. At a second table a friend taps the open seat across from the creator
      and is shown as their partner.
-  6. That table fills while its creator is away; reopening the link takes
-     the creator straight into the game.
+  6. That table fills; reopening the link takes the creator straight into
+     the game.
   7. A latecomer opens the link of the table, now playing, takes a bot's
      seat and lands in the game at once.
 
@@ -74,7 +74,7 @@ def present(driver, selector):
 
 def cards(driver):
     return [
-        (card.find_element(By.CSS_SELECTOR, "p").text, "player-card-away" in card.get_attribute("class"))
+        card.find_element(By.CSS_SELECTOR, "p").text
         for card in driver.find_elements(By.CSS_SELECTOR, ".player-card")
     ]
 
@@ -141,24 +141,24 @@ def run(url: str, out: Path):
 
         link = create_table(creator, url)
         until(creator, lambda d: present(d, ".seat-mine"), "the creator's seat")
-        check("creator is seated on creating the table", cards(creator) == [("Anonymous", False)], str(cards(creator)))
+        check("creator is seated on creating the table", cards(creator) == ["Anonymous"], str(cards(creator)))
         creator.save_screenshot(str(out / "1-created.png"))
 
         switch_apps(creator)
         friend.get(link)
         connected(friend)
-        until(friend, lambda d: any(away for _name, away in cards(d)), "the creator shown as away")
-        check("creator's seat is kept while they send the link",
-              [away for _name, away in cards(friend)].count(True) == 1, str(cards(friend)))
-        check("opening the link seats the friend", seats(friend) == "2/4" and present(friend, ".seat-mine"), seats(friend))
+        until(friend, lambda d: present(d, ".seat-mine"), "the friend's seat")
+        check("the creator's seat opens while they send the link",
+              seats(friend) == "1/4" and cards(friend) == ["Anonymous"], f"{seats(friend)} {cards(friend)}")
+        check("nobody is shown as away", not present(friend, ".player-card-away"))
         check("a friend table has no Join or Leave",
               not present(friend, "#join-queue-button") and not present(friend, "#leave-queue-button"))
-        friend.save_screenshot(str(out / "2-friend-sees-away.png"))
+        friend.save_screenshot(str(out / "2-friend-alone.png"))
 
         come_back(creator)
         until(creator, lambda d: present(d, ".seat-mine"), "the creator's seat after coming back")
-        until(friend, lambda d: all(not away for _name, away in cards(d)), "the away mark to clear")
-        check("creator still has the seat after coming back", seats(creator) == "2/4", seats(creator))
+        until(friend, lambda d: seats(d) == "2/4", "the friend to see the creator back")
+        check("the creator is seated again after coming back", seats(creator) == "2/4", seats(creator))
         creator.save_screenshot(str(out / "3-creator-back.png"))
 
         third.get(link)
@@ -170,11 +170,10 @@ def run(url: str, out: Path):
         check("Add a bot seated its player and the game has all three", len(games) == 1, str(games))
         third.save_screenshot(str(out / "4-game.png"))
 
-        # Table 2: fills while its creator is away.
+        # Table 2
         creator2, friend2 = player(), player()
         link2 = create_table(creator2, url)
         until(creator2, lambda d: present(d, ".seat-mine"), "the second creator's seat")
-        switch_apps(creator2)
 
         friend2.get(link2)
         connected(friend2)
@@ -190,6 +189,7 @@ def run(url: str, out: Path):
         until(friend2, lambda d: "/game/" in d.current_url or seats(d) == "3/4", "the first bot")
         tap(friend2, "#add-bot-button")
         game = in_game(friend2)
+        check("the table's game has its creator", in_game(creator2) == game, creator2.current_url)
 
         creator2.get(link2)
         check("reopening the link of a started table lands in the game", in_game(creator2) == game, creator2.current_url)

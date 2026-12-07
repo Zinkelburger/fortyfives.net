@@ -11,8 +11,7 @@ defmodule Website45sV3Web.QueueLive do
   `GameController.table/1`).
   Queue membership is owned by `QueueStarter` / `PrivateQueueManager`. The
   public queue's seats are drawn from the line-up `QueueStarter` broadcasts;
-  a private lobby's from its seating, with `Presence` (keyed by session user
-  id, so two tabs are one player) marking who is away.
+  a private lobby's from its seating.
 
   Every public queue page of a player shows the same thing: the page holds
   the player's place whenever the queue has them, from mount on, and a tap
@@ -428,7 +427,7 @@ defmodule Website45sV3Web.QueueLive do
     seating =
       Enum.map(table.seats, fn
         %{open: true} -> nil
-        %{name: name} -> %{id: nil, name: name, away: false}
+        %{name: name} -> %{id: nil, name: name}
       end)
 
     assign(socket, table: table, seating: seating)
@@ -451,9 +450,8 @@ defmodule Website45sV3Web.QueueLive do
   defp table_closed(socket),
     do: push_navigate(socket, to: TableLink.path(socket.assigns.private_id))
 
-  # The lobby kept this player's seat: they made the table a moment ago, or
-  # their page lost its connection (see `PrivateQueueManager`). Only a
-  # connected page can hold a seat.
+  # Another tab of this player is seated in the lobby: this page holds the
+  # seat too. Only a connected page can hold a seat.
   defp retake_seat(socket) do
     %{private_id: private_id, user_id: user_id} = socket.assigns
 
@@ -937,10 +935,7 @@ defmodule Website45sV3Web.QueueLive do
     %{user_id: user_id, client_ip: client_ip} = socket.assigns
 
     with :ok <- NetworkSeats.claim(user_id, client_ip),
-         :ok <-
-           PrivateQueueManager.create_queue(private_id, user_id, client_ip,
-             seat: socket.assigns.display_name
-           ) do
+         :ok <- PrivateQueueManager.create_queue(private_id, user_id, client_ip) do
       create_private_queue_done(socket, private_id)
     else
       {:error, {:network_limit, limit}} ->
@@ -959,12 +954,7 @@ defmodule Website45sV3Web.QueueLive do
     tag = PrivateQueueManager.lobby_tag(private_id)
     SiteTracking.track(socket, "private_created", %{data: %{lobby: tag}})
 
-    # The lobby seats its creator, so their page only takes the seat back
-    # (`retake_seat/1`, untracked); this is their join.
-    SiteTracking.track(socket, "queue_join", %{
-      data: %{queue: "private", waiting: 0, lobby: tag}
-    })
-
+    # The lobby's page seats them when it opens (`sit_on_arrival/1`).
     {:noreply, push_navigate(socket, to: TableLink.path(private_id))}
   end
 
@@ -1755,16 +1745,10 @@ defmodule Website45sV3Web.QueueLive do
         <%= for {seat, player} <- pair do %>
           <div
             :if={player}
-            class={[
-              "player-card",
-              player.away && "player-card-away",
-              player.id == @user_id && "seat-mine"
-            ]}
+            class={["player-card", player.id == @user_id && "seat-mine"]}
           >
             <p>{player.name}</p>
-            <p :if={player.away || player[:note]} class="player-card-note">
-              {if player.away, do: "away", else: player.note}
-            </p>
+            <p :if={player[:note]} class="player-card-note">{player.note}</p>
           </div>
           <button
             :if={!player}

@@ -778,14 +778,14 @@ defmodule Website45sV3.Game.GameController do
 
   defp awaiting_next_game?(state), do: state.phase == :final_scoring and table_open?(state)
 
-  # Someone has tapped Next game and nobody on the table's page has yet to.
-  # A player whose page is gone (a locked phone, a closed tab) does not hold
-  # the others up: a bot plays their seat in the next game until they are
-  # back, as for anyone away when a table starts.
+  # Everyone on the table's page has tapped Next game, and somebody is on
+  # it: a table nobody is at starts nothing. A player whose page is gone (a
+  # locked phone, a closed tab) does not hold the others up, and their own
+  # tap no longer counts: a bot plays their seat in the next game until
+  # they are back.
   defp everyone_ready?(state) do
-    seated = Enum.filter(human_seats(state), &seated?(state, &1))
-    {ready, not_ready} = Enum.split_with(seated, &MapSet.member?(state.ready, &1))
-    ready != [] and not Enum.any?(not_ready, &(&1 in state.active_players))
+    here = Enum.filter(human_seats(state), &(seated?(state, &1) and &1 in state.active_players))
+    here != [] and Enum.all?(here, &MapSet.member?(state.ready, &1))
   end
 
   # The last player the others were waiting for has gone from the table.

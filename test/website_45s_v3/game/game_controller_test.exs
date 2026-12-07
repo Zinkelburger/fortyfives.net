@@ -1674,6 +1674,29 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert state.auto_play_players == MapSet.new([third, gone])
     end
 
+    test "a table everyone has left starts no next game, whoever tapped before going" do
+      [{_, first}, {_, second} | _] = players = unique_players()
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{first}")
+      {pid, _rematch_id} = start_private_table(players)
+      finish_game(pid, %{team1: 1, team2: 0})
+      join_presence(pid, [first, second])
+
+      send(pid, {:next_game, first})
+      leave_presence(pid, [first])
+      state = leave_presence(pid, [second])
+
+      assert state.phase == :final_scoring
+      assert ActiveGames.find_game(first) == state.game_name
+
+      # Back at the table, the tap from before still stands.
+      join_presence(pid, [second])
+      assert GameController.get_game_state(pid).phase == :final_scoring
+      join_presence(pid, [first])
+      send(pid, {:next_game, second})
+      {_name, next} = next_game_of(first)
+      assert next.phase == :bidding
+    end
+
     test "only a player seated at a finished private table starts the next game" do
       [{_, first}, _, _, {_, quitter}] = players = unique_players()
       {pid, _rematch_id} = start_private_table(players)

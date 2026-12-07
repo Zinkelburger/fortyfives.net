@@ -98,6 +98,14 @@ defmodule Website45sV3Web.QueueLiveTest do
     assert_receive {:DOWN, ^ref, :process, _pid, _reason}
   end
 
+  # The player's page is at the game's table: only a tap on Next game from
+  # someone there starts the next game.
+  defp at_table(pid, user_id) do
+    game = GameController.get_game_state(pid).game_name
+    {:ok, _ref} = Presence.track(self(), game, user_id, %{})
+    wait_until(fn -> user_id in GameController.get_game_state(pid).active_players end)
+  end
+
   # Whether `player_id`'s GameController.leave/3 call waits in the game's
   # mailbox.
   defp leave_queued?(pid, player_id) do
@@ -975,9 +983,10 @@ defmodule Website45sV3Web.QueueLiveTest do
       view |> element("#edit-name-button") |> render_click()
       assert has_element?(view, "#name-input[value=Gran]")
 
-      {:error, {:live_redirect, %{to: "/play/" <> private_id}}} =
+      {:error, {:live_redirect, %{to: "/play/" <> private_id = path}}} =
         render_click(view, "create_private")
 
+      {:ok, _lobby, _html} = conn |> put_connect_params(%{"_name" => "Gran"}) |> live(path)
       assert [{"Gran", ^user}] = PrivateQueueManager.queue_players(private_id)
 
       # One that no longer passes is dropped.
@@ -1123,7 +1132,7 @@ defmodule Website45sV3Web.QueueLiveTest do
   end
 
   describe "a private table's seats" do
-    test "creating the table seats its creator", %{conn: conn} do
+    test "the table's page seats its creator", %{conn: conn} do
       user = unique("qlt_user_")
       conn = anon_conn(conn, user)
 
@@ -1132,10 +1141,12 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:error, {:live_redirect, %{to: "/play/" <> private_id = path}}} =
         render_click(view, "create_private")
 
+      assert PrivateQueueManager.queue_players(private_id) == []
+
+      {:ok, lobby, _html} = live(conn, path)
+      html = render(lobby)
+
       assert [{"Anonymous1", ^user}] = PrivateQueueManager.queue_players(private_id)
-
-      {:ok, lobby, html} = live(conn, path)
-
       assert html =~ "seat-mine"
       assert has_element?(lobby, ".seat-mine")
       refute has_element?(lobby, "#leave-queue-button")
@@ -1143,32 +1154,27 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert [%{display_name: "Anonymous"}] = queue_metas("private_queue:#{private_id}", user)
     end
 
-    test "a lost connection keeps the seat and coming back takes it", %{conn: conn} do
+    test "a lost connection frees the seat and coming back takes one", %{conn: conn} do
       user = unique("qlt_user_")
       friend = unique("qlt_user_")
       private_id = create_private_lobby(user)
       path = ~p"/play/private/#{private_id}"
-      topic = "private_queue:#{private_id}"
 
       {:ok, friend_view, _html} = conn |> anon_conn(friend) |> live(path)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(path)
       render_click(view, "join")
+      assert length(PrivateQueueManager.queue_players(private_id)) == 2
 
       drop_connection(view)
 
-      wait_until(fn -> match?([%{away: true}], queue_metas(topic, user)) end)
-      assert Enum.any?(PrivateQueueManager.queue_players(private_id), &match?({_, ^user}, &1))
-
-      wait_until(fn -> render(friend_view) =~ "away" end)
-      assert friend_view |> element("#add-bot-button") |> render() =~ "2/4"
+      wait_until(fn -> not PrivateQueueManager.seated?(private_id, user) end)
+      wait_until(fn -> friend_view |> element("#add-bot-button") |> render() =~ "1/4" end)
+      refute render(friend_view) =~ "away"
 
       {:ok, back, _html} = conn |> anon_conn(user) |> live(path)
 
       assert has_element?(back, ".seat-mine")
       assert length(PrivateQueueManager.queue_players(private_id)) == 2
-      wait_until(fn -> match?([%{display_name: "Anonymous"}], queue_metas(topic, user)) end)
-      refute hd(queue_metas(topic, user))[:away]
-      wait_until(fn -> not (render(friend_view) =~ "away") end)
     end
 
     test "leaving the lobby still gives the seat up at once", %{conn: conn} do
@@ -1434,7 +1440,6 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       {:ok, view, _html} = conn |> anon_conn(user) |> live(path)
       render_click(view, "join")
-      drop_connection(view)
 
       for n <- 1..3, do: {:ok, _pid} = BotSupervisor.start_private_bot(private_id, "Bot#{n}")
 
@@ -1638,6 +1643,7 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       # The link follows the table to its next game.
       finish(pid)
+      at_table(pid, owner)
       send(pid, {:next_game, owner})
       wait_until(fn -> ActiveGames.find_game(owner) not in [nil, game_name] end)
       next = ActiveGames.find_game(owner)
@@ -1739,6 +1745,7 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       # The card's leave reaches the game just behind the next game's start:
       # the game moves the table on and stops without answering it.
+      at_table(pid, owner)
       ref = Process.monitor(pid)
       :sys.suspend(pid)
       send(pid, {:next_game, owner})

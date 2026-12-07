@@ -17,15 +17,10 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   (see `QueueHolders`): once every tab holding it has released it, the player
   leaves the lobby.
 
-  Unlike the public queue, a seat outlives a lost connection. Sending the
-  link means leaving the browser for another app, and a phone drops the
-  page's socket within seconds of that; so does every switch back to the
-  chat while friends arrive. A player whose last page lost its connection is
-  kept seated as *away* for `@away_grace_ms` and takes the seat back by
-  opening the lobby again (`seated?/2`, then `add_player/4`). Leaving, or a
-  live navigation to another lobby page, still frees the seat at once. A tab
-  closed, or sent to a page outside the lobby's live session, closes its
-  socket the same way a lost connection does, so that seat is kept too.
+  A seat is only ever a page's: a phone that goes to another app to send
+  the link drops the page's socket within seconds, and the seat opens. The
+  lobby page seats its player again when it is back (`QueueLive`), in the
+  first open seat. So everyone seated when a table fills is there.
   """
   use GenServer
   require Logger
@@ -36,7 +31,6 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   alias Website45sV3.Game.QueueHolders
   alias Website45sV3.Game.TableCode
   alias Website45sV3.Security.RateLimiter
-  alias Website45sV3Web.Presence
 
   # How long an unfilled private lobby lives before it is cleaned up.
   @queue_ttl_ms 2 * 60 * 60 * 1000
@@ -45,8 +39,6 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # reconnect, or a player leaving and rejoining.
   @empty_queue_ttl_ms 15 * 60 * 1000
   @sweep_interval_ms 5 * 60 * 1000
-  # How long a seat is kept for a player whose page lost its connection.
-  @away_grace_ms 3 * 60 * 1000
   # Minimum seconds between two lobby creations by the same user. Only there
   # to absorb a double tap: a group whose game fell apart makes a new table
   # straight away, and the network limit bounds everything else.
@@ -70,17 +62,17 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   def start_link(_args) do
     GenServer.start_link(
       __MODULE__,
-      %{queues: %{}, last_created: %{}, holders: QueueHolders.new(), away: %{}, issued: %{}},
+      %{queues: %{}, last_created: %{}, holders: QueueHolders.new(), issued: %{}},
       name: __MODULE__
     )
   end
 
   @doc """
-  Creates a lobby. `seat: name` seats the owner in it under that name, as
-  away until their lobby page arrives and takes the seat.
+  Creates a lobby, with nobody seated: its owner's page takes a seat when it
+  opens, as everyone's does.
   """
-  def create_queue(id, owner_id, remote_ip \\ nil, opts \\ []) do
-    GenServer.call(__MODULE__, {:create_queue, id, owner_id, remote_ip, opts})
+  def create_queue(id, owner_id, remote_ip \\ nil) do
+    GenServer.call(__MODULE__, {:create_queue, id, owner_id, remote_ip})
   end
 
   @doc """
@@ -161,7 +153,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @doc """
-  The lobby's four seats in order, each `nil` or `%{id:, name:, away:}`.
+  The lobby's four seats in order, each `nil` or `%{id:, name:}`.
   Lobby pages are told to read it again by `:lobby_changed` on the lobby's
   topic.
   """
@@ -174,8 +166,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @doc """
-  Whether the player has a seat in the lobby, held by a page or kept for
-  them while they are away.
+  Whether the player has a seat in the lobby.
   """
   def seated?(id, user_id) do
     GenServer.call(__MODULE__, {:seated, id, user_id})
@@ -205,8 +196,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @impl true
-  def handle_call({:create_queue, id, owner_id, remote_ip, opts}, _from, state) do
-    handle_create_queue(id, owner_id, remote_ip, opts, state)
+  def handle_call({:create_queue, id, owner_id, remote_ip}, _from, state) do
+    handle_create_queue(id, owner_id, remote_ip, state)
   end
 
   def handle_call({:reopen_queue, id, owner_id}, _from, state) do
@@ -323,7 +314,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     {:reply, with({id, _queue} <- seated || made, do: id), state}
   end
 
-  defp handle_create_queue(id, owner_id, remote_ip, opts, state) do
+  defp handle_create_queue(id, owner_id, remote_ip, state) do
     now = System.system_time(:second)
     last = Map.get(state.last_created, owner_id, 0)
 
@@ -350,24 +341,9 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
         queues = Map.put(state.queues, id, new_queue(owner_id))
         last_created = Map.put(state.last_created, owner_id, now)
-        state = %{state | queues: queues, last_created: last_created}
-        {:reply, :ok, seat_owner(state, id, owner_id, opts[:seat])}
+        {:reply, :ok, %{state | queues: queues, last_created: last_created}}
     end
   end
-
-  # The owner's seat waits for the lobby page they are being sent to.
-  defp seat_owner(state, id, owner_id, name) when is_binary(name) do
-    if ActiveGames.find_game(owner_id) do
-      state
-    else
-      queue = shown_as(state.queues[id], owner_id, name)
-      seated = [{Matchmaking.assign_display_name(name, []), owner_id}]
-      state = put_in(state.queues[id], mark_empty(queue, seated))
-      mark_away(state, {id, owner_id}, nil)
-    end
-  end
-
-  defp seat_owner(state, _id, _owner_id, _name), do: state
 
   defp handle_add_player(id, incoming_name, user_id, remote_ip, holder, state) do
     case Map.fetch(state.queues, id) do
@@ -383,7 +359,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     cond do
       Enum.any?(players, fn {_n, id2} -> id2 == user_id end) ->
         holders = QueueHolders.hold(state.holders, caller, {id, user_id}, opts[:on_drop])
-        state = clear_away(%{state | holders: holders}, {id, user_id})
+        state = %{state | holders: holders}
 
         # A tab that did not do the join can still move the player.
         {_result, state} =
@@ -424,9 +400,9 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # full. If the game could not start everyone stays seated and the start is
   # retried shortly (`:retry_start`).
   #
-  # A kept seat can belong to a player who sat down at another table since
-  # (the public queue, another lobby); they lose this seat rather than be
-  # dealt into two games at once.
+  # A seated player can have sat down at another table since, from another
+  # tab (the public queue, another lobby); they lose this seat rather than
+  # be dealt into two games at once.
   #
   # `retry: true` is the start tried again (see `Matchmaking.start_game/2`).
   defp seat_players(id, queue, players, state, opts \\ [])
@@ -491,44 +467,22 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     end
   end
 
-  # A process holding a seat exited. If it was the last one holding that
-  # player: a page that lost its connection leaves them seated as away; any
-  # other exit means they are gone, so free the seat before a game starts
-  # with it.
+  # A process holding a seat exited: its page closed, lost its connection or
+  # went to another page. If it was the last one holding that player, they
+  # are gone, so free the seat before a game starts with it.
   @impl true
-  def handle_info({:DOWN, ref, :process, pid, reason}, state) do
+  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
     {entry, holders} = QueueHolders.down(state.holders, pid, ref)
     state = %{state | holders: holders}
 
     with %{key: {id, user_id} = key} <- entry,
          true <- seated?(state, id, user_id),
          false <- QueueHolders.held?(holders, key) do
-      if connection_lost?(reason) do
-        Logger.info(
-          "Private lobby #{lobby_tag(id)}: #{QueueHolders.short_id(user_id)} away " <>
-            "(connection lost, seat kept)"
-        )
-
-        {:noreply, mark_away(state, key, entry.on_drop)}
-      else
-        {_result, state} = remove(state, id, user_id, "dropped: its page closed without leaving")
-        QueueHolders.notify_drop(entry)
-        {:noreply, state}
-      end
+      {_result, state} = remove(state, id, user_id, "dropped: its page is gone")
+      QueueHolders.notify_drop(entry)
+      {:noreply, state}
     else
       _ -> {:noreply, state}
-    end
-  end
-
-  def handle_info({:away_expired, {id, user_id} = key, ref}, state) do
-    case state.away do
-      %{^key => %{ref: ^ref} = entry} ->
-        {_result, state} = remove(state, id, user_id, "dropped: away too long")
-        QueueHolders.notify_drop(entry)
-        {:noreply, state}
-
-      _ ->
-        {:noreply, state}
     end
   end
 
@@ -632,11 +586,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
             name = shown[user_id]
 
             {seats[user_id],
-             %{
-               id: user_id,
-               name: if(repeated[name] > 1, do: seated_as, else: name),
-               away: Map.has_key?(state.away, {id, user_id})
-             }}
+             %{id: user_id, name: if(repeated[name] > 1, do: seated_as, else: name)}}
           end)
 
         Enum.map(@seats, &by_seat[&1])
@@ -650,42 +600,16 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # call, which is answered after the callback announcing it has returned.
   defp announce(id), do: Phoenix.PubSub.broadcast(Website45sV3.PubSub, topic(id), :lobby_changed)
 
-  # Forgets the holders, and the kept seats, of players no longer seated in a
-  # live lobby.
+  # Forgets the holders of players no longer seated in a live lobby.
   defp prune_holders(state) do
     holders =
       QueueHolders.prune(state.holders, fn {id, user_id} -> seated?(state, id, user_id) end)
 
-    state.away
-    |> Map.keys()
-    |> Enum.reject(fn {id, user_id} -> seated?(state, id, user_id) end)
-    |> Enum.reduce(%{state | holders: holders}, &clear_away(&2, &1))
+    %{state | holders: holders}
   end
 
-  # What a LiveView exits with when its socket closes under it: the phone
-  # went to another app, the network dropped, or the page was reloaded.
-  defp connection_lost?(reason), do: reason == {:shutdown, :closed}
-
-  # Keeps the seat of a player nobody is holding, for `@away_grace_ms`. The
-  # lobby shows who is seated from presence, so this process stands in for
-  # the missing page there.
-  defp mark_away(state, {id, user_id} = key, on_drop) do
-    state = clear_away(state, key)
-    ref = make_ref()
-    timer = Process.send_after(self(), {:away_expired, key, ref}, away_grace_ms())
-
-    with %{players: players} = queue <- state.queues[id],
-         {seated_as, _id} <- List.keyfind(players, user_id, 1) do
-      name = shown_name(queue, user_id, seated_as)
-      Presence.track(self(), topic(id), user_id, %{display_name: name, away: true})
-    end
-
-    announce(id)
-    put_in(state.away[key], %{ref: ref, timer: timer, on_drop: on_drop})
-  end
-
-  # The name a player's own page shows on their card, which an away card
-  # keeps showing (the seated name may carry a number to tell players apart).
+  # The name a player's own page shows on their card (the seated name may
+  # carry a number to tell players apart).
   defp shown_as(queue, user_id, name) do
     Map.put(queue, :shown, Map.put(queue[:shown] || %{}, user_id, name))
   end
@@ -693,24 +617,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   defp shown_name(queue, user_id, seated_as),
     do: Map.get(queue[:shown] || %{}, user_id, seated_as)
 
-  defp clear_away(state, {id, user_id} = key) do
-    case Map.pop(state.away, key) do
-      {nil, _away} ->
-        state
-
-      {%{timer: timer}, away} ->
-        Process.cancel_timer(timer)
-        Presence.untrack(self(), topic(id), user_id)
-        announce(id)
-        %{state | away: away}
-    end
-  end
-
   defp topic(id), do: "private_queue:#{id}"
-
-  defp away_grace_ms do
-    Application.get_env(:website_45s_v3, :private_seat_grace_ms, @away_grace_ms)
-  end
 
   defp new_queue(owner_id) do
     now = System.monotonic_time(:millisecond)

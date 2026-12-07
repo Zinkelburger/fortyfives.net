@@ -5,8 +5,9 @@ defmodule Website45sV3.Game.TableCode do
 
   The letters are consonants only. With no vowels a code never spells a
   word, and with no I or O nothing looks like a 1 or a 0. Twenty letters
-  give 160,000 codes; `PrivateQueueManager` never hands out one that is in
-  use or was used in the last day, and wrong guesses are rate limited
+  give 160,000 codes; a new table never gets one that is in use or that a
+  closed table is remembered by (`TableCodes`), and wrong guesses are rate
+  limited
   (`RateLimiter.check_table_code_miss/2`), since a code is all it takes to
   sit down at a table.
   """

@@ -16,6 +16,7 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Game.Phase
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.Rules
+  alias Website45sV3.Game.TableCodes
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3.Turnstile
@@ -62,7 +63,8 @@ defmodule Website45sV3Web.GameLive do
       # Not seated (or abandoned), or the game is gone: back to the lobby,
       # unless their table has moved on to its next game without this page.
       # A private table's own link shows its open seats instead: someone
-      # may have taken theirs while their page was away.
+      # may have taken theirs while their page was away. A table that has
+      # closed opens again from its link (`TableCodes`).
       _ ->
         case {ActiveGames.find_game(user_id), table_link(game_id)} do
           {game, _table_id} when is_binary(game) and game != game_id ->
@@ -81,10 +83,10 @@ defmodule Website45sV3Web.GameLive do
   defp table_link(game_id) do
     case Registry.lookup(Website45sV3.Registry, game_id) do
       [{pid, _}] -> GameController.table_id(pid)
-      _ -> nil
+      _ -> TableCodes.of_game(game_id)
     end
   catch
-    :exit, _ -> nil
+    :exit, _ -> TableCodes.of_game(game_id)
   end
 
   # Subscribes (and tracks presence) before the state used for the first
@@ -2391,10 +2393,17 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
+  # A friend table that closed opens again from its link.
   defp game_gone(socket) do
-    socket
-    |> put_flash(:error, "Game no longer exists.")
-    |> redirect(to: ~p"/play")
+    case TableCodes.of_game(socket.assigns.game_id) do
+      code when is_binary(code) ->
+        redirect(socket, to: TableLink.path(code))
+
+      nil ->
+        socket
+        |> put_flash(:error, "Game no longer exists.")
+        |> redirect(to: ~p"/play")
+    end
   end
 
   defp card_dom_value(%Card{} = card), do: Card.encode(card)

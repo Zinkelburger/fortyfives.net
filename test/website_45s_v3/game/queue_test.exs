@@ -10,6 +10,7 @@ defmodule Website45sV3.Game.QueueTest do
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
+  alias Website45sV3.Game.TableCode
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3Web.Presence
 
@@ -635,8 +636,7 @@ defmodule Website45sV3.Game.QueueTest do
           }
         },
         last_created: %{},
-        holders: %{},
-        issued: %{}
+        holders: %{}
       }
 
       {:noreply, state} = PrivateQueueManager.handle_info(:sweep, state)
@@ -890,8 +890,7 @@ defmodule Website45sV3.Game.QueueTest do
           }
         },
         last_created: %{"someone" => 0},
-        holders: %{},
-        issued: %{}
+        holders: %{}
       }
 
       {:noreply, state} = PrivateQueueManager.handle_info(:sweep, state)
@@ -901,24 +900,14 @@ defmodule Website45sV3.Game.QueueTest do
       assert_receive :queue_closed
     end
 
-    test "a code is not handed out twice, and is forgotten after a day" do
+    test "a new code names no lobby that is open" do
       code = PrivateQueueManager.new_code()
-      assert PrivateQueueManager.issued?(code)
+      assert TableCode.valid?(code)
       refute PrivateQueueManager.queue_exists?(code)
-      refute PrivateQueueManager.new_code() == code
 
-      now = System.monotonic_time(:millisecond)
-      day = 24 * 60 * 60 * 1000
-
-      state = %{
-        queues: %{},
-        last_created: %{},
-        holders: %{},
-        issued: %{"KWPX" => now - day - 1, "BCDF" => now - 1000}
-      }
-
-      {:noreply, state} = PrivateQueueManager.handle_info(:sweep, state)
-      assert Map.keys(state.issued) == ["BCDF"]
+      :ok = PrivateQueueManager.create_queue(code, unique("owner_"))
+      codes = for _ <- 1..200, do: PrivateQueueManager.new_code()
+      refute code in codes
     end
   end
 end

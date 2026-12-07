@@ -444,14 +444,15 @@ class PhxWeb:
         )
         self.log("Abandoned the game; the lobby offers Join Queue again.")
 
-        # An abandoned seat can't be retaken: the game page sends us back.
+        # The game is over (its only player left): its page sends us to the
+        # table's link, which opens the table again as an empty lobby.
         self.driver.get(game_url)
         self.wait_until(
-            lambda: urlsplit(self.driver.current_url).path == "/play",
+            lambda: re.fullmatch(r"/play/[A-Z]{4}", urlsplit(self.driver.current_url).path),
             ACTION_TIMEOUT,
             "redirect away from the abandoned game",
         )
-        self.log("Abandon scenario complete: old game URL redirects to the lobby.")
+        self.log("Abandon scenario complete: old game URL redirects to the table's link.")
         self.finished = True
 
     def after_card_played(self) -> None:

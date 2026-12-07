@@ -14,6 +14,7 @@ defmodule Website45sV3Web.QueueLiveTest do
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
   alias Website45sV3.Game.TableCode
+  alias Website45sV3.Game.TableCodes
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3Web.Presence
 
@@ -1020,7 +1021,7 @@ defmodule Website45sV3Web.QueueLiveTest do
   defp free_codes(count) do
     Stream.repeatedly(&TableCode.generate/0)
     |> Stream.uniq()
-    |> Stream.reject(&(PrivateQueueManager.issued?(&1) or PrivateQueueManager.queue_exists?(&1)))
+    |> Stream.reject(&(TableCodes.known?(&1) or PrivateQueueManager.queue_exists?(&1)))
     |> Enum.take(count)
   end
 
@@ -1085,14 +1086,75 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       assert view |> form("#code-form", code: "zz") |> render_submit() =~ "Codes are 4 letters"
 
-      closed = PrivateQueueManager.new_code()
-      html = view |> form("#code-form", code: closed) |> render_submit()
-      assert html =~ "Table #{closed} has closed"
-
       [missing] = free_codes(1)
       html = view |> form("#code-form", code: missing) |> render_submit()
       assert html =~ "No table #{missing}"
       assert has_element?(view, ~s(#code-input[value="#{missing}"][aria-invalid="true"]))
+    end
+
+    test "a new table's code is remembered", %{conn: conn} do
+      {:ok, view, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play?tab=private")
+
+      {:error, {:live_redirect, %{to: "/play/" <> code}}} = render_click(view, "create_private")
+      assert TableCodes.known?(code)
+    end
+
+    test "a closed table's link opens it again and seats whoever comes back", %{conn: conn} do
+      [code] = free_codes(1)
+      TableCodes.remember(code)
+      user = unique("qlt_user_")
+      conn = anon_conn(conn, user)
+
+      # A link preview draws the empty table and opens nothing.
+      html = conn |> get("/play/#{code}") |> html_response(200)
+      refute html =~ "No table"
+      assert html =~ ~s(id="seat-0")
+      refute PrivateQueueManager.queue_exists?(code)
+
+      {:ok, view, _html} = live(conn, "/play/#{code}")
+      assert has_element?(view, ".seat-mine")
+      assert has_element?(view, "#share_link .share-link-code", code)
+      assert [{_name, ^user}] = PrivateQueueManager.queue_players(code)
+
+      # A friend finds it open, as any lobby.
+      friend = unique("qlt_user_")
+      {:ok, _view, _html} = build_conn() |> anon_conn(friend) |> live("/play/#{code}")
+      assert length(PrivateQueueManager.queue_players(code)) == 2
+    end
+
+    test "a closed table's code typed on the tab goes to its table", %{conn: conn} do
+      [code] = free_codes(1)
+      TableCodes.remember(code)
+      {:ok, view, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play?tab=private")
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               view |> form("#code-form", code: code) |> render_submit()
+
+      assert to == "/play/#{code}"
+    end
+
+    test "opening closed tables is held to the network's budget for new ones", %{conn: conn} do
+      limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, limits) end)
+      queue = Keyword.merge(limits[:queue] || [], max_create_ip: 1)
+
+      Application.put_env(
+        :website_45s_v3,
+        :security_rate_limits,
+        Keyword.put(limits, :queue, queue)
+      )
+
+      [first, second] = free_codes(2)
+      for code <- [first, second], do: TableCodes.remember(code)
+      conn = anon_conn(conn, unique("qlt_user_"))
+
+      {:ok, view, _html} = live(conn, "/play/#{first}")
+      assert has_element?(view, ".seat-mine")
+
+      {:ok, view, _html} = live(conn, "/play/#{second}")
+      refute has_element?(view, ".seat-mine")
+      assert render(view) =~ "Too many private games created from your network"
+      refute PrivateQueueManager.queue_exists?(second)
     end
 
     test "a link to no table is the Play a Friend tab, with the code to correct", %{conn: conn} do
@@ -1804,6 +1866,64 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert %URI{path: path, query: query} = URI.parse(to)
       assert path == "/play/private/#{lobby}"
       assert Website45sV3.Slot.verify_rematch(URI.decode_query(query)["r"], lobby) == :ok
+    end
+
+    test "a player at another friend table takes a seat and leaves that table", %{conn: conn} do
+      {private_id, pid} = start_table(unique("qlt_user_"))
+      mover = unique("qlt_user_")
+      {_other_id, other} = start_table(mover)
+      other_game = GameController.get_game_state(other).game_name
+
+      {:ok, view, html} = conn |> anon_conn(mover) |> live(~p"/play/private/#{private_id}")
+
+      # Their game is still theirs to go back to, and no seat is locked.
+      assert html =~ "You have a game in progress"
+      refute view |> element("#seat-1") |> render() =~ "disabled"
+
+      view |> element("#seat-1") |> render_click()
+      game_name = GameController.get_game_state(pid).game_name
+      assert_redirect(view, "/game/#{game_name}")
+      assert Enum.at(GameController.get_game_state(pid).player_ids, 1) == mover
+      assert ActiveGames.find_game(mover) == game_name
+
+      # A bot has the seat they left, which is open for them to take back.
+      # The table they left had only them: it is over.
+      ref = Process.monitor(other)
+      assert_receive {:DOWN, ^ref, :process, ^other, _reason}, 2_000
+      refute ActiveGames.find_game(mover) == other_game
+    end
+
+    test "opening a friend's lobby from another friend table moves the player", %{conn: conn} do
+      mover = unique("qlt_user_")
+      friend = unique("qlt_user_")
+      {_old_id, old} = start_table(mover)
+      # Someone else at the old table, so it carries on without them.
+      {:ok, _name} = GameController.take_seat(old, 1, {"Friend", friend})
+      code = code_lobby(unique("qlt_user_"))
+
+      {:ok, view, _html} = conn |> anon_conn(mover) |> live("/play/#{code}")
+
+      assert has_element?(view, ".seat-mine")
+      refute render(view) =~ "You have a game in progress"
+      assert [{_name, ^mover}] = PrivateQueueManager.queue_players(code)
+      assert ActiveGames.find_game(mover) == nil
+
+      state = GameController.get_game_state(old)
+      assert MapSet.member?(state.abandoned_players, mover)
+      assert Enum.at(GameController.table(old).seats, 0).open
+    end
+
+    test "a player in a public game is not moved by a friend's link", %{conn: conn} do
+      busy = unique("qlt_user_")
+      {game_name, _pid} = start_active_game(busy)
+      code = code_lobby(unique("qlt_user_"))
+
+      {:ok, view, html} = conn |> anon_conn(busy) |> live("/play/#{code}")
+
+      assert html =~ "You have a game in progress"
+      refute has_element?(view, ".seat-mine")
+      assert PrivateQueueManager.queue_players(code) == []
+      assert ActiveGames.find_game(busy) == game_name
     end
 
     test "a player with a game elsewhere cannot take a seat", %{conn: conn} do

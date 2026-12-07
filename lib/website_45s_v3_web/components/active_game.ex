@@ -11,7 +11,8 @@ defmodule Website45sV3Web.ActiveGame do
   @doc """
   The user's running game as the card draws it, or `nil`. `alone` is true
   when nobody else at the table is a person still in the game, so leaving
-  it ends it.
+  it ends it; `private` when it is a friend table's, where a seat that was
+  left can be taken back.
   """
   def fetch(user_id) do
     with game_name when is_binary(game_name) <- ActiveGames.find_game(user_id),
@@ -37,6 +38,7 @@ defmodule Website45sV3Web.ActiveGame do
       id: game_name,
       players: Enum.map(others, &Map.get(state.player_map, &1, "Anonymous")),
       rematch_id: state.rematch_id,
+      private: state.queue == "private",
       alone: people == []
     }
   end

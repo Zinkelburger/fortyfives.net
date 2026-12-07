@@ -11,8 +11,10 @@ defmodule Website45sV3Web.GameLiveTest do
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.GameEvents
+  alias Website45sV3.Game.GameLog
   alias Website45sV3.Game.GameSupervisor
   alias Website45sV3.Game.PrivateQueueManager
+  alias Website45sV3.Game.TableCodes
   alias Website45sV3.Security.RateLimiter
 
   defp unique(prefix), do: prefix <> Integer.to_string(System.unique_integer([:positive]))
@@ -183,6 +185,25 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ ~s(class="card-button")
       assert html =~ ~s(aria-pressed="false")
       assert html =~ ~s(id="hand-card-#{Card.encode(card)}")
+    end
+
+    test "a friend table's game that is over sends its page to the table's link", %{conn: conn} do
+      game = "GONE" <> Integer.to_string(System.unique_integer([:positive]))
+
+      Website45sV3.Repo.insert!(%GameLog{
+        game_name: game,
+        queue: "private",
+        lobby: "KWPX",
+        player_usernames: ["A", "B", "C", "D"]
+      })
+
+      conn = anon_conn(conn, unique("gone_user_"))
+
+      # Its code is not remembered: the lobby, as for any game that is gone.
+      assert {:error, {:redirect, %{to: "/play"}}} = live(conn, ~p"/game/#{game}")
+
+      TableCodes.remember("KWPX")
+      assert {:error, {:redirect, %{to: "/play/KWPX"}}} = live(conn, ~p"/game/#{game}")
     end
 
     test "a user who is not seated is sent back to the lobby", %{conn: conn} do

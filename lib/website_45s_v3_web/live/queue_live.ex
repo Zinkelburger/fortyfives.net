@@ -9,6 +9,9 @@ defmodule Website45sV3Web.QueueLive do
   Once the lobby's table is playing, the same link shows the table: someone
   who comes late takes an open seat there and plays at once (see
   `GameController.table/1`).
+  A table that has closed opens again from the same link, as an empty lobby
+  (`TableCodes`). Someone seated at one friend table who sits down at
+  another leaves the first; any other game has to be rejoined or abandoned.
   Queue membership is owned by `QueueStarter` / `PrivateQueueManager`. The
   public queue's seats are drawn from the line-up `QueueStarter` broadcasts;
   a private lobby's from its seating.
@@ -31,6 +34,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
   alias Website45sV3.Game.TableCode
+  alias Website45sV3.Game.TableCodes
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3.Turnstile
@@ -232,23 +236,7 @@ defmodule Website45sV3Web.QueueLive do
       do: PrivateQueueManager.reopen_queue(private_id, socket.assigns.user_id)
 
     if PrivateQueueManager.queue_exists?(private_id) do
-      topic = "private_queue:#{private_id}"
-      if connected?(socket), do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, topic)
-
-      socket =
-        socket
-        |> SiteTracking.put_data(%{lobby: PrivateQueueManager.lobby_tag(private_id)})
-        |> assign(
-          private_id: private_id,
-          handoff: handoff,
-          queue: Presence.list(topic),
-          active_game: ActiveGame.fetch(socket.assigns.user_id),
-          lobby_path: TableLink.path(private_id),
-          page_title: @private_title
-        )
-        |> retake_seat()
-
-      {:ok, socket |> assign(queue: Presence.list(topic)) |> read_seating()}
+      {:ok, show_lobby(socket, private_id, handoff)}
     else
       case game_from_lobby(socket.assigns.user_id, private_id) do
         # The table filled while this player was away: their seat is in it.
@@ -261,6 +249,26 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
+  defp show_lobby(socket, private_id, handoff) do
+    topic = "private_queue:#{private_id}"
+    if connected?(socket), do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, topic)
+
+    socket =
+      socket
+      |> SiteTracking.put_data(%{lobby: PrivateQueueManager.lobby_tag(private_id)})
+      |> assign(
+        private_id: private_id,
+        handoff: handoff,
+        queue: Presence.list(topic),
+        active_game: ActiveGame.fetch(socket.assigns.user_id),
+        lobby_path: TableLink.path(private_id),
+        page_title: @private_title
+      )
+      |> retake_seat()
+
+    socket |> assign(queue: Presence.list(topic)) |> read_seating()
+  end
+
   # The lobby lived on the other slot and opens here under the same id,
   # unless the players who got here first already have its table playing.
   defp reopen_lobby?(private_id, handoff, rematch) do
@@ -271,10 +279,36 @@ defmodule Website45sV3Web.QueueLive do
   defp mount_table(socket, private_id, %{} = table),
     do: {:ok, show_table(socket, private_id, table)}
 
-  # No table by that code: the page stays, as the Play a Friend tab with
-  # the code in its field to correct, and says why.
+  # No table by that code right now. A table that closed is remembered by
+  # its code (`TableCodes`) and opens again. Any other code: the page stays,
+  # as the Play a Friend tab with the code in its field to correct, and
+  # says why.
   defp mount_table(socket, private_id, nil) do
-    {:ok, no_table(socket, private_id, missed_code(socket, private_id))}
+    if TableCodes.known?(private_id),
+      do: {:ok, reopen_closed(socket, private_id)},
+      else: {:ok, no_table(socket, private_id, missed_code(socket, private_id))}
+  end
+
+  # A closed table opens again for the first page to come back to it: an
+  # empty lobby under the same code, counted against the network's budget
+  # for new tables. The static render only draws it, so a link preview
+  # opens nothing; on a draining slot a tap on a seat carries the player to
+  # the live one, which opens it.
+  defp reopen_closed(socket, private_id) do
+    %{user_id: user_id, client_ip: client_ip} = socket.assigns
+
+    if connected?(socket) and not Slot.draining?() do
+      with :ok <- RateLimiter.check_private_queue_create(client_ip),
+           :ok <- PrivateQueueManager.reopen_queue(private_id, user_id) do
+        TableCodes.remember(private_id)
+        show_lobby(socket, private_id, nil)
+      else
+        {:error, :rate_limited} -> no_table(socket, private_id, :tables_limited)
+        {:error, reason} -> no_table(socket, private_id, reason)
+      end
+    else
+      show_lobby(socket, private_id, nil)
+    end
   end
 
   defp no_table(socket, private_id, status) do
@@ -297,21 +331,22 @@ defmodule Website45sV3Web.QueueLive do
     )
   end
 
-  # Why a code opened nothing, having counted it against the network's
-  # wrong codes: `:closed` if its table was here in the last day.
+  # A code that opened nothing, counted against the network's wrong codes.
   defp missed_code(socket, private_id) do
-    status = if PrivateQueueManager.issued?(private_id), do: :closed, else: :no_table
     _ = RateLimiter.check_table_code_miss(socket.assigns.client_ip, private_id)
-    status
+    :no_table
   end
 
   defp code_error(:rate_limited, _code), do: "Too many codes tried. Wait 10 minutes."
 
-  defp code_error(status, code) do
+  # A closed table that could not be opened again (`reopen_closed/2`).
+  defp code_error(:tables_limited, _code), do: create_error(:rate_limited)
+  defp code_error(:too_many_lobbies, _code), do: create_error(:too_many_lobbies)
+
+  defp code_error(_status, code) do
     cond do
       not TableCode.valid?(code) and String.length(code) == 36 -> "That table has closed"
       not TableCode.valid?(code) -> "Codes are #{TableCode.size()} letters"
-      status == :closed -> "Table #{code} has closed"
       true -> "No table #{code}"
     end
   end
@@ -331,7 +366,8 @@ defmodule Website45sV3Web.QueueLive do
         |> track_refused("code", :rate_limited)
         |> assign(code_input: code, code_error: code_error(:rate_limited, code))
 
-      PrivateQueueManager.queue_exists?(code) or GameController.table_game(code) != nil ->
+      PrivateQueueManager.queue_exists?(code) or GameController.table_game(code) != nil or
+          TableCodes.known?(code) ->
         push_navigate(socket, to: TableLink.path(code))
 
       true ->
@@ -583,9 +619,37 @@ defmodule Website45sV3Web.QueueLive do
   defp sit_on_arrival(socket) do
     %{private_id: id, table: table, in_queue: in_queue, active_game: game} = socket.assigns
 
-    if is_binary(id) and table == nil and not in_queue and game == nil and not Slot.draining?(),
-      do: join_queue(socket),
-      else: socket
+    if is_binary(id) and table == nil and not in_queue and not blocked?(game) and
+         not Slot.draining?(),
+       do: socket |> leave_friend_table() |> join_queue(),
+       else: socket
+  end
+
+  # A game the player has to rejoin or abandon before sitting anywhere else.
+  # Not a friend table's: its seat can be taken back, so sitting down at
+  # another friend table just leaves it (`leave_friend_table/1`).
+  defp blocked?(nil), do: false
+  defp blocked?(game), do: not Map.get(game, :private, false)
+
+  # A bot takes the seat at the friend table the player is coming from.
+  defp leave_friend_table(%{assigns: %{active_game: %{private: true}}} = socket),
+    do: abandon(socket, "table")
+
+  defp leave_friend_table(socket), do: socket
+
+  # The card can be a game behind: a private table that has started its
+  # next game since has the player in it, or moves on while this leave
+  # waits on it. The table's `rematch_id` finds the seat in its next game
+  # (see `GameController.leave/3`). Any other game the player is in by now
+  # is not the card's and is left alone.
+  defp abandon(%{assigns: %{active_game: %{id: game_id} = game}} = socket, from) do
+    user_id = socket.assigns.user_id
+    GameController.leave(game_id, user_id, game[:rematch_id])
+    SiteTracking.track(socket, "abandon", %{game_name: game_id, data: %{from: from}})
+    # A game that is gone drops its seat records a moment later; an
+    # immediate "Join Queue" click must not be refused meanwhile.
+    ActiveGames.remove_player(user_id, game_id)
+    assign(socket, active_game: nil)
   end
 
   defp brings_bots?(socket) do
@@ -619,16 +683,8 @@ defmodule Website45sV3Web.QueueLive do
   # to run at all: a live navigation to another lobby page kills this process
   # without it. The queue monitors this process for that case (see
   # `QueueHolders`), so this is only the polite path.
-  #
-  # A private seat outlives a lost connection: the lobby sees this process
-  # exit and keeps the seat for a while, so nothing is released here.
-  def terminate(reason, socket) do
-    cond do
-      !socket.assigns[:in_queue] -> :ok
-      socket.assigns[:private_id] && reason == {:shutdown, :closed} -> :ok
-      true -> leave_queue(socket, "disconnect")
-    end
-
+  def terminate(_reason, socket) do
+    if socket.assigns[:in_queue], do: leave_queue(socket, "disconnect")
     :ok
   end
 
@@ -647,7 +703,7 @@ defmodule Website45sV3Web.QueueLive do
     %{user_id: user_id, display_name: display_name, client_ip: client_ip} = socket.assigns
 
     cond do
-      socket.assigns.active_game ->
+      blocked?(socket.assigns.active_game) ->
         {:noreply,
          socket
          |> track_refused("join", :already_in_game)
@@ -663,6 +719,8 @@ defmodule Website45sV3Web.QueueLive do
          )}
 
       true ->
+        socket = leave_friend_table(socket)
+
         with :ok <- NetworkSeats.claim(user_id, client_ip),
              {:ok, game_name} <- take_seat(pid, String.to_integer(seat), {display_name, user_id}) do
           SiteTracking.track(socket, "queue_join", %{data: %{queue: "private", table: true}})
@@ -777,7 +835,7 @@ defmodule Website45sV3Web.QueueLive do
       Slot.draining?() ->
         {:noreply, hand_off(socket)}
 
-      socket.assigns.active_game ->
+      blocked?(socket.assigns.active_game) ->
         {:noreply,
          socket
          |> track_refused("create", :already_in_game)
@@ -815,20 +873,8 @@ defmodule Website45sV3Web.QueueLive do
       nil ->
         {:noreply, socket}
 
-      %{id: game_id} = game ->
-        # The card can be a game behind: a private table that has started
-        # its next game since has the player in it, or moves on while this
-        # leave waits on it. The table's `rematch_id` finds the seat in its
-        # next game (see `GameController.leave/3`). Any other game the
-        # player is in by now is not the card's and is left alone.
-        user_id = socket.assigns.user_id
-        GameController.leave(game_id, user_id, game[:rematch_id])
-        SiteTracking.track(socket, "abandon", %{game_name: game_id, data: %{from: "lobby"}})
-        # A game that is gone drops its seat records a moment later; an
-        # immediate "Join Queue" click must not be refused meanwhile.
-        ActiveGames.remove_player(user_id, game_id)
-
-        {:noreply, assign(socket, active_game: nil)}
+      _game ->
+        {:noreply, abandon(socket, "lobby")}
     end
   end
 
@@ -931,11 +977,12 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   defp create_private_queue(socket) do
-    private_id = PrivateQueueManager.new_code()
+    private_id = TableCodes.fresh()
     %{user_id: user_id, client_ip: client_ip} = socket.assigns
 
     with :ok <- NetworkSeats.claim(user_id, client_ip),
          :ok <- PrivateQueueManager.create_queue(private_id, user_id, client_ip) do
+      TableCodes.remember(private_id)
       create_private_queue_done(socket, private_id)
     else
       {:error, {:network_limit, limit}} ->
@@ -1989,7 +2036,7 @@ defmodule Website45sV3Web.QueueLive do
       />
       <ActiveGame.card :if={@active_game} game={@active_game} />
       <button
-        :if={!@active_game}
+        :if={!blocked?(@active_game)}
         id="create-private-button"
         type="button"
         phx-click="create_private"
@@ -1998,7 +2045,7 @@ defmodule Website45sV3Web.QueueLive do
         Create Private Game
       </button>
       <.code_form
-        :if={!@active_game}
+        :if={!blocked?(@active_game)}
         code_input={@code_input}
         code_error={@code_error}
       />
@@ -2056,7 +2103,7 @@ defmodule Website45sV3Web.QueueLive do
         <.lobby_head title="Private Game" hide_title {name_assigns(assigns)} />
         <p class="queue-subtitle">{if @table.playing, do: "Game in progress", else: "Game over"}</p>
 
-        <.table_seats seating={@seating} user_id={@user_id} locked={@active_game != nil} />
+        <.table_seats seating={@seating} user_id={@user_id} locked={blocked?(@active_game)} />
 
         <ActiveGame.card :if={@active_game} game={@active_game} />
         <p :if={!@active_game && !Enum.member?(@seating, nil)} class="queue-status">

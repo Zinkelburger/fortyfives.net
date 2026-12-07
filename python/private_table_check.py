@@ -16,6 +16,13 @@ backgrounded browser within seconds.
      the game.
   7. A latecomer opens the link of the table, now playing, takes a bot's
      seat and lands in the game at once.
+  8. The latecomer opens the first table's link while seated at the second:
+     the bot's seat there is theirs to take, and taking it moves them.
+  9. The second table's other two make and join a third table from where
+     they sit, with nothing to abandon first. Nobody is left at the second
+     table, so it closes.
+ 10. The second table's link opens it again, empty, under the same code,
+     and its old game's page goes to that link.
 
 Usage: CHROMEDRIVER=... python python/private_table_check.py --url http://localhost:4010
 """
@@ -23,6 +30,7 @@ import argparse
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -173,6 +181,7 @@ def run(url: str, out: Path):
         # Table 2
         creator2, friend2 = player(), player()
         link2 = create_table(creator2, url)
+        made2 = time.monotonic()
         until(creator2, lambda d: present(d, ".seat-mine"), "the second creator's seat")
 
         friend2.get(link2)
@@ -206,6 +215,46 @@ def run(url: str, out: Path):
         tap(late, "#seat-1")
         check("the latecomer plays in the game at once", in_game(late) == game, late.current_url)
         late.save_screenshot(str(out / "7-latecomer.png"))
+
+        # Moving between friend tables.
+        game1 = in_game(creator)
+        late.get(link)
+        connected(late)
+        check("a player seated at another friend table still sees their game",
+              present(late, ".active-game-card"))
+        late.save_screenshot(str(out / "8-other-table.png"))
+        tap(late, ".seat-open:not([disabled])")
+        check("taking a seat at a friend's table moves the player there", in_game(late) == game1, late.current_url)
+
+        # One player makes a table at most every 15 s.
+        time.sleep(max(0, 16 - (time.monotonic() - made2)))
+        link3 = create_table(creator2, url)
+        until(creator2, lambda d: present(d, ".seat-mine"), "the third table's creator's seat")
+        check("a new table is made from a friend table, with nothing to abandon",
+              not present(creator2, ".active-game-card") and seats(creator2) == "1/4", seats(creator2))
+        friend2.get(link3)
+        connected(friend2)
+        until(friend2, lambda d: present(d, ".seat-mine"), "the friend's seat at the third table")
+        check("a friend's link seats a player who was at another friend table",
+              not present(friend2, ".active-game-card") and seats(friend2) == "2/4", seats(friend2))
+        friend2.save_screenshot(str(out / "9-moved.png"))
+
+        # Table 2 has nobody left and has closed: its link opens it again.
+        again = player()
+        again.get(link2)
+        connected(again)
+        until(again, lambda d: present(d, ".seat-mine"), "a seat at the reopened table")
+        code2 = link2.rsplit("/", 1)[-1]
+        check("a closed table's link opens it again, empty, under the same code",
+              seats(again) == "1/4"
+              and again.find_element(By.CSS_SELECTOR, "#share_link .share-link-code").text == code2,
+              seats(again))
+        again.save_screenshot(str(out / "10-reopened.png"))
+
+        creator2.get(f"{url}/game/{game}")
+        until(creator2, lambda d: d.current_url.endswith(f"/play/{code2}"), "the old game's page to go to its table")
+        until(again, lambda d: seats(d) == "2/4", "the returning player's seat")
+        check("the closed table's old game page goes to the table", seats(again) == "2/4", seats(again))
     finally:
         for driver in drivers:
             driver.quit()

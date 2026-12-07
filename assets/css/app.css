@@ -2367,17 +2367,18 @@ input[type='checkbox'], input[type='radio'] {
         padding: 2px 16px 16px;
 }
 
-/* Under a scene once it is begun: the way on, and the way back. */
+/* Under a finished scene: the way on. */
 .play-foot {
         display: flex;
-        flex-wrap: wrap;
         align-items: center;
-        justify-content: space-between;
-        gap: 0 16px;
+        gap: 12px;
         margin-top: 10px;
 }
 
-.play-reset {
+/* Start over ends a row that is there anyway (the why row, the button's
+   row, the way on): what it shares the row with wraps before it does. Its
+   place in the row is kept while there is nothing yet to start over. */
+.learn-page .play-reset {
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -2385,6 +2386,7 @@ input[type='checkbox'], input[type='radio'] {
         min-height: 44px;
         margin-left: auto;
         padding: 0 2px;
+        white-space: nowrap;
         border: 0;
         background: none;
         color: #81cbf8;
@@ -2393,6 +2395,10 @@ input[type='checkbox'], input[type='radio'] {
         text-decoration: underline;
         text-decoration-thickness: 1px;
         text-underline-offset: 3px;
+}
+
+.play-reset:disabled {
+        visibility: hidden;
 }
 
 /* An arrow going back round, before the words. */
@@ -2811,10 +2817,17 @@ input[type='checkbox'], input[type='radio'] {
         margin-top: 8px;
 }
 
-.play-reasons-toggle {
+.play-reasons-row {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 12px;
+}
+
+/* Its words wrap where the row is narrow, the chevron after the last. */
+.play-reasons-toggle {
+        display: block;
+        flex: 0 1 auto;
+        min-width: 0;
         min-height: 44px;
         padding: 0;
         border: 0;
@@ -2827,9 +2840,11 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .play-reasons-toggle svg {
-        flex: none;
+        display: inline-block;
         width: 20px;
         height: 20px;
+        margin-left: 2px;
+        vertical-align: -0.22em;
         fill: none;
         stroke: currentColor;
         stroke-width: 2;
@@ -2942,6 +2957,24 @@ input[type='checkbox'], input[type='radio'] {
         margin-top: 14px;
 }
 
+/* A trick's button with Start over at the row's end: the button is in the
+   middle where there is room, and as near it as Start over allows on a
+   narrow phone. */
+.play-actions:has(> .play-reset) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+        gap: 8px;
+}
+
+.play-actions > .play-reset {
+        grid-column: 3;
+        justify-self: end;
+}
+
+.play-actions:has(> .play-reset) > .play-confirm {
+        grid-column: 2;
+}
+
 .play-confirm {
         min-height: 48px;
         padding: 0 22px;
@@ -2993,8 +3026,10 @@ input[type='checkbox'], input[type='radio'] {
 
 .learn-page a.play-next {
         display: inline-flex;
+        flex: 0 1 auto;
         align-items: center;
         gap: 8px;
+        min-width: 0;
         min-height: 48px;
         color: #81cbf8;
         font-weight: 700;
@@ -3004,6 +3039,7 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 .play-next svg {
+        flex: none;
         width: 20px;
         height: 20px;
         fill: none;

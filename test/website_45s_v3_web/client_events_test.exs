@@ -202,7 +202,7 @@ defmodule Website45sV3Web.ClientEventsTest do
       assert has_element?(view, "#play-bidding-reasons li", "5 of Spades:")
 
       # It stays open through the bid, and nothing is there to start over.
-      refute has_element?(view, "#play-bidding .play-reset")
+      assert has_element?(view, "#play-bidding .play-reasons-row .play-reset[disabled]")
       tap(view, "bidding", "bid", "20")
       assert has_element?(view, "#play-bidding-why[aria-expanded='true']")
 

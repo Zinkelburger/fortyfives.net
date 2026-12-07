@@ -386,16 +386,13 @@ test('an exercise opened by its row is brought into view, moving no more than ne
 
 // An open exercise the server's answer makes taller: its box before and
 // after, its table, and what was tapped (still on the page or not).
-function grown(t, {before, after, table, tapped, foot = 0}) {
+function grown(t, {before, after, table, tapped}) {
   let box = before
   const tableEl = {getBoundingClientRect: () => ({top: table})}
-  // The foot (Start over) is there only after the answer.
-  const footEl = {getBoundingClientRect: () => ({height: foot})}
   const play = {
     id: 'play-discarding', classList: {contains: name => name === 'play-open'},
     getBoundingClientRect: () => ({...box, height: box.bottom - box.top}),
-    querySelector: selector => selector === '.play-table' ? tableEl
-      : selector === '.play-foot' && foot && box === after ? footEl : null,
+    querySelector: selector => selector === '.play-table' ? tableEl : null,
     contains: el => el === tapped,
   }
   const {hook, scrolls, listeners} = fixture(t, {tops: [400, 1200, 3000], targets: {'play-discarding': play}})
@@ -432,12 +429,6 @@ test('what was tapped stays under the bar; if it is gone, the table does', t => 
 test('an exercise that did not grow, or already ends in view, moves nothing', t => {
   assert.deepEqual(grown(t, {before: {top: 100, bottom: 780}, after: {top: 100, bottom: 600}, table: 300}), [])
   assert.deepEqual(grown(t, {before: {top: 100, bottom: 500}, after: {top: 100, bottom: 700}, table: 300}), [])
-  // Only Start over turned up under it.
-  assert.deepEqual(
-    grown(t, {before: {top: 100, bottom: 780}, after: {top: 100, bottom: 834}, table: 300, foot: 54}), [])
-  // With more than that added, the page shows the end, Start over too.
-  assert.deepEqual(
-    grown(t, {before: {top: 100, bottom: 780}, after: {top: 100, bottom: 934}, table: 300, foot: 54}), [150])
   // The table is already at the bar: there is nowhere to go.
   assert.deepEqual(grown(t, {before: {top: -100, bottom: 780}, after: {top: -100, bottom: 900}, table: 60}), [])
 })

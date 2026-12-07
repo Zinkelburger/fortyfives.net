@@ -76,17 +76,33 @@ defmodule Website45sV3Web.PlayAlongComponents do
       </div>
       <div id={"play-#{@scene}-body"} class="play-body" hidden={!@open}>
         <%= if @open do %>
-          <.bidding :if={@scene == :bidding} state={@state} script={@script} why={@why} />
-          <.discarding :if={@scene == :discarding} state={@state} script={@script} why={@why} />
+          <.bidding
+            :if={@scene == :bidding}
+            state={@state}
+            script={@script}
+            why={@why}
+            started={@started}
+          />
+          <.discarding
+            :if={@scene == :discarding}
+            state={@state}
+            script={@script}
+            why={@why}
+            started={@started}
+          />
           <.tricks
             :if={@scene in [:playing, :reneging, :scoring]}
             scene={@scene}
             state={@state}
             script={@script}
+            started={@started}
           />
-          <div :if={@started} class="play-foot">
+          <%!-- Under a finished scene: the way on. Start over never has a
+               line to itself: it ends the why row (bid, keep), the button's
+               row (tricks) or, once a trick scene is done, this one. --%>
+          <div :if={@state.stage == :done} class="play-foot">
             <a
-              :if={@next && @state.stage == :done}
+              :if={@next}
               class="play-next"
               href={"##{@next_section}"}
               phx-click="play_along_next"
@@ -97,13 +113,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
                 <path d="M12 5v14M6 13l6 6 6-6" />
               </svg>
             </a>
-            <button type="button" class="play-reset" {on_tap(@scene, "reset")}>
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <path d="M4 12a8 8 0 1 0 2.34-5.66" />
-                <path d="M4 4v5h5" />
-              </svg>
-              Start over
-            </button>
+            <.reset :if={@scene not in [:bidding, :discarding]} scene={@scene} started />
           </div>
         <% end %>
       </div>
@@ -114,6 +124,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :state, :map, required: true
   attr :script, :map, required: true
   attr :why, :boolean, default: false
+  attr :started, :boolean, default: false
 
   defp bidding(assigns) do
     done = assigns.state.stage == :done
@@ -202,7 +213,12 @@ defmodule Website45sV3Web.PlayAlongComponents do
       <.lead :if={@done} text="You won the bid. Spades are trump, and you pick up the kitty." />
     </.why>
     <%!-- The two cards it names are outlined in the hand. --%>
-    <.reasons scene={:bidding} open={@why} title="Why 20 is a good bid on this hand">
+    <.reasons
+      scene={:bidding}
+      open={@why}
+      started={@started}
+      title="Why 20 is a good bid on this hand"
+    >
       <li>
         <strong>5 of Spades:</strong>
         It is a guaranteed 10 points. It wins a trick, and it is the highest trump.
@@ -220,6 +236,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :state, :map, required: true
   attr :script, :map, required: true
   attr :why, :boolean, default: false
+  attr :started, :boolean, default: false
 
   defp discarding(assigns) do
     stage = assigns.state.stage
@@ -340,6 +357,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
       :if={@stage != :pickup}
       scene={:discarding}
       open={@why}
+      started={@started}
       title="Why keep only these two"
     >
       <li><strong>5 of Spades and Ace of Hearts:</strong> They are your trumps.</li>
@@ -355,6 +373,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :scene, :atom, required: true
   attr :state, :map, required: true
   attr :script, :map, required: true
+  attr :started, :boolean, default: false
 
   defp tricks(assigns) do
     %{scene: scene, state: state, script: script} = assigns
@@ -446,6 +465,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
       >
         {if @state.selected, do: "Play Card", else: "Tap a card"}
       </button>
+      <.reset scene={@scene} started={@started} />
     </div>
     <.why result={@played} hint={@state.hint}>
       <.result
@@ -465,6 +485,7 @@ defmodule Website45sV3Web.PlayAlongComponents do
     </.why>
     <div :if={@state.stage == :played} class="play-actions">
       <button type="button" class="play-confirm" {on_tap(@scene, "next")}>Next trick</button>
+      <.reset scene={@scene} started={@started} />
     </div>
     """
   end
@@ -475,30 +496,62 @@ defmodule Website45sV3Web.PlayAlongComponents do
   # the page moves to show the reasons (RulesNav's updated, rules_nav.mjs).
   attr :scene, :atom, required: true
   attr :open, :boolean, required: true
+  attr :started, :boolean, required: true
   attr :title, :string, required: true
   slot :inner_block, required: true
 
   defp reasons(assigns) do
     ~H"""
     <div class="play-reasons">
-      <button
-        id={"play-#{@scene}-why"}
-        type="button"
-        class="play-reasons-toggle"
-        aria-expanded={to_string(@open)}
-        aria-controls={"play-#{@scene}-reasons"}
-        phx-click="play_along_why"
-        phx-value-scene={@scene}
-      >
-        {@title}
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </button>
+      <div class="play-reasons-row">
+        <.reasons_toggle scene={@scene} open={@open} title={@title} />
+        <.reset scene={@scene} started={@started} />
+      </div>
       <ul id={"play-#{@scene}-reasons"} class="learn-list learn-points" hidden={!@open}>
         {render_slot(@inner_block)}
       </ul>
     </div>
+    """
+  end
+
+  attr :scene, :atom, required: true
+  attr :open, :boolean, required: true
+  attr :title, :string, required: true
+
+  defp reasons_toggle(assigns) do
+    ~H"""
+    <button
+      id={"play-#{@scene}-why"}
+      type="button"
+      class="play-reasons-toggle"
+      aria-expanded={to_string(@open)}
+      aria-controls={"play-#{@scene}-reasons"}
+      phx-click="play_along_why"
+      phx-value-scene={@scene}
+    >
+      {@title}
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </button>
+    """
+  end
+
+  # Start over, at the right end of a row that is there anyway. It has its
+  # place in that row from the start, unseen until there is something to
+  # start over, so the first tap moves nothing in the row.
+  attr :scene, :atom, required: true
+  attr :started, :boolean, required: true
+
+  defp reset(assigns) do
+    ~H"""
+    <button type="button" class="play-reset" disabled={!@started} {on_tap(@scene, "reset")}>
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M4 12a8 8 0 1 0 2.34-5.66" />
+        <path d="M4 4v5h5" />
+      </svg>
+      Start over
+    </button>
     """
   end
 

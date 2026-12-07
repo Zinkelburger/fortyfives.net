@@ -55,15 +55,6 @@ function room(play) {
   }
 }
 
-// How tall an exercise is without its foot (Start over, the way on) and
-// the gap over it.
-function tall(play) {
-  const foot = play.querySelector('.play-foot')
-  const height = play.getBoundingClientRect().height
-  if (!foot) return height
-  return height - foot.getBoundingClientRect().height - (parseFloat(getComputedStyle(foot).marginTop) || 0)
-}
-
 export const RulesNav = {
   mounted() {
     const el = this.el
@@ -176,11 +167,10 @@ export const RulesNav = {
   // under the window, the page moves just far enough to show its end. What
   // was tapped stays under the bar; if the tap took that away, the table
   // does. An exercise that did not grow, or that was only just opened (see
-  // show), moves nothing here. Nor does Start over turning up under it at
-  // the first tap: that alone is not worth moving the keys under a finger.
+  // show), moves nothing here.
   beforeUpdate() {
     const play = this.el.querySelector('.play-open')
-    this.playWas = play ? {id: play.id, height: tall(play)} : null
+    this.playWas = play ? {id: play.id, height: play.getBoundingClientRect().height} : null
   },
 
   updated() {
@@ -188,8 +178,8 @@ export const RulesNav = {
     this.playWas = null
     const play = was && document.getElementById(was.id)
     if (!play?.classList.contains('play-open')) return
-    if (tall(play) <= was.height + 1) return
     const box = play.getBoundingClientRect()
+    if (box.height <= was.height + 1) return
     const {top, bottom} = room(play)
     const kept = this.tapped?.isConnected && play.contains(this.tapped)
       ? this.tapped

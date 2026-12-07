@@ -75,6 +75,47 @@ defmodule Website45sV3Web.PlayAlongTest do
     end
   end
 
+  test "Start over ends a row that is there anyway, never one of its own" do
+    render = fn scene, state ->
+      render_component(&Website45sV3Web.PlayAlongComponents.play_along/1,
+        scene: scene,
+        state: state,
+        open: true
+      )
+      |> LazyHTML.from_fragment()
+    end
+
+    count = fn doc, selector -> doc |> LazyHTML.query(selector) |> Enum.count() end
+    scenes = PlayAlong.new()
+
+    # The bid: the why row, before and after the bid is in; its place is
+    # kept, unseen, until there is something to start over.
+    fresh = render.(:bidding, scenes.bidding)
+    assert count.(fresh, ".play-reasons-row .play-reset[disabled]") == 1
+    assert count.(fresh, ".play-reset") == 1
+    assert count.(fresh, ".play-foot") == 0
+
+    done = render.(:bidding, %{scenes.bidding | stage: :done})
+    assert count.(done, ".play-reasons-row .play-reset:not([disabled])") == 1
+    assert count.(done, ".play-reset") == 1
+    assert count.(done, ".play-foot > *") == 1
+    assert count.(done, ".play-foot > a.play-next") == 1
+
+    # A trick: the button's row, then the way on once the scene is done.
+    turn = render.(:playing, scenes.playing)
+    assert count.(turn, ".play-actions > .play-confirm + .play-reset[disabled]") == 1
+
+    played = render.(:playing, %{scenes.playing | stage: :played})
+    assert count.(played, ".play-actions > .play-confirm + .play-reset:not([disabled])") == 1
+    assert count.(played, ".play-reset") == 1
+    assert count.(played, ".play-foot") == 0
+
+    last = length(PlayAlong.prompts(:playing)) - 1
+    over = render.(:playing, %{scenes.playing | stage: :done, index: last})
+    assert count.(over, ".play-foot > a.play-next + .play-reset:not([disabled])") == 1
+    assert count.(over, ".play-reset") == 1
+  end
+
   test "why is a row under the exercise's button, closed until it is tapped" do
     for {scene, state, title} <- [
           {:bidding, PlayAlong.new().bidding, "Why 20 is a good bid on this hand"},
@@ -240,7 +281,12 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert keys.(before, ".play-middle .play-back") == []
       assert attr.(before, ".play-hand [data-from]", "data-from") == ~w(kitty-0 kitty-1 kitty-2)
       assert attr.(before, ".play-actions button", "phx-value-do") == ["confirm"]
-      assert before |> LazyHTML.query(".play-foot .play-reset") |> Enum.count() == 1
+      # Start over ends the why row; no row of its own.
+      assert before
+             |> LazyHTML.query(".play-reasons-row .play-reset:not([disabled])")
+             |> Enum.count() == 1
+
+      assert before |> LazyHTML.query(".play-foot") |> Enum.count() == 0
 
       assert before |> LazyHTML.query(".play-seat-top [data-deck]") |> Enum.count() == 1
       assert length(keys.(before, ".play-back")) == 15

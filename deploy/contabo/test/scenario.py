@@ -4,10 +4,15 @@
 Round 1, blue -> green: one player sits in a game, one in the public queue
 with a bot, one in a private lobby with a bot, one on the home page. After
 `slots.sh switch` the game must stay on blue and everyone else must be on
-green, still seated where they were. The game ends, blue drains and is
-retired.
+green, still seated where they were. The game is a friend table's: a
+latecomer who opens its link, and one who types its code on green, must
+reach the table on blue, and the latecomer takes a seat in the game there.
+The game ends; its link then opens the table again on green, while blue
+still drains. Blue is retired.
 
-Round 2, green -> blue and straight back (a rollback while blue still runs).
+Round 2 starts with nothing draining: a closed table's link opens it on
+green. Then green -> blue and straight back (a rollback while blue still
+runs).
 
 A watcher requests / ten times a second throughout; any answer but 200 fails.
 """
@@ -145,6 +150,39 @@ class Rehearsal:
         page.click("#add-bot-button")
         eventually(lambda: self.cards(page) >= expect_cards or self.cards(page), f"bot seated ({expect_cards} at the table)", 10)
 
+    def table_link(self, browser, path, slot, text, label):
+        """Opens a friend table's link as a stranger to it, until it is at
+        `path` (no mark left on the address) on `slot` and shows `text`.
+        Returns the page."""
+        found = {}
+
+        def there():
+            page = self.open(browser, path)
+            try:  # the page takes the mark off its address once it connects
+                page.wait_for_url(SITE + path, timeout=3000)
+            except Exception:
+                pass
+            seen = {"url": page.url[len(SITE):], "slot": self.slot(page),
+                    "text": text in page.content()}
+            if seen == {"url": path, "slot": slot, "text": True}:
+                found["page"] = page
+                return True
+            page.context.close()
+            return seen
+
+        eventually(there, f"{label}: the table's link opens at {path} on {slot}", 60)
+        return found.get("page")
+
+    def leave_game(self, page, slot, label):
+        """The seated player leaves their game from the lobby page (plain
+        /play would lead back to the friend table's game)."""
+        page.goto(SITE + "/play?tab=public")
+        self.connected(page)
+        check(self.slot(page) == slot, f"{label}: a seated player's lobby page is served by {slot}")
+        page.click("#abandon-game-button")
+        # No notice confirms it: the page drops its Leave button.
+        eventually(lambda: page.query_selector("#abandon-game-button") is None, f"{label}: game abandoned")
+
     def lands(self, page, slot, path, text=None, cards=None, label=""):
         def there():
             seen = {"reloaded": self.reloaded(page), "url": page.url[len(SITE):]}
@@ -182,6 +220,7 @@ class Rehearsal:
         game.click("#create-private-button")
         game.wait_for_url(TABLE_URL)
         self.connected(game)
+        table_path = game.url[len(SITE):]
         eventually(lambda: LOBBY_SEATED in game.content(), "creator seated on creating the table")
         for n in (2, 3):
             self.add_bot(game, n)
@@ -232,17 +271,47 @@ class Rehearsal:
         out = self.slots("retire", ok_codes=(1,))
         check("game(s)" in out, "retire refuses while blue has a game")
 
-        # The seated player leaves the game from blue's lobby page (plain
-        # /play would lead back to the friend table's game).
-        game.goto(SITE + "/play?tab=public")
-        self.connected(game)
-        check(self.slot(game) == "blue", "seated player's lobby page is served by blue")
-        game.click("#abandon-game-button")
-        # No notice confirms it: the page drops its Leave button.
-        eventually(lambda: game.query_selector("#abandon-game-button") is None, "game abandoned")
+        # The game's table is known to green only by its code. Its link
+        # must reach the table where it is playing, not an empty lobby.
+        late = self.table_link(browser, table_path, "blue", "Game in progress", "latecomer")
+        if late:
+            check(LOBBY_SEATED not in late.content() and late.query_selector("#seat-1") is not None,
+                  "latecomer: not seated yet, a bot's seat is open")
+            late.click("#seat-1")
+            late.wait_for_url("**/game/**", timeout=20000)
+            late.wait_for_selector("#game-container")
+            check(late.url[len(SITE):] == game_path, f"latecomer: seated in the game at {game_path}")
+            check(self.slot(late) == "blue", "latecomer: the game is on blue")
+            late.reload()
+            late.wait_for_selector("#game-container", timeout=20000)
+            check(self.slot(late) == "blue", "latecomer: a reload keeps them at the table on blue")
+
+        # The same by the code, typed on green's Play a Friend tab.
+        typed = self.open(browser, "/play?tab=private")
+        check(self.slot(typed) == "green", "a visitor's Play a Friend tab is on green")
+        typed.fill("#code-input", table_path.rsplit("/", 1)[-1])
+        typed.click("#join-code-button")
+        eventually(lambda: (typed.url[len(SITE):] == table_path and self.slot(typed) == "blue"
+                            and "Game in progress" in typed.content())
+                   or {"url": typed.url, "slot": self.slot(typed)},
+                   "typed code: reaches the table on blue")
+        typed.context.close()
+
+        self.leave_game(game, "blue", "creator")
         game.goto(SITE + "/")
         self.connected(game)
         check(self.slot(game) == "green", "after the game, the player's next page is on green")
+        if late:
+            self.leave_game(late, "blue", "latecomer")
+
+        # Nobody is left at the table: its game is over. Blue still drains
+        # (it is not retired yet), and no longer has the table, so the link
+        # goes to blue and back and opens the table again on green.
+        again = self.table_link(browser, table_path, "green", LOBBY_SEATED,
+                                "the table after its game, blue still draining")
+        if again:
+            check(self.cards(again) == 1, "the reopened table has only the player who opened it")
+            again.context.close()
 
         self.slots("wait", "2")
         self.slots("retire")
@@ -251,11 +320,30 @@ class Rehearsal:
         for name, page in [("queue", queue), ("lobby", lobby)]:
             check(self.slot(page) == "green", f"{name} still on green after blue stopped")
         check(SEATED in queue.content(), "queue: still seated after blue stopped")
-        for page in (game, queue, lobby, home, newcomer):
+        for page in (game, queue, lobby, home, newcomer) + ((late,) if late else ()):
             page.context.close()
 
     def round_two(self, browser):
         print("\n== Round 2: green -> blue, then back to green while blue still runs", flush=True)
+        # Nothing is draining: a closed table's link is sent round by green
+        # and comes straight back to it.
+        table = self.open(browser, "/play?tab=private")
+        table.click("#create-private-button")
+        table.wait_for_url(TABLE_URL)
+        self.connected(table)
+        closed_path = table.url[len(SITE):]
+        eventually(lambda: LOBBY_SEATED in table.content(), "creator seated at a table on green")
+        for n in (2, 3):
+            self.add_bot(table, n)
+        table.click("#add-bot-button")
+        table.wait_for_url("**/game/**", timeout=20000)
+        self.leave_game(table, "green", "that table's creator")
+        table.context.close()
+        again = self.table_link(browser, closed_path, "green", LOBBY_SEATED,
+                                "a closed table, nothing draining")
+        if again:
+            again.context.close()
+
         home = self.open(browser, "/")
         queue = self.open(browser, "/play")
         queue.click("#join-queue-button")

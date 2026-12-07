@@ -355,6 +355,7 @@ defmodule Website45sV3.Game.GameController do
       rematch_id: state.rematch_id,
       tally: state.tally,
       table_open: table_open?(state),
+      seats_open: seats_open?(state),
       table_id: state.table_id,
       next_seats: next_seats(state, player_id),
       auto_playing: auto_playing?(state, player_id),
@@ -744,6 +745,13 @@ defmodule Website45sV3.Game.GameController do
   defp table_open?(state), do: state.queue == "private" and not Slot.draining?()
 
   defp awaiting_next_game?(state), do: state.phase == :final_scoring and table_open?(state)
+
+  # A seat can be taken at a private table for as long as a game is played
+  # at it, on a draining slot too: the table's link still brings a
+  # latecomer there (`Website45sV3Web.SlotRouting`). Not once that game is
+  # over on a draining slot: the table is about to move to the live one.
+  defp seats_open?(state),
+    do: state.queue == "private" and (state.phase != :final_scoring or not Slot.draining?())
 
   # Everyone on the table's page has tapped Next game, and somebody is on
   # it: a table nobody is at starts nothing. A player whose page is gone (a
@@ -1267,7 +1275,7 @@ defmodule Website45sV3.Game.GameController do
   defp open_seat?(state, seat) when seat in 0..3 do
     id = Enum.at(state.player_ids, seat)
 
-    table_open?(state) and not MapSet.member?(state.arriving, id) and
+    seats_open?(state) and not MapSet.member?(state.arriving, id) and
       (seat_bot?(state, id) or abandoned?(state, id) or dropped?(state, id) or
          no_show?(state, id))
   end

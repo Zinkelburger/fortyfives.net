@@ -369,9 +369,14 @@ defmodule Website45sV3Web.QueueLive do
         |> track_refused("code", :rate_limited)
         |> assign(code_input: code, code_error: code_error(:rate_limited, code))
 
-      PrivateQueueManager.queue_exists?(code) or GameController.table_game(code) != nil or
-          TableCodes.known?(code) ->
+      PrivateQueueManager.queue_exists?(code) or GameController.table_game(code) != nil ->
         push_navigate(socket, to: TableLink.path(code))
+
+      # A table that has closed here, or is playing on the slot this one
+      # is replacing: a request finds out which (`SlotRouting`), where this
+      # page's socket would only ever reach this slot.
+      TableCodes.known?(code) ->
+        redirect(socket, to: TableLink.path(code))
 
       true ->
         status = missed_code(socket, code)
@@ -404,7 +409,10 @@ defmodule Website45sV3Web.QueueLive do
       queue: %{},
       active_game: ActiveGame.fetch(socket.assigns.user_id),
       lobby_path: TableLink.path(private_id),
-      page_title: @private_title
+      page_title: @private_title,
+      # On a draining slot the page follows the table's players to their
+      # lobby on the live one once this game is over (`:table_closed`).
+      table_lobby: if(Slot.draining?() and is_pid(table[:pid]), do: table_lobby(table.pid))
     )
     |> put_table(table)
   end
@@ -604,7 +612,8 @@ defmodule Website45sV3Web.QueueLive do
     private = socket.assigns.live_action == :private_game
 
     cond do
-      Map.has_key?(params, "h") or Map.has_key?(params, "r") ->
+      # `b`: the link has been to the other slot and back (`SlotRouting`).
+      Enum.any?(~w(h r b), &Map.has_key?(params, &1)) ->
         socket |> take_handoff() |> push_patch(to: page_path(socket), replace: true)
 
       # The rules page's Play button (`/play?start=bots`). Only a connected
@@ -1103,8 +1112,8 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   # A table that is playing stays on its slot; so does the page watching
-  # it. Its seats are no longer open, and once it closes the page follows
-  # its players to their lobby on the live slot.
+  # it. Its seats stay open while the game is played, and once it closes
+  # the page follows its players to their lobby on the live slot.
   def handle_info(:slot_draining, %{assigns: %{table: %{pid: pid}}} = socket) do
     {:noreply, socket |> assign(table_lobby: table_lobby(pid)) |> refresh_table()}
   end

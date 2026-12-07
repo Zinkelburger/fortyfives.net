@@ -6,9 +6,12 @@ defmodule Website45sV3Web.SlotRoutingTest do
 
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.BotSupervisor
+  alias Website45sV3.Game.GameController
   alias Website45sV3.Game.GameSupervisor
+  alias Website45sV3.Game.Matchmaking
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
+  alias Website45sV3.Game.TableCodes
   alias Website45sV3.Slot
 
   setup do
@@ -46,6 +49,33 @@ defmodule Website45sV3Web.SlotRoutingTest do
 
   # Simulates draining without the broadcast reaching anyone first.
   defp set_draining, do: :persistent_term.put({Slot, :draining}, true)
+
+  # A code no table has, remembered as a table that existed is.
+  defp remembered_code do
+    code = PrivateQueueManager.new_code()
+    TableCodes.remember(code)
+    code
+  end
+
+  # A friend table that is playing: its owner and three bots.
+  defp playing_table(owner) do
+    code = remembered_code()
+    n = System.unique_integer([:positive])
+    players = [{"Owner", owner}] ++ for(seat <- 1..3, do: {"Bot#{seat}", "bot_#{n}_#{seat}"})
+
+    :ok =
+      Matchmaking.start_game(players,
+        rematch_id: Ecto.UUID.generate(),
+        queue: "private",
+        lobby: PrivateQueueManager.lobby_tag(code),
+        table: %{id: code}
+      )
+
+    wait_until(fn -> GameController.table_game(code) != nil end)
+    pid = GameController.table_game(code)
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    {code, pid}
+  end
 
   defp wait_until(fun, tries \\ 100) do
     cond do
@@ -101,6 +131,124 @@ defmodule Website45sV3Web.SlotRoutingTest do
       assert conn.status == 200
       # ...without pinning the browser to it.
       refute Map.has_key?(conn.resp_cookies, "ff_slot")
+    end
+  end
+
+  describe "a friend table's link" do
+    test "the live slot asks the other slot about a table it does not have", %{conn: conn} do
+      code = remembered_code()
+      conn = get(anon_conn(conn, unique("anon_")), "/play/#{code}")
+
+      assert redirected_to(conn, 302) == "/play/#{code}?b=1"
+      assert conn.resp_cookies["ff_slot"].value == "green"
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
+      refute PrivateQueueManager.queue_exists?(code)
+    end
+
+    test "asked a second time, the live slot opens the table", %{conn: conn} do
+      code = remembered_code()
+      user = unique("anon_")
+
+      # The other slot is not draining, or has no such table: the marked
+      # link is back, with whatever cookie it left with.
+      conn =
+        anon_conn(conn, user) |> put_req_cookie("ff_slot", "green") |> get("/play/#{code}?b=1")
+
+      assert conn.status == 200
+      assert conn.resp_cookies["ff_slot"].value == "blue"
+
+      # The page seats its player. (It also drops the mark from its
+      # address, which the deploy rehearsal checks in a browser.)
+      {:ok, view, _html} = live(anon_conn(build_conn(), user), "/play/#{code}?b=1")
+      assert has_element?(view, ".seat-mine")
+    end
+
+    test "the live slot does not ask about a table it has, or a code nobody had",
+         %{conn: conn} do
+      {playing, _pid} = playing_table(unique("anon_"))
+      filling = PrivateQueueManager.new_code()
+      :ok = PrivateQueueManager.create_queue(filling, unique("anon_"))
+      TableCodes.remember(filling)
+      [unknown] = [PrivateQueueManager.new_code()]
+
+      for code <- [playing, filling, unknown] do
+        conn = get(anon_conn(conn, unique("anon_")), "/play/#{code}")
+        assert conn.status == 200
+        assert conn.resp_cookies["ff_slot"].value == "blue"
+      end
+    end
+
+    test "a handoff or a rematch is the live slot's to open", %{conn: conn} do
+      code = remembered_code()
+      r = Slot.rematch_token(code)
+      conn = get(anon_conn(conn, unique("anon_")), "/play/#{code}?" <> URI.encode_query(r: r))
+
+      assert conn.status == 200
+    end
+
+    test "a draining slot keeps a latecomer to a table playing on it", %{conn: conn} do
+      {code, pid} = playing_table(unique("anon_"))
+      late = unique("anon_")
+      set_draining()
+
+      conn =
+        anon_conn(conn, late) |> put_req_cookie("ff_slot", "blue") |> get("/play/#{code}?b=1")
+
+      assert conn.status == 200
+      assert conn.resp_cookies["ff_slot"].value == "blue"
+
+      # A bot's seat is theirs to take.
+      {:ok, view, _html} = live(anon_conn(build_conn(), late), "/play/#{code}?b=1")
+      view |> element("#seat-1") |> render_click()
+      game = GameController.get_game_state(pid).game_name
+      assert_redirect(view, "/game/#{game}")
+      assert ActiveGames.find_game(late) == game
+
+      # Seated, every page of theirs stays on this slot.
+      conn = anon_conn(build_conn(), late) |> put_req_cookie("ff_slot", "blue") |> get(~p"/play")
+      assert conn.resp_cookies["ff_slot"].value == "blue"
+    end
+
+    test "a draining slot sends on a link to a table it does not have", %{conn: conn} do
+      code = remembered_code()
+      set_draining()
+
+      conn =
+        anon_conn(conn, unique("anon_"))
+        |> put_req_cookie("ff_slot", "blue")
+        |> get("/play/#{code}?b=1")
+
+      # The mark goes with it, so the live slot does not ask again.
+      assert redirected_to(conn, 302) == "/play/#{code}?b=1"
+      assert conn.resp_cookies["ff_slot"].max_age == 0
+    end
+
+    test "a draining slot's table that has finished its game is the live slot's",
+         %{conn: conn} do
+      {code, _pid} = playing_table(unique("anon_"))
+      set_draining()
+      r = Slot.rematch_token(code)
+
+      conn =
+        anon_conn(conn, unique("anon_"))
+        |> put_req_cookie("ff_slot", "blue")
+        |> get("/play/#{code}?" <> URI.encode_query(r: r))
+
+      assert redirected_to(conn, 302) =~ "/play/#{code}?r="
+    end
+
+    test "a latecomer's page on a draining slot follows the table when it closes",
+         %{conn: conn} do
+      {code, pid} = playing_table(unique("anon_"))
+      set_draining()
+
+      {:ok, view, _html} = live(anon_conn(conn, unique("anon_")), "/play/#{code}")
+      assert has_element?(view, "#seat-1")
+
+      lobby = GameController.get_game_state(pid).rematch_id
+      send(pid, :terminate_game)
+      assert_push_event(view, "ff-reload", %{to: to})
+      assert URI.parse(to).path == "/play/private/#{lobby}"
     end
   end
 

@@ -9,6 +9,20 @@ defmodule Website45sV3Web.SlotRouting do
   seated in one of its games; anyone else gets the cookie cleared and is
   sent back to the same URL, which nginx then hands to the live slot.
 
+  A friend table's link (`/play/KWPX`) is the one address a stranger to a
+  game can arrive at while that game plays on the draining slot: a
+  latecomer the group sent the link to. The live slot has never heard of
+  the table, only of its code (`TableCodes`, in the database both slots
+  share), and would open an empty lobby under it. So the live slot asks
+  first, through the browser: it names the other slot in the cookie and
+  sends the request round again, marked `?b=1`. nginx follows the cookie
+  only to a slot that is draining. That slot keeps the request if the
+  table is playing there, and the latecomer takes a seat in the game;
+  otherwise it sends it on as it does any visitor's, the mark still on, and
+  the live slot, asked a second time, opens the lobby. With nothing
+  draining the marked request comes straight back here. One extra redirect
+  for a link to a closed table, and no slot has to know of the other.
+
   As an `on_mount` hook it reloads a LiveView when its slot starts to
   drain, unless the player is seated in a game there. `QueueLive` handles
   the message itself, so the reload can carry the player's seat in the
@@ -16,9 +30,16 @@ defmodule Website45sV3Web.SlotRouting do
   """
   import Plug.Conn
 
+  alias Website45sV3.Game.GameController
+  alias Website45sV3.Game.PrivateQueueManager
+  alias Website45sV3.Game.TableCode
+  alias Website45sV3.Game.TableCodes
   alias Website45sV3.Slot
 
   @cookie "ff_slot"
+  # Marks a table's link the other slot has been asked about.
+  @asked "b"
+  @slots ~w(blue green)
   @cookie_options [
     max_age: 24 * 60 * 60,
     http_only: true,
@@ -31,13 +52,20 @@ defmodule Website45sV3Web.SlotRouting do
   def call(conn, _opts) do
     case Slot.name() do
       nil -> conn
-      slot -> route(fetch_cookies(conn), slot)
+      slot -> route(conn |> fetch_cookies() |> fetch_query_params(), slot)
     end
   end
 
   defp route(conn, slot) do
+    code = table_code(conn)
+
     cond do
-      not Slot.draining?() or Slot.seated_here?(get_session(conn, :user_id)) ->
+      not Slot.draining?() ->
+        if ask_other?(conn, code),
+          do: ask_other(conn, slot),
+          else: put_resp_cookie(conn, @cookie, slot, @cookie_options)
+
+      Slot.seated_here?(get_session(conn, :user_id)) or playing_here?(code) ->
         put_resp_cookie(conn, @cookie, slot, @cookie_options)
 
       # Sent here because of the cookie: clear it and go again.
@@ -59,6 +87,42 @@ defmodule Website45sV3Web.SlotRouting do
 
   defp current_path(%{query_string: ""} = conn), do: conn.request_path
   defp current_path(conn), do: conn.request_path <> "?" <> conn.query_string
+
+  # The code in a friend table's link. Not with a handoff or a rematch
+  # token: those open the table's lobby on the live slot.
+  defp table_code(%{method: "GET", path_info: ["play", code], query_params: params}) do
+    if TableCode.valid?(code) and not Map.has_key?(params, "h") and not Map.has_key?(params, "r"),
+      do: code
+  end
+
+  defp table_code(_conn), do: nil
+
+  # A table that is not here, lobby or game, but whose code is remembered:
+  # closed, or playing on the slot this one is replacing.
+  defp ask_other?(_conn, nil), do: false
+
+  defp ask_other?(conn, code) do
+    not Map.has_key?(conn.query_params, @asked) and not here?(code) and TableCodes.known?(code)
+  end
+
+  defp here?(code) do
+    PrivateQueueManager.queue_exists?(code) or GameController.table_game(code) != nil or
+      GameController.table_moving?(code)
+  end
+
+  defp playing_here?(nil), do: false
+  defp playing_here?(code), do: GameController.table_game(code) != nil
+
+  defp ask_other(conn, slot) do
+    [other] = @slots -- [slot]
+    query = URI.encode_query(Map.put(conn.query_params, @asked, "1"))
+
+    conn
+    |> put_resp_cookie(@cookie, other, @cookie_options)
+    |> put_resp_header("cache-control", "no-store")
+    |> Phoenix.Controller.redirect(to: conn.request_path <> "?" <> query)
+    |> halt()
+  end
 
   @doc false
   def on_mount(:default, _params, session, socket) do

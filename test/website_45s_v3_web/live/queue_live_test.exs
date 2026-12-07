@@ -1210,7 +1210,9 @@ defmodule Website45sV3Web.QueueLiveTest do
       TableCodes.remember(code)
       {:ok, view, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play?tab=private")
 
-      assert {:error, {:live_redirect, %{to: to}}} =
+      # A request, not this page's socket: the table can be playing on a
+      # slot this one is replacing (`SlotRouting`).
+      assert {:error, {:redirect, %{to: to}}} =
                view |> form("#code-form", code: code) |> render_submit()
 
       assert to == "/play/#{code}"
@@ -1947,7 +1949,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       refute PrivateQueueManager.queue_exists?(private_id)
     end
 
-    test "a slot draining under the table shows no seat to take and follows its players",
+    test "a slot draining under the table keeps its seats open while it plays, and its page follows its players",
          %{conn: conn} do
       owner = unique("qlt_user_")
       {private_id, pid} = start_table(owner)
@@ -1962,7 +1964,14 @@ defmodule Website45sV3Web.QueueLiveTest do
       send(pid, :slot_draining)
       send(view.pid, :slot_draining)
 
-      wait_until(fn -> not has_element?(view, "#seat-2") end)
+      # A latecomer the table's link brought here can still sit down
+      # (`SlotRouting`); once the game is over the table is the live slot's.
+      render(view)
+      assert has_element?(view, "#seat-2")
+      assert Enum.at(GameController.table(pid).seats, 2).open
+      finish(pid)
+      refute Enum.at(GameController.table(pid).seats, 2).open
+      :sys.replace_state(pid, &%{&1 | phase: :playing})
 
       # The table closes: on to the lobby its players go back to, on the
       # live slot.

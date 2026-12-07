@@ -133,6 +133,19 @@ How it works:
   on the old slot, which tells every open page there to reload, except a
   seated player's. Lobby and queue pages reload with a signed handoff that
   seats the player again on the new slot.
+- A friend table that is playing on the old slot still takes latecomers
+  there. The new slot knows such a table only by its code (`table_codes`, in
+  the shared database), so for a link to a table it does not have
+  (`/play/KWPX`) it sets the cookie to the other slot and redirects to the
+  same address with `?b=1`. nginx follows the cookie only to a draining
+  slot. That slot serves the page if the table is playing there, and the
+  latecomer takes a seat in the game; if not it clears the cookie and
+  redirects, as for any visitor, and the new slot, seeing `b=1`, opens the
+  table as an empty lobby. With nothing draining the marked request comes
+  straight back to the live slot. No nginx change was needed for this. The
+  old slot has to run a version that keeps such a request (since the
+  release after v2.0.1.53); an older one sends it on, and the link opens an
+  empty lobby as it did before.
 - Both slots use the same SQLite database and `.env`. Responses carry
   `x-ff-slot: blue|green`.
 

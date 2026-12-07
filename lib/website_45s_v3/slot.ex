@@ -14,6 +14,10 @@ defmodule Website45sV3.Slot do
       the public queue or a private lobby carry a signed handoff
       (`handoff_token/1`) that seats them, and the bots they added, again
       on the new slot;
+    * a friend table playing on the old slot still takes latecomers there:
+      the new slot sends its link round by the old one
+      (`Website45sV3Web.SlotRouting`), and its seats stay open until its
+      game is over;
     * once the old slot has no games left, the deploy stops it.
 
   Both slots share the SQLite database and `SECRET_KEY_BASE`, so sessions

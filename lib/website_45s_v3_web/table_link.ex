@@ -22,6 +22,6 @@ defmodule Website45sV3Web.TableLink do
   a player sees it, while the table takes newcomers; nil at any other game.
   The Scores title and Help show it, to be read out.
   """
-  def code(%{table_open: true, table_id: id}), do: if(TableCode.valid?(id), do: id)
+  def code(%{seats_open: true, table_id: id}), do: if(TableCode.valid?(id), do: id)
   def code(_game_state), do: nil
 end

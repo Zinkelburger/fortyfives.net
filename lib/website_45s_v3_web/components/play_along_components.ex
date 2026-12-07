@@ -518,7 +518,12 @@ defmodule Website45sV3Web.PlayAlongComponents do
   attr :open, :boolean, required: true
   attr :title, :string, required: true
 
+  # The chevron is tied to the title's last word, so a narrow row never
+  # leaves it on a line by itself.
   defp reasons_toggle(assigns) do
+    {last, head} = assigns.title |> String.split() |> List.pop_at(-1)
+    assigns = assign(assigns, head: Enum.map(head, &(&1 <> " ")), last: last)
+
     ~H"""
     <button
       id={"play-#{@scene}-why"}
@@ -528,12 +533,8 @@ defmodule Website45sV3Web.PlayAlongComponents do
       aria-controls={"play-#{@scene}-reasons"}
       phx-click="play_along_why"
       phx-value-scene={@scene}
-    >
-      {@title}
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="m6 9 6 6 6-6" />
-      </svg>
-    </button>
+      phx-no-format
+    >{@head}<span class="play-reasons-end">{@last}<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6" /></svg></span></button>
     """
   end
 

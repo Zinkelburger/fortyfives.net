@@ -2655,9 +2655,10 @@ input[type='checkbox'], input[type='radio'] {
         pointer-events: none;
 }
 
-/* Until the deal is done, the note and the way on wait. */
+/* Until the deal is done, the note, the way on and Start over wait. */
 .play[data-dealing] .play-why,
-.play[data-dealing] .play-foot {
+.play[data-dealing] .play-foot,
+.play[data-dealing] .play-reset {
         visibility: hidden;
         opacity: 0;
 }
@@ -2837,6 +2838,10 @@ input[type='checkbox'], input[type='radio'] {
         font-weight: 700;
         text-align: left;
         cursor: pointer;
+}
+
+.play-reasons-end {
+        white-space: nowrap;
 }
 
 .play-reasons-toggle svg {

@@ -755,10 +755,12 @@ defmodule Website45sV3.Game.GameController do
     here != [] and Enum.all?(here, &MapSet.member?(state.ready, &1))
   end
 
-  # The last player the others were waiting for has gone from the table.
-  defp after_departures(state, []), do: {:noreply, state}
+  # Who is at the table has changed: the last player the others were
+  # waiting for has gone, or someone who tapped before going is back at a
+  # table the rest have left.
+  defp after_presence_change(state, []), do: {:noreply, state}
 
-  defp after_departures(state, _left_players) do
+  defp after_presence_change(state, _changed_players) do
     if awaiting_next_game?(state) and everyone_ready?(state),
       do: start_next_game(state),
       else: {:noreply, state}
@@ -1752,7 +1754,7 @@ defmodule Website45sV3.Game.GameController do
     # once it is back (`open_seat?/2`).
     if joined_players != [] or left_players != [], do: announce_table(new_state)
 
-    after_departures(new_state, left_players)
+    after_presence_change(new_state, left_players ++ joined_players)
   end
 
   # A player permanently gives up their seat: their session is freed for new

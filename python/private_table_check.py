@@ -23,6 +23,9 @@ backgrounded browser within seconds.
      table, so it closes.
  10. The second table's link opens it again, empty, under the same code,
      and its old game's page goes to that link.
+ 11. A player has a tab at one friend table that the phone has put to
+     sleep, and plays at another table from a second tab. The first tab
+     wakes: the player stays in their game, and that tab shows its card.
 
 Usage: CHROMEDRIVER=... python python/private_table_check.py --url http://localhost:4010
 """
@@ -279,6 +282,26 @@ def run(url: str, out: Path):
         until(creator2, lambda d: d.current_url.endswith(f"/play/{code2}"), "the old game's page to go to its table")
         until(again, lambda d: seats(d) == "2/4", "the returning player's seat")
         check("the closed table's old game page goes to the table", seats(again) == "2/4", seats(again))
+
+        # A sleeping tab at one table, a game at another in a second tab.
+        old_tab = again.current_window_handle
+        switch_apps(again)
+        again.switch_to.new_window("tab")
+        again.get(link3)
+        connected(again)
+        until(again, lambda d: present(d, ".seat-mine"), "a seat at the third table")
+        tap(again, "#add-bot-button")
+        tap(again, "#add-bot-button")
+        game3 = in_game(again)
+        game_tab = again.current_window_handle
+        again.switch_to.window(old_tab)
+        come_back(again)
+        until(again, lambda d: present(d, ".active-game-card"), "the game's card on the old tab")
+        check("the tab that woke shows the game's card and seats nobody", not present(again, ".seat-mine"))
+        again.save_screenshot(str(out / "11-old-tab.png"))
+        again.switch_to.window(game_tab)
+        again.get(f"{url}/play")
+        check("a tab that wakes takes nobody out of their game", in_game(again) == game3, again.current_url)
     finally:
         for driver in drivers:
             driver.quit()

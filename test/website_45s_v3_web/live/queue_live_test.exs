@@ -2019,6 +2019,19 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert Enum.at(GameController.table(old).seats, 0).open
     end
 
+    test "a code typed while seated at a friend table goes to that table", %{conn: conn} do
+      mover = unique("qlt_user_")
+      start_table(mover)
+      code = code_lobby(unique("qlt_user_"))
+
+      {:ok, view, _html} = conn |> anon_conn(mover) |> live(~p"/play?tab=private")
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               view |> form("#code-form", code: code) |> render_submit()
+
+      assert to == "/play/#{code}"
+    end
+
     test "a player in a public game is not moved by a friend's link", %{conn: conn} do
       busy = unique("qlt_user_")
       {game_name, _pid} = start_active_game(busy)

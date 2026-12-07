@@ -85,6 +85,7 @@ defmodule Website45sV3Web.QueueLive do
         editing_name: false,
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
+        returning: returning?(socket),
         players: [],
         queue_seats: [nil, nil, nil, nil],
         queue_version: 0,
@@ -645,12 +646,28 @@ defmodule Website45sV3Web.QueueLive do
   # another page gives the seat up. Only a lobby still filling seats them
   # this way; a table that is playing shows its open seats to choose from.
   defp sit_on_arrival(socket) do
-    %{private_id: id, table: table, in_queue: in_queue, active_game: game} = socket.assigns
+    %{private_id: id, table: table, in_queue: in_queue} = socket.assigns
 
-    if is_binary(id) and table == nil and not in_queue and not blocked?(game) and
+    if is_binary(id) and table == nil and not in_queue and free_to_sit?(socket) and
          not Slot.draining?(),
        do: socket |> leave_friend_table() |> join_queue(),
        else: socket
+  end
+
+  # No game holds the player back: they have none, or a friend table's,
+  # which a page they just opened moves them from. A page that only
+  # reconnected (another table's old tab, back with the network) takes
+  # nobody out of their game: it shows the game's card.
+  defp free_to_sit?(%{assigns: %{active_game: nil}}), do: true
+
+  defp free_to_sit?(%{assigns: %{active_game: game, returning: returning}}),
+    do: not blocked?(game) and not returning
+
+  # A page whose connection dropped and came back, rather than one the
+  # player opened (the test client always joins for the first time).
+  defp returning?(socket) do
+    connected?(socket) and
+      SiteTracking.arrival(get_connect_params(socket) || %{})[:nav] == "reconnect"
   end
 
   # A game the player has to rejoin or abandon before sitting anywhere else.
@@ -838,7 +855,7 @@ defmodule Website45sV3Web.QueueLive do
     do: {:noreply, assign(socket, editing_name: false, name_error: nil)}
 
   def handle_event("join_code", %{"code" => input}, socket) when is_binary(input) do
-    if socket.assigns.active_game,
+    if blocked?(socket.assigns.active_game),
       do:
         {:noreply,
          socket

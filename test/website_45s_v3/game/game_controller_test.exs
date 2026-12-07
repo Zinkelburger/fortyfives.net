@@ -1610,6 +1610,28 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert next.phase == :bidding
     end
 
+    test "a player who tapped and comes back to a table the rest have left gets the next game" do
+      [{_, first}, {_, second} | _] = players = unique_players()
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{first}")
+      {pid, _rematch_id} = start_private_table(players)
+      finish_game(pid, %{team1: 1, team2: 0})
+      join_presence(pid, [first, second])
+
+      send(pid, {:next_game, first})
+      leave_presence(pid, [first])
+      assert leave_presence(pid, [second]).phase == :final_scoring
+      refute_received {:redirect, _}
+
+      # Nobody at the table has yet to tap: a bot plays for the others.
+      game = GameController.get_game_state(pid).game_name
+      Website45sV3Web.Presence.track(self(), game, first, %{})
+      send(pid, %Phoenix.Socket.Broadcast{event: "presence_diff"})
+      {_name, next} = next_game_of(first)
+      assert next.phase == :bidding
+      assert MapSet.member?(next.auto_play_players, second)
+      refute MapSet.member?(next.auto_play_players, first)
+    end
+
     test "only a player seated at a finished private table starts the next game" do
       [{_, first}, _, _, {_, quitter}] = players = unique_players()
       {pid, _rematch_id} = start_private_table(players)

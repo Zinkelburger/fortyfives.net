@@ -9,6 +9,7 @@ page is still blue's taps an open seat in the queue and is seated in it on
 green. The game is a friend table's: a
 latecomer who opens its link, and one who types its code on green, must
 reach the table on blue, and the latecomer takes a seat in the game there.
+So must a page watching that table whose connection comes back on green.
 The game ends; its link then opens the table again on green, while blue
 still drains. Blue is retired.
 
@@ -87,6 +88,26 @@ class Rehearsal:
              "--connect-to", f"fortyfives.net:443:127.0.0.1:{self.port}", *extra, SITE + path],
             text=True, stdout=subprocess.PIPE)
         return p.stdout
+
+    def drop_lobby_sockets(self, slot):
+        """Cuts the connection of every lobby page on `slot`, as a network
+        does: no close frame, so the page connects again by itself. (A close
+        from the page's side is a clean one, and LiveView then loads the
+        page again.) Returns how many were cut."""
+        code = """
+        cut =
+          for pid <- Process.list(),
+              {:dictionary, dict} <- [Process.info(pid, :dictionary)],
+              dict[:"$initial_call"] == {Website45sV3Web.QueueLive, :mount, 3},
+              %{socket: %{transport_pid: transport}} <- [:sys.get_state(pid, 2000)] do
+            Process.exit(transport, :kill)
+          end
+        IO.write(length(cut))
+        """
+        p = subprocess.run(os.environ["COMPOSE"].split() +
+                           ["exec", "-T", f"web-{slot}", "bin/website_45s_v3", "rpc", code],
+                           cwd=self.dir, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return p.stdout.strip()
 
     def slot_by_header(self, slot):
         """X-FF-Slot is followed only from the host (inside nginx), as
@@ -295,6 +316,25 @@ class Rehearsal:
             late.reload()
             late.wait_for_selector("#game-container", timeout=20000)
             check(self.slot(late) == "blue", "latecomer: a reload keeps them at the table on blue")
+
+        # Someone watching the table without a seat opens another page of
+        # the site, and the cookie that kept them on blue is gone. Their
+        # table page's connection then drops and comes back on green, which
+        # has no such table: the page must load the link again and find the
+        # table on blue, not open an empty one under its code on green.
+        watch = self.table_link(browser, table_path, "blue", "Game in progress", "watcher")
+        if watch:
+            other = watch.context.new_page()
+            other.goto(SITE + "/")
+            self.connected(other)
+            check(self.slot(other) == "green", "watcher: another page of theirs is on green")
+            self.mark(watch)
+            cut = self.drop_lobby_sockets("blue")
+            check(cut == "1", f"watcher: their connection to blue is cut ({cut} cut)")
+            self.lands(watch, "blue", table_path, "Game in progress",
+                       label="watcher, connection back")
+            check(LOBBY_SEATED not in watch.content(), "watcher: not seated at an empty table")
+            watch.context.close()
 
         # The same by the code, typed on green's Play a Friend tab.
         typed = self.open(browser, "/play?tab=private")

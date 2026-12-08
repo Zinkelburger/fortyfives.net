@@ -286,10 +286,30 @@ defmodule Website45sV3Web.QueueLive do
   # its code (`TableCodes`) and opens again. Any other code: the page stays,
   # as the Play a Friend tab with the code in its field to correct, and
   # says why.
+  #
+  # A remembered table that is not here may be playing on the slot this one
+  # is replacing. Only a request for the link finds that out (`SlotRouting`),
+  # so a page that got here by its socket alone (a connection that came
+  # back, a live navigation) is sent to ask: it loads the link again.
   defp mount_table(socket, private_id, nil) do
-    if TableCodes.known?(private_id),
-      do: {:ok, reopen_closed(socket, private_id)},
-      else: {:ok, no_table(socket, private_id, missed_code(socket, private_id))}
+    cond do
+      not TableCodes.known?(private_id) ->
+        {:ok, no_table(socket, private_id, missed_code(socket, private_id))}
+
+      by_socket_alone?(socket) ->
+        {:ok, redirect(socket, to: TableLink.path(private_id))}
+
+      true ->
+        {:ok, reopen_closed(socket, private_id)}
+    end
+  end
+
+  # No request for this address came before this mount: the page's
+  # connection dropped and came back, or it was reached by a live
+  # navigation. A page load, and anything that does not say, is a request.
+  defp by_socket_alone?(socket) do
+    connected?(socket) and
+      SiteTracking.arrival(get_connect_params(socket) || %{})[:nav] in ~w(reconnect link back forward)
   end
 
   # A closed table opens again for the first page to come back to it: an

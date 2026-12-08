@@ -1235,6 +1235,22 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert length(PrivateQueueManager.queue_players(code)) == 2
     end
 
+    test "a closed table reached by the socket alone loads its link again", %{conn: conn} do
+      [code] = free_codes(1)
+      TableCodes.remember(code)
+      conn = anon_conn(conn, unique("qlt_user_"))
+
+      # A live navigation: no request has asked the other slot about the
+      # table, which may be playing there (`SlotRouting`).
+      assert {:error, {:redirect, %{to: to}}} =
+               conn
+               |> put_connect_params(%{"_live_referer" => "https://fortyfives.net/play"})
+               |> live("/play/#{code}")
+
+      assert to == "/play/#{code}"
+      refute PrivateQueueManager.queue_exists?(code)
+    end
+
     test "a closed table's code typed on the tab goes to its table", %{conn: conn} do
       [code] = free_codes(1)
       TableCodes.remember(code)

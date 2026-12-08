@@ -2048,6 +2048,57 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert ActiveGames.find_game(player) == other_name
     end
 
+    defp start_solo_table do
+      n = System.unique_integer([:positive])
+      human = "solo_#{n}"
+      bots = for seat <- 1..3, do: {"Bot#{seat}", "bot_#{n}_#{seat}"}
+      pid = start_test_game([{"Me", human} | bots])
+      table_id = Ecto.UUID.generate()
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{id: table_id}})
+      game = GameController.get_game_state(pid).game_name
+      Process.unlink(pid)
+      {pid, game, human}
+    end
+
+    test "the last player leaving for another table can take the seat back" do
+      override_timings(move_grace: 100)
+      {pid, game, human} = start_solo_table()
+      ref = Process.monitor(pid)
+
+      assert :ok = GameController.leave(game, human, nil, moving: true)
+      assert MapSet.member?(GameController.get_game_state(pid).abandoned_players, human)
+      assert ActiveGames.find_game(human) == nil
+
+      # The table they went to refused them.
+      assert {:ok, ^game} = GameController.take_seat(pid, 1, {"Me", human})
+      state = GameController.get_game_state(pid)
+      assert Enum.at(state.player_ids, 0) == human
+      refute MapSet.member?(state.abandoned_players, human)
+      assert state.moving == %{}
+      assert ActiveGames.find_game(human) == game
+
+      # The wait running out ends nothing now.
+      refute_receive {:DOWN, ^ref, _, _, _}, 250
+    end
+
+    test "a game its last player left for another table ends when they do not come back" do
+      override_timings(move_grace: 100)
+      {pid, game, human} = start_solo_table()
+      ref = Process.monitor(pid)
+
+      assert :ok = GameController.leave(game, human, nil, moving: true)
+      assert Process.alive?(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 1_000
+    end
+
+    test "the last player leaving for good ends the game at once" do
+      {pid, game, human} = start_solo_table()
+      ref = Process.monitor(pid)
+
+      assert :ok = GameController.leave(game, human)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 1_000
+    end
+
     test "a seat whose player never came opens once they have had their time" do
       {pid, _table_id, [{_, first} | _]} = start_linked_table()
       join_presence(pid, [first])
@@ -2433,7 +2484,7 @@ defmodule Website45sV3.Game.GameControllerTest do
   # Whether `player_id`'s leave/3 call waits in the game's mailbox.
   defp leave_queued?(pid, player_id) do
     {:messages, messages} = Process.info(pid, :messages)
-    Enum.any?(messages, &match?({:"$gen_call", _from, {:leave, ^player_id, _}}, &1))
+    Enum.any?(messages, &match?({:"$gen_call", _from, {:leave, ^player_id, _, _}}, &1))
   end
 
   defp override_timings(overrides) do

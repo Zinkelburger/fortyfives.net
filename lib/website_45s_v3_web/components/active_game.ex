@@ -36,9 +36,13 @@ defmodule Website45sV3Web.ActiveGame do
   it. The table's `rematch_id` finds the seat in its next game (see
   `GameController.leave/3`). Any other game the player is in by now is not
   the card's and is left alone.
+
+  `moving: true` when they leave to sit down at another table: a game they
+  were the last person at waits a moment for them, in case that table
+  refuses them (`GameController.leave/4`).
   """
-  def abandon(user_id, %{id: game_id} = game) do
-    GameController.leave(game_id, user_id, game[:rematch_id])
+  def abandon(user_id, %{id: game_id} = game, opts \\ []) do
+    GameController.leave(game_id, user_id, game[:rematch_id], opts)
     # A game that is gone drops its seat records a moment later; an
     # immediate "Join Queue" click must not be refused meanwhile.
     ActiveGames.remove_player(user_id, game_id)

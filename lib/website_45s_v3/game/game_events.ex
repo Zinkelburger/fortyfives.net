@@ -86,8 +86,9 @@ defmodule Website45sV3.Game.GameEvents do
       "queue" => queue(state),
       "lobby" => Map.get(state, :lobby),
       # The lobby offered for another game; the next game's "lobby" when
-      # they take it, which chains a private table's games together.
-      "rematch_lobby" => lobby_tag(Map.get(state, :rematch_id)),
+      # they take it, which chains a private table's games together. It is
+      # the table's own lobby when the table has a link.
+      "rematch_lobby" => lobby_tag(Map.get(state, :table_id) || Map.get(state, :rematch_id)),
       "ended" => ended(state, reason),
       "winner" => winner,
       "events" => events

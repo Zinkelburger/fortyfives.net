@@ -123,6 +123,7 @@ defmodule Website45sV3.Game.State do
           partners_changed:
             %{by: player_id(), name: String.t(), at: integer(), n: pos_integer()} | nil,
           arriving: MapSet.t(player_id()),
+          moving: %{player_id() => reference()},
           queue: String.t(),
           lobby: String.t() | nil,
           # The event log.
@@ -182,6 +183,7 @@ defmodule Website45sV3.Game.State do
     :watching,
     :partners_changed,
     :arriving,
+    :moving,
     :queue,
     :lobby,
     :events,

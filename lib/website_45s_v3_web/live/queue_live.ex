@@ -561,7 +561,7 @@ defmodule Website45sV3Web.QueueLive do
 
   # The active tab lives in the URL (`/play?tab=private`) so it can be linked
   # to and survives a reload. Unknown values fall back to the public queue.
-  def handle_params(params, _uri, socket) do
+  def handle_params(params, uri, socket) do
     arriving = socket.assigns.arriving
     socket = assign(socket, tab: tab_from_params(params), arriving: false)
 
@@ -575,7 +575,7 @@ defmodule Website45sV3Web.QueueLive do
 
       nil ->
         if connected?(socket),
-          do: {:noreply, act_on_params(params, socket)},
+          do: {:noreply, act_on_params(params, uri, socket)},
           else: {:noreply, socket}
     end
   end
@@ -608,13 +608,13 @@ defmodule Website45sV3Web.QueueLive do
 
   # What a connected page's address asks it to do once; the address then
   # loses the param, so going back does not do it again.
-  defp act_on_params(params, socket) do
+  defp act_on_params(params, uri, socket) do
     private = socket.assigns.live_action == :private_game
 
     cond do
       # `b`: the link has been to the other slot and back (`SlotRouting`).
       Enum.any?(~w(h r b), &Map.has_key?(params, &1)) ->
-        socket |> take_handoff() |> push_patch(to: page_path(socket), replace: true)
+        socket |> take_handoff() |> push_patch(to: page_path(socket, uri), replace: true)
 
       # The rules page's Play button (`/play?start=bots`). Only a connected
       # page starts the game, so a link preview or a prefetch never does.
@@ -690,8 +690,10 @@ defmodule Website45sV3Web.QueueLive do
   defp blocked?(game), do: not Map.get(game, :private, false)
 
   # A bot takes the seat at the friend table the player is coming from.
+  # The table waits a moment before ending for want of players: the one
+  # they are going to may refuse them (`back_to_table/2`).
   defp leave_friend_table(%{assigns: %{active_game: %{private: true}}} = socket),
-    do: abandon(socket, "table")
+    do: abandon(socket, "table", moving: true)
 
   defp leave_friend_table(socket), do: socket
 
@@ -710,8 +712,9 @@ defmodule Website45sV3Web.QueueLive do
   # A move gives up the seat at the table it starts from before the new
   # table has taken the player (it will not seat anyone who is in a game).
   # When the new table refuses them, they get the seat they left back: a
-  # bot has it and it is open, to anyone, so it can be gone by now. The
-  # page shows their game's card again either way it stands.
+  # bot has it and it is open, to anyone, so it can be gone by now. A table
+  # they were alone at is still there (`GameController.leave/4`). The page
+  # shows their game's card again either way it stands.
   defp back_to_table(socket, from) when is_binary(from) do
     %{user_id: user_id, display_name: display_name} = socket.assigns
 
@@ -727,8 +730,8 @@ defmodule Website45sV3Web.QueueLive do
 
   defp back_to_table(socket, _from), do: socket
 
-  defp abandon(%{assigns: %{active_game: %{id: game_id} = game}} = socket, from) do
-    ActiveGame.abandon(socket.assigns.user_id, game)
+  defp abandon(%{assigns: %{active_game: %{id: game_id} = game}} = socket, from, opts \\ []) do
+    ActiveGame.abandon(socket.assigns.user_id, game, opts)
     SiteTracking.track(socket, "abandon", %{game_name: game_id, data: %{from: from}})
     assign(socket, active_game: nil)
   end
@@ -737,6 +740,14 @@ defmodule Website45sV3Web.QueueLive do
     key = {:handoff_bots, socket.assigns.user_id, queue_topic(socket)}
     match?({:ok, _pid}, Registry.register(Website45sV3.Registry, key, []))
   end
+
+  # A link that opened no table keeps its address, where the page says
+  # why: the Play a Friend tab's own address would lead a player at a
+  # friend table away to it (`own_table/3`).
+  defp page_path(%{assigns: %{live_action: :private_game, private_id: nil}}, uri),
+    do: URI.parse(uri).path
+
+  defp page_path(socket, _uri), do: page_path(socket)
 
   defp page_path(%{assigns: %{private_id: id}}) when is_binary(id), do: TableLink.path(id)
   defp page_path(%{assigns: %{tab: "private"}}), do: ~p"/play?tab=private"
@@ -1277,9 +1288,11 @@ defmodule Website45sV3Web.QueueLive do
     :exit, _ -> {:error, :table_closed}
   end
 
-  # The lobby the table's players gather in again (`rematch_id`).
+  # The lobby the table's players gather in again: the table's own (see
+  # `GameLive`'s `rematch_path/1`).
   defp table_lobby(pid) do
-    GameController.get_game_state(pid).rematch_id
+    state = GameController.get_game_state(pid)
+    state.table_id || state.rematch_id
   catch
     :exit, _ -> nil
   end

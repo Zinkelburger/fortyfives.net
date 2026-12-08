@@ -58,6 +58,9 @@ defmodule Website45sV3.Game.GameController do
     game_max_lifetime: 7_200_000,
     all_bot_timeout: 300_000,
     unattended_timeout: 60_000,
+    # How long a game its last player left for another table waits for
+    # them to be back, refused there (see `leave/4`).
+    move_grace: 5_000,
     no_show_check: 60_000,
     # How long a paused game waits for its player (see `pause/2`).
     pause_timeout: 1_800_000
@@ -146,20 +149,27 @@ defmodule Website45sV3.Game.GameController do
   A finished private table may have started its next game in the meantime,
   with this player in their seat: `rematch_id`, which a table keeps from
   game to game, finds that seat and gives it up instead.
+
+  `moving: true` is a player leaving to sit down at another table, which
+  can still refuse them. A game ends at once when the last person at it
+  leaves; one left this way waits `:move_grace` first, so the player can
+  take the seat back (`take_seat/3`) and find their game as it was.
   """
-  def leave(game_name, player_id, rematch_id \\ nil) do
-    with :gone <- leave_seat(game_name, player_id, nil),
+  def leave(game_name, player_id, rematch_id \\ nil, opts \\ []) do
+    moving = opts[:moving] == true
+
+    with :gone <- leave_seat(game_name, player_id, nil, moving),
          next when is_binary(next) and next != game_name and is_binary(rematch_id) <-
            ActiveGames.find_game(player_id) do
-      leave_seat(next, player_id, rematch_id)
+      leave_seat(next, player_id, rematch_id, moving)
     end
 
     :ok
   end
 
-  defp leave_seat(game_name, player_id, rematch_id) do
+  defp leave_seat(game_name, player_id, rematch_id, moving) do
     case Registry.lookup(Website45sV3.Registry, game_name) do
-      [{game_pid, _}] -> GenServer.call(game_pid, {:leave, player_id, rematch_id})
+      [{game_pid, _}] -> GenServer.call(game_pid, {:leave, player_id, rematch_id, moving})
       [] -> :gone
     end
   catch
@@ -544,6 +554,9 @@ defmodule Website45sV3.Game.GameController do
         # Newcomers from the table's link whose page is on its way
         # (`sit/4`): their seat is not open meanwhile.
         arriving: MapSet.new(),
+        # Players who left for another table a moment ago, with the timer
+        # ref of each (`await_move/2`).
+        moving: %{},
         # "public" until a private lobby's start message says otherwise;
         # `lobby` is that lobby's tag (PrivateQueueManager.lobby_tag/1).
         queue: "public",
@@ -702,7 +715,18 @@ defmodule Website45sV3.Game.GameController do
 
   defp deserted?(state) do
     humans = human_seats(state)
-    humans != [] and Enum.all?(humans, &abandoned?(state, &1))
+
+    humans != [] and Enum.all?(humans, &abandoned?(state, &1)) and
+      not Enum.any?(humans, &is_map_key(state.moving, &1))
+  end
+
+  # The player is leaving for another table and may be back within
+  # `:move_grace` (see `leave/4`): until then the game is not deserted on
+  # their account.
+  defp await_move(state, player_id) do
+    ref = make_ref()
+    Process.send_after(self(), {:move_over, player_id, ref}, timing(:move_grace))
+    %{state | moving: Map.put(state.moving, player_id, ref)}
   end
 
   defp unattended?(state) do
@@ -1198,11 +1222,14 @@ defmodule Website45sV3.Game.GameController do
 
   # `rematch_id` comes with a player leaving the game before this one at the
   # same table (see `leave/3`).
-  def handle_call({:leave, player_id, rematch_id}, _from, state)
-      when is_nil(rematch_id) or rematch_id == state.rematch_id,
-      do: handle_as_call({:abandon_game, player_id}, state)
+  def handle_call({:leave, player_id, rematch_id, moving}, _from, state)
+      when is_nil(rematch_id) or rematch_id == state.rematch_id do
+    state = if moving, do: await_move(state, player_id), else: state
+    handle_as_call({:abandon_game, player_id}, state)
+  end
 
-  def handle_call({:leave, _player_id, _rematch_id}, _from, state), do: {:reply, :ok, state}
+  def handle_call({:leave, _player_id, _rematch_id, _moving}, _from, state),
+    do: {:reply, :ok, state}
 
   def handle_call(:table_id, _from, state), do: {:reply, state.table_id, state}
 
@@ -1335,6 +1362,7 @@ defmodule Website45sV3.Game.GameController do
 
     state =
       state
+      |> Map.update!(:moving, &Map.drop(&1, [user_id, old_id]))
       |> Map.update!(:arriving, &MapSet.put(&1, user_id))
       |> Map.update!(:auto_play_players, &MapSet.put(&1, user_id))
       |> log("sit", %{p: seat})
@@ -1579,6 +1607,16 @@ defmodule Website45sV3.Game.GameController do
     if MapSet.member?(state.arriving, id),
       do: {:noreply, announce_table(%{state | arriving: MapSet.delete(state.arriving, id)})},
       else: {:noreply, state}
+  end
+
+  # The player who left for another table has not come back: the game no
+  # longer waits for them, and ends if nobody else is at it
+  # (`deserted?/1`). A ref that is not the mark's is an earlier move's.
+  defp handle_message({:move_over, id, ref}, state) do
+    case state.moving do
+      %{^id => ^ref} -> {:noreply, %{state | moving: Map.delete(state.moving, id)}}
+      _ -> {:noreply, state}
+    end
   end
 
   defp handle_message(:terminate_game, state) do

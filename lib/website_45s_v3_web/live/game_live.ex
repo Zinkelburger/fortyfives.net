@@ -632,11 +632,6 @@ defmodule Website45sV3Web.GameLive do
 
   def handle_event("swap_seat", _params, socket), do: {:noreply, socket}
 
-  def handle_event("link_copied", _params, socket) do
-    SiteTracking.track(socket, "link_copied", %{game_name: socket.assigns.game_id})
-    {:noreply, socket}
-  end
-
   # A submit is dispatched asynchronously. Fetching from the same process
   # after it gives the browser the authoritative result, including rejection.
   def handle_event("refresh_hand", _params, socket) do
@@ -799,10 +794,14 @@ defmodule Website45sV3Web.GameLive do
     (gathering && rematch_path(socket)) || ~p"/play"
   end
 
-  # The lobby is opened on demand by whichever player gets there first. A
-  # draining slot leaves that to the live slot, where the players are going.
+  # The lobby is the table's own: its link and its code go on being the
+  # way to it, for the players and for anyone they invite. (A table with no
+  # link of its own gathers under its `rematch_id`.) It is opened on demand
+  # by whichever player gets there first. A draining slot leaves that to the
+  # live slot, where the players are going.
   defp rematch_path(socket) do
-    id = socket.assigns.game_state[:rematch_id]
+    state = socket.assigns.game_state
+    id = state[:table_id] || state[:rematch_id]
 
     cond do
       not is_binary(id) ->

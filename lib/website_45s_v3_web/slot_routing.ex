@@ -34,7 +34,9 @@ defmodule Website45sV3Web.SlotRouting do
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.TableCode
   alias Website45sV3.Game.TableCodes
+  alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
+  alias Website45sV3.Turnstile
 
   @cookie "ff_slot"
   # Marks a table's link the other slot has been asked about.
@@ -89,10 +91,14 @@ defmodule Website45sV3Web.SlotRouting do
   defp current_path(conn), do: conn.request_path <> "?" <> conn.query_string
 
   # The code in a friend table's link. Not with a handoff or a rematch
-  # token: those open the table's lobby on the live slot.
-  defp table_code(%{method: "GET", path_info: ["play", code], query_params: params}) do
-    if TableCode.valid?(code) and not Map.has_key?(params, "h") and not Map.has_key?(params, "r"),
-      do: code
+  # token: those open the table's lobby on the live slot. Nor from a network
+  # that has used up its wrong codes: its page says so for any code
+  # (`QueueLive`), and where the request went would tell a guess from a
+  # table.
+  defp table_code(%{method: "GET", path_info: ["play", code], query_params: params} = conn) do
+    if TableCode.valid?(code) and not Map.has_key?(params, "h") and not Map.has_key?(params, "r") and
+         not RateLimiter.table_codes_exhausted?(Turnstile.client_ip(conn)),
+       do: code
   end
 
   defp table_code(_conn), do: nil
@@ -115,7 +121,10 @@ defmodule Website45sV3Web.SlotRouting do
 
   defp ask_other(conn, slot) do
     [other] = @slots -- [slot]
-    query = URI.encode_query(Map.put(conn.query_params, @asked, "1"))
+    # The query as it came, with the mark added: encoding the parsed params
+    # again raises on a nested one (`?a[b]=1`).
+    mark = @asked <> "=1"
+    query = if conn.query_string == "", do: mark, else: conn.query_string <> "&" <> mark
 
     conn
     |> put_resp_cookie(@cookie, other, @cookie_options)

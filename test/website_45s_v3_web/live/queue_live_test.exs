@@ -111,7 +111,7 @@ defmodule Website45sV3Web.QueueLiveTest do
   # mailbox.
   defp leave_queued?(pid, player_id) do
     {:messages, messages} = Process.info(pid, :messages)
-    Enum.any?(messages, &match?({:"$gen_call", _from, {:leave, ^player_id, _}}, &1))
+    Enum.any?(messages, &match?({:"$gen_call", _from, {:leave, ^player_id, _, _}}, &1))
   end
 
   defp queue_metas(topic, user_id) do
@@ -1242,6 +1242,34 @@ defmodule Website45sV3Web.QueueLiveTest do
       refute PrivateQueueManager.queue_exists?(second)
     end
 
+    test "a closed table's link that cannot open it keeps its address and says why",
+         %{conn: conn} do
+      limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, limits) end)
+      queue = Keyword.merge(limits[:queue] || [], max_create_ip: 1)
+
+      Application.put_env(
+        :website_45s_v3,
+        :security_rate_limits,
+        Keyword.put(limits, :queue, queue)
+      )
+
+      [first, second] = free_codes(2)
+      for code <- [first, second], do: TableCodes.remember(code)
+      conn = anon_conn(conn, unique("qlt_user_"))
+
+      # Seated at a friend table of their own.
+      {:ok, mine, _html} = live(conn, "/play/#{first}")
+      assert has_element?(mine, ".seat-mine")
+
+      # The link as it comes back from the other slot (`SlotRouting`).
+      {:ok, view, _html} = live(conn, "/play/#{second}?b=1")
+
+      # Not led away to the table they are at.
+      assert render(view) =~ "Too many private games created from your network"
+      refute_redirected(view, "/play/#{first}")
+    end
+
     test "a link to no table is the Play a Friend tab, with the code to correct", %{conn: conn} do
       [code] = free_codes(1)
       {:ok, view, html} = conn |> anon_conn(unique("qlt_user_")) |> live("/play/#{code}")
@@ -1974,16 +2002,19 @@ defmodule Website45sV3Web.QueueLiveTest do
       :sys.replace_state(pid, &%{&1 | phase: :playing})
 
       # The table closes: on to the lobby its players go back to, on the
-      # live slot.
-      lobby = GameController.get_game_state(pid).rematch_id
+      # live slot. It is the table's own, under the same link.
       send(pid, :terminate_game)
       assert_push_event(view, "ff-reload", %{to: to})
       assert %URI{path: path, query: query} = URI.parse(to)
-      assert path == "/play/private/#{lobby}"
-      assert Website45sV3.Slot.verify_rematch(URI.decode_query(query)["r"], lobby) == :ok
+      assert path == "/play/private/#{private_id}"
+      assert Website45sV3.Slot.verify_rematch(URI.decode_query(query)["r"], private_id) == :ok
     end
 
     test "a player at another friend table takes a seat and leaves that table", %{conn: conn} do
+      timings = Application.get_env(:website_45s_v3, :game_timings, [])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :game_timings, timings) end)
+      Application.put_env(:website_45s_v3, :game_timings, Keyword.put(timings, :move_grace, 100))
+
       {private_id, pid} = start_table(unique("qlt_user_"))
       mover = unique("qlt_user_")
       {_other_id, other} = start_table(mover)
@@ -2002,7 +2033,8 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert ActiveGames.find_game(mover) == game_name
 
       # A bot has the seat they left, which is open for them to take back.
-      # The table they left had only them: it is over.
+      # The table they left had only them: it is over, once it has waited
+      # for them to be back.
       ref = Process.monitor(other)
       assert_receive {:DOWN, ^ref, :process, ^other, _reason}, 2_000
       refute ActiveGames.find_game(mover) == other_game
@@ -2050,6 +2082,55 @@ defmodule Website45sV3Web.QueueLiveTest do
       refute MapSet.member?(state.abandoned_players, mover)
       assert PrivateQueueManager.table_of(mover) == old_id
       assert html =~ "You have a game in progress"
+    end
+
+    test "a refused move leaves a player who was alone at their table with their game",
+         %{conn: conn} do
+      {private_id, pid} = start_table(unique("qlt_user_"))
+      mover = unique("qlt_user_")
+      # Only bots at the table besides them: leaving it for good ends it.
+      {old_id, old} = start_table(mover)
+      old_game = GameController.get_game_state(old).game_name
+
+      {:ok, view, _html} = conn |> anon_conn(mover) |> live(~p"/play/private/#{private_id}")
+
+      {:ok, _name} = GameController.take_seat(pid, 1, {"Quick", unique("qlt_user_")})
+      html = render_click(view, "sit", %{"seat" => "1"})
+
+      assert Process.alive?(old)
+      assert ActiveGames.find_game(mover) == old_game
+      state = GameController.get_game_state(old)
+      assert Enum.at(state.player_ids, 0) == mover
+      refute MapSet.member?(state.abandoned_players, mover)
+      assert state.moving == %{}
+      assert PrivateQueueManager.table_of(mover) == old_id
+      assert html =~ "You have a game in progress"
+    end
+
+    test "a lobby that refuses a player who was alone at their table leaves them their game",
+         %{conn: conn} do
+      mover = unique("qlt_user_")
+      {_old_id, old} = start_table(mover)
+      old_game = GameController.get_game_state(old).game_name
+
+      # A full lobby whose game has not started.
+      code = code_lobby(unique("qlt_user_"))
+
+      :sys.replace_state(PrivateQueueManager, fn state ->
+        update_in(state.queues[code], fn queue ->
+          players = for n <- 1..4, do: {"P#{n}", unique("qlt_user_")}
+          seats = players |> Enum.with_index() |> Map.new(fn {{_n, id}, seat} -> {id, seat} end)
+          %{queue | players: players, seats: seats}
+        end)
+      end)
+
+      {:ok, view, _html} = conn |> anon_conn(mover) |> live("/play/#{code}")
+
+      refute has_element?(view, ".seat-mine")
+      assert Process.alive?(old)
+      assert ActiveGames.find_game(mover) == old_game
+      refute MapSet.member?(GameController.get_game_state(old).abandoned_players, mover)
+      assert render(view) =~ "You have a game in progress"
     end
 
     test "a lobby that refuses a player from another friend table leaves them at theirs",

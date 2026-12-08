@@ -145,6 +145,35 @@ defmodule Website45sV3Web.SlotRoutingTest do
       refute PrivateQueueManager.queue_exists?(code)
     end
 
+    test "the mark is added to the query as it came", %{conn: conn} do
+      code = remembered_code()
+      conn = get(anon_conn(conn, unique("anon_")), "/play/#{code}?a[b]=1")
+
+      assert redirected_to(conn, 302) == "/play/#{code}?a[b]=1&b=1"
+    end
+
+    test "a network out of wrong codes is not shown which codes have a table", %{conn: conn} do
+      ip = "203.0.113.77"
+      on_exit(&Website45sV3.Security.RateLimiter.reset/0)
+      for n <- 1..20, do: Website45sV3.Security.RateLimiter.check_table_code_miss(ip, "wrong#{n}")
+      assert Website45sV3.Security.RateLimiter.table_codes_exhausted?(ip)
+
+      # Asked nothing on the live slot.
+      code = remembered_code()
+
+      guesser = fn ->
+        conn |> anon_conn(unique("anon_")) |> put_req_header("x-forwarded-for", ip)
+      end
+
+      assert get(guesser.(), "/play/#{code}").status == 200
+
+      # Not kept by a draining slot whose table is playing.
+      {playing, _pid} = playing_table(unique("anon_"))
+      set_draining()
+      conn = guesser.() |> put_req_cookie("ff_slot", "blue") |> get("/play/#{playing}?b=1")
+      assert redirected_to(conn, 302) == "/play/#{playing}?b=1"
+    end
+
     test "asked a second time, the live slot opens the table", %{conn: conn} do
       code = remembered_code()
       user = unique("anon_")
@@ -245,10 +274,12 @@ defmodule Website45sV3Web.SlotRoutingTest do
       {:ok, view, _html} = live(anon_conn(conn, unique("anon_")), "/play/#{code}")
       assert has_element?(view, "#seat-1")
 
-      lobby = GameController.get_game_state(pid).rematch_id
+      # To the table's own lobby, under the same code.
       send(pid, :terminate_game)
       assert_push_event(view, "ff-reload", %{to: to})
-      assert URI.parse(to).path == "/play/private/#{lobby}"
+      assert %URI{path: path, query: query} = URI.parse(to)
+      assert path == "/play/#{code}"
+      assert Slot.verify_rematch(URI.decode_query(query)["r"], code) == :ok
     end
   end
 

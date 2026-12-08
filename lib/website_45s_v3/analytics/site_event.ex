@@ -15,10 +15,11 @@ defmodule Website45sV3.Analytics.SiteEvent do
   `Website45sV3Web.PageLeaves`).
   At a finished private table (`data.game_name`): `"partners_changed"`
   (a tap of the swap button; `overwrote`: another player had changed the
-  pairing in the 3 seconds before), `"next_game"` (`partners_changed`:
-  the pairing was changed at this table since the game ended), and
-  `"link_copied"`. `"partners_opened"` (the Partners dialog, until
-  2026-12-03) is kept for the rows already recorded.
+  pairing in the 3 seconds before) and `"next_game"` (`partners_changed`:
+  the pairing was changed at this table since the game ended).
+  `"partners_opened"` (the Partners dialog, until 2026-12-03) and
+  `"link_copied"` (the Scores dialog's Copy table link button, until
+  2026-12-07) are kept for the rows already recorded.
   On `/rules`: `"play_along"` (a play-along `scene`, `stage` `"started"`
   or `"done"`), and from the browser `"rules_read"`, `"rules_jump"` and
   `"rules_print"`, plus `"rules_replay"` (replay `stage` `"started"` or `"done"`);

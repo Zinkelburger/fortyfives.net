@@ -116,8 +116,8 @@ What a switch does to players:
 | Anywhere else (home, `/analysis`, settings) | The page reloads on the new slot. `/analysis` keeps the board, which is in the URL. |
 | New visitor | New slot. |
 
-A finished private game on the old slot sends its players to a rematch
-lobby on the new slot.
+A finished private game on the old slot sends its players to the table's
+lobby on the new slot, under the same link and code.
 
 How it works:
 

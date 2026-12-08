@@ -95,7 +95,7 @@ defmodule Website45sV3Web.GameLiveTest do
   # mailbox.
   defp leave_queued?(pid, player_id) do
     {:messages, messages} = Process.info(pid, :messages)
-    Enum.any?(messages, &match?({:"$gen_call", _from, {:leave, ^player_id, _}}, &1))
+    Enum.any?(messages, &match?({:"$gen_call", _from, {:leave, ^player_id, _, _}}, &1))
   end
 
   # Bids through to the discard phase: the first bidder takes 15 hearts.
@@ -1004,6 +1004,30 @@ defmodule Website45sV3Web.GameLiveTest do
       send(pid, :terminate_game)
       assert_redirect(view, "/play/private/#{rematch_id}")
       assert PrivateQueueManager.queue_exists?(rematch_id)
+    end
+
+    test "a table with a code gathers again under its code", %{conn: conn} do
+      user = unique("info_user_")
+      {game_name, pid} = start_game(user)
+      code = Website45sV3.Game.TableCodes.fresh()
+      send(pid, {:private_table, Ecto.UUID.generate(), code, %{id: code}})
+
+      attrs = pid |> :sys.get_state() |> GameEvents.finalize(:normal)
+      assert {:ok, document} = GameEvents.decode(attrs.events)
+      assert document["rematch_lobby"] == code
+
+      :sys.replace_state(
+        pid,
+        &%{&1 | phase: :final_scoring, team_scores: %{team1: 125, team2: 40}}
+      )
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      # The lobby its players land in is the one its code opens: a friend
+      # they read the code to finds them there.
+      send(pid, :terminate_game)
+      assert_redirect(view, "/play/#{code}")
+      assert PrivateQueueManager.queue_exists?(code)
     end
 
     test "a player who left the table is not sent to the lobby its players gather in",

@@ -3963,7 +3963,14 @@ input[type='checkbox'], input[type='radio'] {
         transition: background-color 120ms, color 120ms;
 }
 
-.seat-open:hover, .seat-open:focus-visible {
+/* Under the pointer it lifts a little; the bright edge is for the keyboard. */
+.seat-open:hover {
+        border-color: #3f6680;
+        background: rgba(210, 232, 249, 0.07);
+        color: #9fbacb;
+}
+
+.seat-open:focus-visible {
         border-color: #d2e8f9;
         background: rgba(210, 232, 249, 0.1);
         color: #fff;

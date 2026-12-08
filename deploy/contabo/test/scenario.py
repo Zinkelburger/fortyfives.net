@@ -2,9 +2,11 @@
 """Blue/green deploy rehearsal; run by run.sh, which sets up the project.
 
 Round 1, blue -> green: one player sits in a game, one in the public queue
-with a bot, one in a private lobby with a bot, one on the home page. After
-`slots.sh switch` the game must stay on blue and everyone else must be on
-green, still seated where they were. The game is a friend table's: a
+with a bot (in an open seat they tapped), one in a private lobby with a bot,
+one on the home page. After `slots.sh switch` the game must stay on blue and
+everyone else must be on green, still seated where they were. A player whose
+page is still blue's taps an open seat in the queue and is seated in it on
+green. The game is a friend table's: a
 latecomer who opens its link, and one who types its code on green, must
 reach the table on blue, and the latecomer takes a seat in the game there.
 The game ends; its link then opens the table again on green, while blue
@@ -146,6 +148,11 @@ class Rehearsal:
     def cards(page):
         return page.locator(".player-card").count()
 
+    @staticmethod
+    def mine(page, seat):
+        """Whether the public queue's seat `seat` is the page's player's."""
+        return page.query_selector(f"#queue-seat-{seat}.seat-mine") is not None
+
     def add_bot(self, page, expect_cards):
         page.click("#add-bot-button")
         eventually(lambda: self.cards(page) >= expect_cards or self.cards(page), f"bot seated ({expect_cards} at the table)", 10)
@@ -230,9 +237,11 @@ class Rehearsal:
         game_path = game.url[len(SITE):]
         check(True, f"game started at {game_path}")
 
+        # By an open seat, not the Join button: the seat is theirs.
         queue = self.open(browser, "/play")
-        queue.click("#join-queue-button")
-        eventually(lambda: SEATED in queue.content(), "public queue joined")
+        queue.click("button#queue-seat-2")
+        eventually(lambda: SEATED in queue.content() and self.mine(queue, 2),
+                   "public queue joined in the open seat tapped")
         self.add_bot(queue, 2)
 
         lobby = self.open(browser, "/play?tab=private")
@@ -260,6 +269,7 @@ class Rehearsal:
 
         self.lands(home, "green", "/", label="home")
         self.lands(queue, "green", "/play", SEATED, 2, label="queue")
+        check(self.mine(queue, 2), "queue: in the seat they tapped, on green")
         self.lands(lobby, "green", lobby_path, LOBBY_SEATED, 2, label="lobby")
         check(not self.reloaded(game) and self.slot(game) == "blue", "game: not reloaded, still on blue")
         game.reload()
@@ -298,6 +308,12 @@ class Rehearsal:
         typed.context.close()
 
         self.leave_game(game, "blue", "creator")
+        # Their lobby page is still blue's. An open seat tapped there is
+        # taken on green.
+        self.mark(game)
+        game.click("button#queue-seat-3")
+        self.lands(game, "green", "/play", SEATED, label="an open seat tapped on blue")
+        check(self.mine(game, 3), "an open seat tapped on blue: seated in it on green")
         game.goto(SITE + "/")
         self.connected(game)
         check(self.slot(game) == "green", "after the game, the player's next page is on green")

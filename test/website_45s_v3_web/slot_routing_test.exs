@@ -317,6 +317,16 @@ defmodule Website45sV3Web.SlotRoutingTest do
       assert Slot.verify_handoff(token, unique("other_")) == :error
     end
 
+    test "carries the seat a queued player chose", %{conn: conn} do
+      user = unique("anon_")
+      {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play")
+      view |> element("button#queue-seat-2") |> render_click()
+
+      Slot.drain()
+      assert_push_event(view, "ff-reload", %{to: "/play?h=" <> token})
+      assert {:ok, %{lobby: nil, join: true, seat: 2}} = Slot.verify_handoff(token, user)
+    end
+
     test "carries a private table's seats: the player's and their bots'", %{conn: conn} do
       user = unique("anon_")
       lobby = Ecto.UUID.generate()
@@ -357,6 +367,17 @@ defmodule Website45sV3Web.SlotRoutingTest do
       view |> element("#join-queue-button") |> render_click()
       assert_push_event(view, "ff-reload", %{to: "/play?h=" <> token})
       assert {:ok, %{join: true}} = Slot.verify_handoff(token, user)
+      assert QueueStarter.player_count() == 0
+    end
+
+    test "a tap on an open seat on a draining slot hands off with the seat", %{conn: conn} do
+      user = unique("anon_")
+      {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play")
+      set_draining()
+
+      view |> element("button#queue-seat-3") |> render_click()
+      assert_push_event(view, "ff-reload", %{to: "/play?h=" <> token})
+      assert {:ok, %{join: true, seat: 3}} = Slot.verify_handoff(token, user)
       assert QueueStarter.player_count() == 0
     end
   end
@@ -448,6 +469,17 @@ defmodule Website45sV3Web.SlotRoutingTest do
       {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play?#{[h: token]}")
 
       assert render(view) =~ ~s(id="leave-queue-button")
+      QueueStarter.release_player(user)
+    end
+
+    test "rejoins the public queue in the seat the player had", %{conn: conn} do
+      user = unique("anon_")
+      token = Slot.handoff_token(%{user: user, lobby: nil, join: true, bots: 0, seat: 2})
+
+      {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play?#{[h: token]}")
+
+      assert has_element?(view, "#queue-seat-2.seat-mine")
+      assert {_version, _players, [nil, nil, {_name, ^user}, nil]} = QueueStarter.lineup()
       QueueStarter.release_player(user)
     end
 

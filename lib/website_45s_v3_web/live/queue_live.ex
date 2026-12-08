@@ -1335,8 +1335,8 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   # Only a player who will be seated on the other slot takes bots there, and
-  # at a private table the seats go with them: theirs (or the one tapped)
-  # and their bots', so the partners they chose stay partners.
+  # the seats go with them: theirs (or the one tapped) and, at a private
+  # table, their bots', so the partners they chose stay partners.
   defp hand_off(socket, join \\ nil, seat \\ nil) do
     %{user_id: user_id, private_id: private_id, in_queue: in_queue} = socket.assigns
     join = if is_nil(join), do: in_queue, else: join
@@ -1376,6 +1376,11 @@ defmodule Website45sV3Web.QueueLive do
 
     {mine, for({%{id: bot_id}, seat} <- seating, bot_id in bots, do: seat)}
   end
+
+  # In the public queue only the player's own seat goes with them; their
+  # bots take the open ones.
+  defp lobby_seats(%{assigns: %{live_action: :new, queue_seats: seats, user_id: user_id}}),
+    do: {Enum.find_index(seats, &match?({_name, ^user_id}, &1)), []}
 
   defp lobby_seats(_socket), do: {nil, []}
 

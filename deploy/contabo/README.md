@@ -339,12 +339,16 @@ compares the files and checks that the pieces are running.
 | SSH | `/etc/ssh/sshd_config.d/00-hardening.conf` | Keys only. `ufw` allows 22, 80 and 443; `fail2ban` watches sshd; security updates install themselves (`unattended-upgrades`). |
 | Alerts | `/usr/local/sbin/fortyfives-alert` | Writes to journald (tag `fortyfives-alert`) and emails `ALERT_TO` from `/etc/fortyfives/alert.env` through SES with the site's send-only credentials. `apply.sh` fills `ALERT_TO` with the admin accounts' addresses (`ADMIN_USER_IDS`) the first time; edit the file to change it. |
 | Login alert | `/usr/local/sbin/fortyfives-login-alert`, last line of `/etc/pam.d/sshd` | One alert the first time anyone logs in from an address not in `/var/lib/fortyfives/ssh-known-sources`. It is sent while the session opens. |
-| Daily check | `fortyfives-host-check.timer` (08:30 UTC) | Containers up and healthy, a database backup under 26 hours old, 14 days left on the certificate, disk under 85%, auditd/fail2ban/ufw on, audit rules loaded, no failed units, no password logins, only root has uid 0, `authorized_keys` unchanged, only 22/80/443 listening, no packaged file modified, no reboot pending for over a week. Alerts when the list of problems changes, weekly while it stays, and once when it clears. |
+| Error watch | `fortyfives-watch.timer` (every 5 minutes) | App log lines at `[error]` or above, requests nginx answered with a 5xx, nginx's own `crit` lines, and the live web container unhealthy on two runs in a row. The first finding is emailed at once; what follows is held and sent together an hour later. State in `/var/lib/fortyfives/watch.*`. |
+| Daily report | `fortyfives-daily-report.timer` (11:00 UTC) | One email a day: the app's health summary (visitors, games, crashes, sign-ups), error lines and requests by status for 24 hours, the age of the newest backup on and off the host, the release, disk, and the daily check's result. Counts only. Stop it with `systemctl disable --now fortyfives-daily-report.timer`; `apply.sh` leaves a timer that was turned off alone. |
+| Daily check | `fortyfives-host-check.timer` (08:30 UTC) | Containers up and healthy, a database backup under 26 hours old (and, once set up, an off-host copy under 28 hours old), 14 days left on the certificate, disk under 85%, auditd/fail2ban/ufw on, audit rules loaded, no failed units, no password logins, only root has uid 0, `authorized_keys` unchanged, only 22/80/443 listening, no packaged file modified, no reboot pending for over a week. Alerts when the list of problems changes, weekly while it stays, and once when it clears. |
 | Reboot for updates | `fortyfives-quiet-reboot.timer` (07:15 UTC) | Only when `/var/run/reboot-required` exists. Waits up to 45 minutes for running games to end, skips while a deploy is draining, otherwise tries the next day. See [Reboots](#reboots). |
 | Uptime | `.github/workflows/uptime.yml` | Every 30 minutes from GitHub, straight to the server: `/healthz`, `/healthz/auth`, certificate expiry. GitHub emails a failed run to whoever last edited the schedule. |
 
 ```sh
 ssh twic-vps fortyfives-host-check --print                  # the daily check, now
+ssh twic-vps fortyfives-watch --print                       # errors and failed requests, last hour
+ssh twic-vps fortyfives-daily-report --print                # the daily report, now, unsent
 ssh twic-vps 'echo test | fortyfives-alert "test alert"'    # send an alert
 ssh twic-vps 'ausearch --input-logs -k exec -ts today -i'   # commands run in login sessions
 ssh twic-vps 'ausearch --input-logs -k ssh-keys -i'         # changes to /root/.ssh
@@ -403,7 +407,7 @@ everything since the last run, as
 `~/Backups/fortyfives.net/logs/journal-<UTC time>.jsonl.gz` (one JSON
 object per line, every journald field kept, 180 days kept). Log:
 `~/Backups/fortyfives.net/pull-logs.log`. On Andrew's laptop anacron runs it
-daily (next to the weekly database pull, see
+daily (next to the daily database pull, see
 [Off-host backups](#off-host-backups)):
 
 - `~/.config/anacron/anacrontab`: `1  15  fortyfives-logs  /home/anbernal/Projects/fortyfives.net/scripts/pull-prod-logs.sh`
@@ -494,31 +498,64 @@ compose file does. To pick up security fixes:
 ## Off-host backups
 
 The host keeps 14 days of daily backups in `fortyfives_sqlite_backups`; each
-is a full copy of the database (about 175 MB in October 2026, nearly all of
-it session replays, which the app stores gzipped and keeps 60 days).
+is a full copy of the database (about 520 MB in December 2026, nearly all of
+it session replays, which the app stores gzipped and keeps 60 days). Two
+copies leave the host, each in its own restic repository. restic stores each
+piece of data once, so a daily snapshot only adds what changed rather than
+another full copy. Both keep one snapshot per day for two weeks, then one
+per week and one per month for a year, so replays outlive production's 60
+days by a year. No longer: `/privacy` promises that backups, and the deleted
+accounts in them, are gone within a year.
 
-`scripts/pull-prod-backups.sh` copies the newest one into a restic
-repository at `~/Backups/fortyfives.net/restic` on the machine it runs on,
-after `PRAGMA integrity_check`. restic stores each piece of data once, so a
-weekly snapshot only adds what changed rather than another full copy. It
-keeps one snapshot per week and one per month for a year, so replays outlive
-production's 60 days by a year. No longer: `/privacy` promises that backups,
-and the deleted accounts in them, are gone within a year. The repository has no password (the
-laptop disk is encrypted). Log: `~/Backups/fortyfives.net/pull.log`.
+### Pulled by the laptop
 
-Restore the newest snapshot:
+`scripts/pull-prod-backups.sh` copies the newest daily backup into
+`~/Backups/fortyfives.net/restic` on the machine it runs on, after
+`PRAGMA integrity_check`. The repository has no password (the laptop disk is
+encrypted). Log: `~/Backups/fortyfives.net/pull.log`. The host cannot reach
+this copy, so someone who breaks into the host cannot delete it; it is only
+as fresh as the last day the laptop was on.
 
 ```sh
 restic -r ~/Backups/fortyfives.net/restic --insecure-no-password snapshots
 restic -r ~/Backups/fortyfives.net/restic --insecure-no-password restore latest --target /tmp/restore
 ```
 
-On Andrew's laptop it runs weekly through a per-user anacron, which catches
+On Andrew's laptop it runs daily through a per-user anacron, which catches
 up after the laptop was off:
 
 - crontab: `@hourly /usr/bin/anacron -s -t $HOME/.config/anacron/anacrontab -S $HOME/.local/state/anacron`
-- `~/.config/anacron/anacrontab`: `7  10  fortyfives-backups  /home/anbernal/Projects/fortyfives.net/scripts/pull-prod-backups.sh`
+- `~/.config/anacron/anacrontab`: `1  10  fortyfives-backups  /home/anbernal/Projects/fortyfives.net/scripts/pull-prod-backups.sh`
 - `~/.config/anacron/anacrontab` also has the daily log pull, see
   [Logs off the host](#logs-off-the-host).
 
-Both need passphrase-less SSH to `twic-vps` (no agent under cron).
+### Pushed by the host
+
+`/usr/local/sbin/fortyfives-offsite-backup` (hourly timer, installed by
+`host/apply.sh`) uploads each new daily backup to a bucket, so the copy stays
+a day old at most whether or not the laptop is on. It does nothing until
+`/etc/fortyfives/offsite.env` (mode 600, root) names the bucket:
+
+```sh
+RESTIC_REPOSITORY=s3:https://<endpoint>/<bucket>
+RESTIC_PASSWORD=<long random string>
+AWS_ACCESS_KEY_ID=<key that can read and write that bucket only>
+AWS_SECRET_ACCESS_KEY=<its secret>
+```
+
+Any S3-compatible store works (Cloudflare R2:
+`s3:https://<account id>.r2.cloudflarestorage.com/<bucket>`). restic encrypts
+on the host before it uploads, so the store only ever holds ciphertext.
+`RESTIC_PASSWORD` is the only way back in: keep a copy that is not on the
+host, or the bucket is useless on the day it is needed. The daily check
+alerts when the newest copy is over 28 hours old, and the daily report
+gives its age.
+
+```sh
+ssh twic-vps fortyfives-offsite-backup            # copy now, if there is a new backup
+ssh twic-vps fortyfives-offsite-backup --status   # the snapshots in the bucket
+# Restore anywhere, with the four values above in the environment:
+restic restore latest --target /tmp/restore       # gives /tmp/restore/fortyfives.db
+```
+
+The laptop jobs need passphrase-less SSH to `twic-vps` (no agent under cron).

@@ -46,6 +46,16 @@ elif [ -n "$(find "$newest" -mmin +1560)" ]; then
   problem "newest database backup is over 26 hours old: $(basename "$newest")"
 fi
 
+# The copy of it off this host (fortyfives-offsite-backup, hourly), once
+# /etc/fortyfives/offsite.env names where it goes.
+if grep -q '^RESTIC_REPOSITORY=.' /etc/fortyfives/offsite.env 2>/dev/null; then
+  if [ ! -e "$state/offsite.last" ]; then
+    problem "no database backup has been copied off the host yet (journalctl -u fortyfives-offsite-backup)"
+  elif [ -n "$(find "$state/offsite.last" -mmin +1680)" ]; then
+    problem "newest off-host database backup is over 28 hours old: $(cat "$state/offsite.last")"
+  fi
+fi
+
 # TLS certificate (certbot renews at 30 days left).
 if ! openssl x509 -noout -checkend $((14 * 86400)) -in "$cert" >/dev/null 2>&1; then
   problem "TLS certificate expires within 14 days: $(openssl x509 -noout -enddate -in "$cert" 2>&1)"

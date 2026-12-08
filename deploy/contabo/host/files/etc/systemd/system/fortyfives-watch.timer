@@ -1,0 +1,9 @@
+[Unit]
+Description=fortyfives.net: alert on app errors and failed requests
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

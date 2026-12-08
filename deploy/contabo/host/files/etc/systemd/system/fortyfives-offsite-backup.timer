@@ -1,0 +1,10 @@
+[Unit]
+Description=fortyfives.net: copy the newest database backup off the host
+
+[Timer]
+# Hourly: the daily backup's time of day moves with each deploy.
+OnCalendar=*:20
+Persistent=true
+
+[Install]
+WantedBy=timers.target

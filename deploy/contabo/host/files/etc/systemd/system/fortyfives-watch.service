@@ -1,0 +1,7 @@
+[Unit]
+Description=fortyfives.net: alert on app errors and failed requests
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fortyfives-watch

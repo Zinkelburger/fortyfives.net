@@ -1,13 +1,14 @@
 #!/bin/sh
 # Copies production's newest SQLite backup into a restic repository on this
-# machine, so losing the Contabo host does not lose the data too. Run weekly
+# machine, so losing the Contabo host does not lose the data too. Run daily
 # by anacron (see deploy/contabo/README.md); safe to run by hand any time.
 #
 #   scripts/pull-prod-backups.sh [ssh-host]   (default: twic-vps)
 #
-# restic stores each piece of data once, so a weekly snapshot only adds what
+# restic stores each piece of data once, so a daily snapshot only adds what
 # changed (mostly new replays, which the app already gzips) instead of another
-# full copy. Snapshots: one per week and one per month, for a year. The
+# full copy. Snapshots: one per day for two weeks, then one per week and one
+# per month, for a year. The
 # privacy page (/privacy) promises backups up to a year old and no older, so
 # a deleted account is gone from them within a year: do not lengthen this
 # without changing that page. Production keeps replays for 60 days, so every
@@ -55,6 +56,6 @@ else
   log "saved $name"
 fi
 
-restic forget --host fortyfives.net --keep-weekly 52 --keep-monthly 12 --prune
+restic forget --host fortyfives.net --keep-daily 14 --keep-weekly 52 --keep-monthly 12 --prune
 log "done, $(restic snapshots --json | grep -o '"id"' | wc -l) snapshots, $(du -sh "$RESTIC_REPOSITORY" | cut -f1)"
 trap - EXIT

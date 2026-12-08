@@ -1,0 +1,131 @@
+#!/bin/sh
+# Looks every five minutes for the things that should never happen on a
+# normal day and emails them. Run by fortyfives-watch.timer.
+#
+#   fortyfives-watch          # collect since the last run, alert when due
+#   fortyfives-watch --print  # show what the last hour holds; changes nothing
+#
+# It collects:
+#   - app log lines at [error] or above (web-blue, web-green);
+#   - requests nginx answered with a 5xx, and nginx's own crit/alert/emerg;
+#   - the live web container not running or not healthy on two runs in a row
+#     (one run would also catch it starting after a reboot).
+#
+# The first finding is emailed at once (fortyfives-alert). After an email,
+# what follows is held and sent together an hour later, so a crash loop is
+# one email an hour and not one every five minutes.
+set -u
+state=${FORTYFIVES_STATE:-/var/lib/fortyfives}
+alert=${FORTYFIVES_ALERT:-/usr/local/sbin/fortyfives-alert}
+slots=/home/fortyfives/nginx/slot/live.conf
+pending=$state/watch.pending
+sent=$state/watch.sent
+unhealthy=$state/watch.unhealthy
+hold_minutes=60
+shown=40
+mkdir -p "$state"
+
+print=
+[ "${1:-}" = --print ] && print=1
+
+# journal <cursor name> <tags...>: lines since the last run, one per entry,
+# as "<UTC time> <container> <message>".
+journal() {
+  name=$1
+  shift
+  tags=
+  for t in "$@"; do tags="$tags -t $t"; done
+  if [ -n "$print" ]; then
+    # shellcheck disable=SC2086
+    journalctl $tags --utc --no-pager -o short-iso --since "-1 hour" 2>/dev/null
+  elif [ -s "$state/watch.$name.cursor" ]; then
+    # shellcheck disable=SC2086
+    journalctl $tags --utc --no-pager -o short-iso \
+      --cursor-file="$state/watch.$name.cursor" 2>/dev/null
+  else
+    # First run: start from now, not from the whole journal.
+    # shellcheck disable=SC2086
+    journalctl $tags --utc --no-pager -o short-iso --since "-5 min" \
+      --cursor-file="$state/watch.$name.cursor" 2>/dev/null
+  fi | sed -n 's/^\([0-9T:-]*\)[+0-9:]* [^ ]* fortyfives-\([a-z_-]*\)-1\[[0-9]*\]: /\1 \2 /p'
+}
+
+found=$(mktemp)
+trap 'rm -f "$found"' EXIT
+
+# App: a line that carries a level of error or above. A crash report's
+# further lines carry no level; the first one says what and when.
+journal app fortyfives-web-blue-1 fortyfives-web-green-1 |
+  grep -E '\[(error|critical|alert|emergency)\]' | cut -c1-300 >> "$found"
+
+# nginx: "METHOD path HTTP/x" 5xx in the access log (no address, no query;
+# the log format already drops query strings), and its own worst lines.
+journal nginx fortyfives-nginx-1 | awk '
+  match($0, /"[A-Z]+ [^ "]* HTTP\/[0-9.]+" 5[0-9][0-9] /) {
+    req = substr($0, RSTART, RLENGTH)
+    gsub(/"| HTTP\/[0-9.]+/, "", req)
+    sub(/ $/, "", req)
+    n = split(req, part, " ")
+    print $1, $2, "answered", part[n], "to", part[1], part[2]
+    next
+  }
+  /\[(crit|alert|emerg)\]/ { print substr($0, 1, 300) }' >> "$found"
+
+# The live web container.
+live=$(sed -n 's/^# live=\([a-z]*\) draining=.*/\1/p' "$slots" 2>/dev/null)
+web=fortyfives-web-${live:-blue}-1
+health=$(docker inspect -f \
+  '{{if not .State.Running}}stopped{{else if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}' \
+  "$web" 2>/dev/null)
+now=$(date -u '+%FT%T')
+if [ "${health:-missing}" = healthy ]; then
+  [ -n "$print" ] || rm -f "$unhealthy"
+elif [ -n "$print" ]; then
+  echo "$now host container $web is ${health:-missing}" >> "$found"
+elif [ -e "$unhealthy" ]; then
+  echo "$now host container $web is ${health:-missing} (second check in a row)" >> "$found"
+else
+  : > "$unhealthy"
+fi
+
+if [ -n "$print" ]; then
+  if [ -s "$found" ]; then cat "$found"; else echo "Nothing in the last hour."; fi
+  exit 0
+fi
+
+cat "$found" >> "$pending"
+[ -s "$pending" ] || exit 0
+
+# Held: an email went out less than an hour ago.
+if [ -e "$sent" ] && [ -z "$(find "$sent" -mmin +$hold_minutes)" ]; then
+  # A runaway log must not fill the disk while it waits.
+  if [ "$(wc -l < "$pending")" -gt 5000 ]; then
+    tail -n 5000 "$pending" > "$pending.tmp" && mv "$pending.tmp" "$pending"
+  fi
+  exit 0
+fi
+
+total=$(wc -l < "$pending")
+app=$(grep -c -E '^[^ ]+ web-' "$pending")
+gateway=$(grep -c ' nginx answered 5' "$pending")
+other=$((total - app - gateway))
+subject="fortyfives.net:"
+[ "$app" -eq 0 ] || subject="$subject $app app error line(s)"
+[ "$gateway" -eq 0 ] || subject="$subject $gateway failed request(s)"
+[ "$other" -eq 0 ] || subject="$subject $other host problem(s)"
+
+if {
+  echo "Times are UTC."
+  echo
+  head -n "$shown" "$pending"
+  [ "$total" -le "$shown" ] || echo "... and $((total - shown)) more line(s)."
+  echo
+  echo "More, with the lines around them:"
+  echo "  ssh twic-vps 'journalctl -t fortyfives-web-blue-1 -t fortyfives-web-green-1 --utc --since \"-1 hour\"'"
+  echo "What the last hour holds now: ssh twic-vps fortyfives-watch --print"
+  echo "The next email about new findings comes in an hour at the earliest."
+} | "$alert" "$subject"; then
+  : > "$pending"
+  touch "$sent"
+fi
+exit 0

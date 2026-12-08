@@ -1,0 +1,10 @@
+[Unit]
+Description=fortyfives.net daily report email
+
+[Timer]
+# 6 am US Eastern: the evening's games are over and the daily check has run.
+OnCalendar=*-*-* 11:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

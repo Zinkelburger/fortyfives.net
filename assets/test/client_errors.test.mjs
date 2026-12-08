@@ -27,6 +27,9 @@ test('only this site\'s scripts count, named without their digest', () => {
   assert.equal(ownSource(`${ORIGIN}/assets/admin.js?vsn=d`, ORIGIN), 'admin.js')
   assert.equal(ownSource('chrome-extension://abcdef/content.js', ORIGIN), null)
   assert.equal(ownSource('https://example.com/assets/app.js', ORIGIN), null)
+  // A script a wallet browser put into the page names the page.
+  assert.equal(ownSource(`${ORIGIN}/play`, ORIGIN), null)
+  assert.equal(ownSource(`${ORIGIN}/game/A6A6B1B2C3D4`, ORIGIN), null)
   assert.equal(ownSource('', ORIGIN), null)
   assert.equal(ownSource(undefined, ORIGIN), null)
 })
@@ -70,6 +73,18 @@ test('a rejection from this site\'s scripts is sent', () => {
   const reason = {message: 'no connection', stack: `Error\n at f (${ORIGIN}/assets/app-abc.js:1:10)`}
   listeners.unhandledrejection({reason})
   assert.deepEqual(sent.map(s => s.data), [{kind: 'rejection', message: 'no connection', source: 'promise'}])
+})
+
+test('a hook push the connection could not deliver is not a script error', () => {
+  const {mount, listeners} = page()
+  const {sent} = mount()
+  const stack = `Error\n at f (${ORIGIN}/assets/app-abc.js:1:10)`
+  listeners.unhandledrejection({reason: {message: 'unable to push hook event. LiveView not connected', stack}})
+  listeners.unhandledrejection({reason: {message: 'Failed to push hook event: push timeout', stack}})
+  assert.deepEqual(sent, [])
+  // The server refusing the event is still one.
+  listeners.unhandledrejection({reason: {message: 'Failed to push hook event: failed with reason: {}', stack}})
+  assert.deepEqual(sent.map(s => s.data.message), ['Failed to push hook event: failed with reason: {}'])
 })
 
 test('after a live navigation the next page\'s hook sends', () => {

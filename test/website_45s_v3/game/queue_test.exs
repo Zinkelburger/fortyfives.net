@@ -389,6 +389,31 @@ defmodule Website45sV3.Game.QueueTest do
       assert seats.() == [nil, nil, nil, nil]
     end
 
+    test "a tapped open seat is the joiner's, and a seated player moves to an open one" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      [a, b, c] = players = for name <- ~w(A B C), do: {name, unique("queue_user_")}
+      on_exit(fn -> for player <- players, do: QueueStarter.remove_player(player) end)
+      seats = fn -> QueueStarter.lineup() |> elem(2) |> Enum.map(&(&1 && elem(&1, 0))) end
+
+      :ok = QueueStarter.add_player(a, nil, seat: 2)
+      assert seats.() == [nil, nil, "A", nil]
+
+      # A seat that is taken: the first open one, as without a tap.
+      :ok = QueueStarter.add_player(b, nil, seat: 2)
+      assert seats.() == ["B", nil, "A", nil]
+
+      assert :ok = QueueStarter.move_player(elem(b, 1), 3)
+      assert seats.() == [nil, nil, "A", "B"]
+      assert {:error, :not_moved} = QueueStarter.move_player(elem(b, 1), 2)
+      assert {:error, :not_moved} = QueueStarter.move_player(elem(b, 1), 7)
+      assert {:error, :not_moved} = QueueStarter.move_player(elem(c, 1), 0)
+      assert seats.() == [nil, nil, "A", "B"]
+
+      # Another tab of a queued player moves them.
+      :ok = QueueStarter.add_player(a, nil, seat: 0)
+      assert seats.() == ["A", nil, nil, "B"]
+    end
+
     test "two players swap between partners and opponents; one alone cannot swap" do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       [a, b] = players = for name <- ~w(A B), do: {name, unique("queue_user_")}

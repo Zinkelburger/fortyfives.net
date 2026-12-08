@@ -685,6 +685,36 @@ defmodule Website45sV3Web.QueueLiveTest do
       render_click(mine, "leave")
     end
 
+    test "an open seat is a button: it seats a visitor there and moves a queued player",
+         %{conn: conn} do
+      me = unique("qlt_user_")
+      other = unique("qlt_user_")
+      {:ok, mine, _html} = conn |> anon_conn(me) |> live(~p"/play")
+      {:ok, theirs, _html} = conn |> anon_conn(other) |> live(~p"/play")
+
+      html = mine |> element("button#queue-seat-2") |> render_click()
+      assert seat_names(html) == ["Open", "Open", "You", "Open"]
+      assert has_element?(mine, "#leave-queue-button")
+      assert seat_boxes(html) == 4
+
+      wait_until(fn -> seat_names(render(theirs)) == ["Open", "Open", "Anonymous1", "Open"] end)
+
+      # A taken seat is no button, and asking for it by hand moves nobody.
+      refute has_element?(theirs, "button#queue-seat-2")
+      html = theirs |> element("button#queue-seat-3") |> render_click()
+      assert seat_names(html) == ["Open", "Open", "Anonymous1", "You"]
+      html = render_hook(theirs, "sit", %{"seat" => "2"})
+      assert seat_names(html) == ["Open", "Open", "Anonymous1", "You"]
+
+      # In the queue, an open seat moves the player to it.
+      html = mine |> element("button#queue-seat-0") |> render_click()
+      assert seat_names(html) == ["You", "Open", "Open", "Anonymous2"]
+      wait_until(fn -> seat_names(render(theirs)) == ["Anonymous1", "Open", "Open", "You"] end)
+
+      render_click(mine, "leave")
+      render_click(theirs, "leave")
+    end
+
     test "the swap button changes partners for everyone, and only the queued can use it",
          %{conn: conn} do
       me = unique("qlt_user_")
@@ -1327,6 +1357,22 @@ defmodule Website45sV3Web.QueueLiveTest do
       refute has_element?(lobby, "#leave-queue-button")
       assert player_cards(html) == ["Anonymous"]
       assert [%{display_name: "Anonymous"}] = queue_metas("private_queue:#{private_id}", user)
+    end
+
+    test "an open seat on the Play a Friend tab makes a table with its creator in that seat",
+         %{conn: conn} do
+      user = unique("qlt_user_")
+      conn = anon_conn(conn, user)
+
+      {:ok, view, _html} = live(conn, ~p"/play?tab=private")
+
+      {:error, {:live_redirect, %{to: "/play/" <> private_id = path}}} =
+        view |> element("button#friend-seat-2") |> render_click()
+
+      {:ok, lobby, _html} = live(conn, path)
+      render(lobby)
+
+      assert [nil, nil, %{id: ^user}, nil] = PrivateQueueManager.seating(private_id)
     end
 
     test "a lost connection frees the seat and coming back takes one", %{conn: conn} do

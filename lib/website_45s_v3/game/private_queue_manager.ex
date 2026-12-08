@@ -70,10 +70,11 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   @doc """
   Creates a lobby, with nobody seated: its owner's page takes a seat when it
-  opens, as everyone's does.
+  opens, as everyone's does. `seat:` is the seat (0-3) the owner sits in
+  then, when they made the table by tapping one.
   """
-  def create_queue(id, owner_id, remote_ip \\ nil) do
-    GenServer.call(__MODULE__, {:create_queue, id, owner_id, remote_ip})
+  def create_queue(id, owner_id, remote_ip \\ nil, opts \\ []) do
+    GenServer.call(__MODULE__, {:create_queue, id, owner_id, remote_ip, opts[:seat]})
   end
 
   @doc """
@@ -207,8 +208,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @impl true
-  def handle_call({:create_queue, id, owner_id, remote_ip}, _from, state) do
-    handle_create_queue(id, owner_id, remote_ip, state)
+  def handle_call({:create_queue, id, owner_id, remote_ip, seat}, _from, state) do
+    handle_create_queue(id, owner_id, remote_ip, seat, state)
   end
 
   def handle_call({:reopen_queue, id, owner_id}, _from, state) do
@@ -319,7 +320,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     {:reply, :ok, %{state | tables: Map.delete(state.tables, user_id)}}
   end
 
-  defp handle_create_queue(id, owner_id, remote_ip, state) do
+  defp handle_create_queue(id, owner_id, remote_ip, seat, state) do
     now = System.system_time(:second)
     last = Map.get(state.last_created, owner_id, 0)
 
@@ -344,7 +345,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
           "Private lobby #{lobby_tag(id)}: created by #{QueueHolders.short_id(owner_id)}"
         )
 
-        queues = Map.put(state.queues, id, new_queue(owner_id))
+        queue = Map.put(new_queue(owner_id), :owner_seat, seat)
+        queues = Map.put(state.queues, id, queue)
         last_created = Map.put(state.last_created, owner_id, now)
         state = %{state | queues: queues, last_created: last_created}
         {:reply, :ok, at_table(state, id, owner_id)}
@@ -397,7 +399,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
         holders = QueueHolders.hold(state.holders, caller, {id, user_id}, opts[:on_drop])
 
-        queue = queue |> shown_as(user_id, incoming_name) |> ask_seat(user_id, opts[:seat])
+        {seat, queue} = asked_seat(queue, user_id, opts[:seat])
+        queue = queue |> shown_as(user_id, incoming_name) |> ask_seat(user_id, seat)
         state = at_table(%{state | holders: holders}, id, user_id)
         state = seat_players(id, queue, updated_players, state)
         announce(id)
@@ -672,6 +675,14 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   # A joining player's choice of seat, if it is open.
+  # The seat a joining player gets if it is open: the one they tap now, or
+  # for the owner sitting down the first time, the one they made the table
+  # by tapping (`create_queue/4`).
+  defp asked_seat(%{owner: user_id} = queue, user_id, seat),
+    do: {seat || queue[:owner_seat], Map.delete(queue, :owner_seat)}
+
+  defp asked_seat(queue, _user_id, seat), do: {seat, queue}
+
   defp ask_seat(%{seats: seats} = queue, user_id, seat) do
     if seat in @seats and seat not in Map.values(seats),
       do: %{queue | seats: Map.put(seats, user_id, seat)},

@@ -57,7 +57,9 @@ defmodule Website45sV3.Game.QueueStarter do
 
   Options: `on_drop:` — run if the player is dropped because every process
   holding them exited (see `QueueHolders`); `requester:` — for a bot, the
-  player who added it, whom it leaves the queue with.
+  player who added it, whom it leaves the queue with; `seat:` — the open
+  seat (0-3) they tapped, theirs if it is still open, and where a player
+  already in the queue moves to.
   """
   def add_player({player_name, player_id}, remote_ip \\ nil, opts \\ []) do
     GenServer.call(__MODULE__, {:add_player, {player_name, player_id}, remote_ip, opts})
@@ -80,6 +82,10 @@ defmodule Website45sV3.Game.QueueStarter do
   seated player can.
   """
   def swap_partners(player_id), do: GenServer.call(__MODULE__, {:swap_partners, player_id})
+
+  @doc "Moves a seated player to an open seat (0-3)."
+  def move_player(player_id, seat),
+    do: GenServer.call(__MODULE__, {:move_player, player_id, seat})
 
   @doc """
   If the player is waiting, the calling process holds their place too and
@@ -146,7 +152,8 @@ defmodule Website45sV3.Game.QueueStarter do
         # Adding them twice would start a broken game with a duplicate seat;
         # the new tab holds the place too.
         holders = QueueHolders.hold(state.holders, caller, player_id, opts[:on_drop])
-        {:reply, :ok, %{state | holders: holders}}
+        {_result, state} = move(%{state | holders: holders}, player_id, opts[:seat])
+        {:reply, :ok, state}
 
       ActiveGames.find_game(player_id) != nil ->
         # One game per session: they should rejoin (or abandon) that game
@@ -166,7 +173,8 @@ defmodule Website45sV3.Game.QueueStarter do
 
         holders = QueueHolders.hold(state.holders, caller, player_id, opts[:on_drop])
         requesters = put_requester(state.requesters, player_id, opts[:requester])
-        state = %{state | holders: holders, requesters: requesters}
+        seats = ask_seat(state.seats, player_id, opts[:seat])
+        state = %{state | holders: holders, requesters: requesters, seats: seats}
         {:reply, :ok, state |> settle(updated_players) |> maybe_start_game()}
     end
   end
@@ -190,6 +198,11 @@ defmodule Website45sV3.Game.QueueStarter do
     if Map.has_key?(state.seats, player_id) and seats != state.seats,
       do: {:reply, :ok, announce(%{state | seats: seats})},
       else: {:reply, {:error, :not_swapped}, state}
+  end
+
+  def handle_call({:move_player, player_id, seat}, _from, state) do
+    {result, state} = move(state, player_id, seat)
+    {:reply, result, state}
   end
 
   def handle_call({:hold_if_queued, player_id, opts}, {caller, _tag}, state) do
@@ -303,6 +316,20 @@ defmodule Website45sV3.Game.QueueStarter do
       [] -> seats
     end
   end
+
+  # The seat a joining player tapped is theirs while it is open; `settle/2`
+  # gives them the first open one otherwise.
+  defp ask_seat(seats, player_id, seat) do
+    if open_seat?(seats, seat), do: Map.put(seats, player_id, seat), else: seats
+  end
+
+  defp move(state, player_id, seat) do
+    if Map.has_key?(state.seats, player_id) and open_seat?(state.seats, seat),
+      do: {:ok, announce(%{state | seats: Map.put(state.seats, player_id, seat)})},
+      else: {{:error, :not_moved}, state}
+  end
+
+  defp open_seat?(seats, seat), do: seat in [0, 1, 2, 3] and seat not in Map.values(seats)
 
   defp announce(state) do
     version = state.version + 1

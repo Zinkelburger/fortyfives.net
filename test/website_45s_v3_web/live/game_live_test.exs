@@ -1009,7 +1009,7 @@ defmodule Website45sV3Web.GameLiveTest do
     test "a table with a code gathers again under its code", %{conn: conn} do
       user = unique("info_user_")
       {game_name, pid} = start_game(user)
-      code = Website45sV3.Game.TableCodes.fresh()
+      code = TableCodes.fresh()
       send(pid, {:private_table, Ecto.UUID.generate(), code, %{id: code}})
 
       attrs = pid |> :sys.get_state() |> GameEvents.finalize(:normal)

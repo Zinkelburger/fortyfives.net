@@ -12,6 +12,7 @@ defmodule Website45sV3Web.SlotRoutingTest do
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.QueueStarter
   alias Website45sV3.Game.TableCodes
+  alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
 
   setup do
@@ -154,9 +155,9 @@ defmodule Website45sV3Web.SlotRoutingTest do
 
     test "a network out of wrong codes is not shown which codes have a table", %{conn: conn} do
       ip = "203.0.113.77"
-      on_exit(&Website45sV3.Security.RateLimiter.reset/0)
-      for n <- 1..20, do: Website45sV3.Security.RateLimiter.check_table_code_miss(ip, "wrong#{n}")
-      assert Website45sV3.Security.RateLimiter.table_codes_exhausted?(ip)
+      on_exit(&RateLimiter.reset/0)
+      for n <- 1..20, do: RateLimiter.check_table_code_miss(ip, "wrong#{n}")
+      assert RateLimiter.table_codes_exhausted?(ip)
 
       # Asked nothing on the live slot.
       code = remembered_code()

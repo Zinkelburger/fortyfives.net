@@ -340,15 +340,13 @@ compares the files and checks that the pieces are running.
 | Alerts | `/usr/local/sbin/fortyfives-alert` | Writes to journald (tag `fortyfives-alert`) and emails `ALERT_TO` from `/etc/fortyfives/alert.env` through SES with the site's send-only credentials. `apply.sh` fills `ALERT_TO` with the admin accounts' addresses (`ADMIN_USER_IDS`) the first time; edit the file to change it. |
 | Login alert | `/usr/local/sbin/fortyfives-login-alert`, last line of `/etc/pam.d/sshd` | One alert the first time anyone logs in from an address not in `/var/lib/fortyfives/ssh-known-sources`. It is sent while the session opens. |
 | Error watch | `fortyfives-watch.timer` (every 5 minutes) | App log lines at `[error]` or above, requests nginx answered with a 5xx, nginx's own `crit` lines, and the live web container unhealthy on two runs in a row. The first finding is emailed at once; what follows is held and sent together an hour later. State in `/var/lib/fortyfives/watch.*`. |
-| Daily report | `fortyfives-daily-report.timer` (11:00 UTC) | One email a day: the app's health summary (visitors, games, crashes, sign-ups), error lines and requests by status for 24 hours, the age of the newest backup on and off the host, the release, disk, and the daily check's result. Counts only. Stop it with `systemctl disable --now fortyfives-daily-report.timer`; `apply.sh` leaves a timer that was turned off alone. |
-| Daily check | `fortyfives-host-check.timer` (08:30 UTC) | Containers up and healthy, a database backup under 26 hours old (and, once set up, an off-host copy under 28 hours old), 14 days left on the certificate, disk under 85%, auditd/fail2ban/ufw on, audit rules loaded, no failed units, no password logins, only root has uid 0, `authorized_keys` unchanged, only 22/80/443 listening, no packaged file modified, no reboot pending for over a week. Alerts when the list of problems changes, weekly while it stays, and once when it clears. |
+| Daily check | `fortyfives-host-check.timer` (08:30 UTC) | Containers up and healthy, a database backup under 26 hours old (and, once set up, an off-host copy under 28 hours old), 14 days left on the certificate, disk under 85%, auditd/fail2ban/ufw on, audit rules loaded, no failed units, no password logins, only root has uid 0, `authorized_keys` unchanged, only 22/80/443 listening, no packaged file modified, no reboot pending for over a week. Alerts when the list of problems changes and weekly while it stays; nothing is emailed when it clears. |
 | Reboot for updates | `fortyfives-quiet-reboot.timer` (07:15 UTC) | Only when `/var/run/reboot-required` exists. Waits up to 45 minutes for running games to end, skips while a deploy is draining, otherwise tries the next day. See [Reboots](#reboots). |
 | Uptime | `.github/workflows/uptime.yml` | Every 30 minutes from GitHub, straight to the server: `/healthz`, `/healthz/auth`, certificate expiry. GitHub emails a failed run to whoever last edited the schedule. |
 
 ```sh
 ssh twic-vps fortyfives-host-check --print                  # the daily check, now
 ssh twic-vps fortyfives-watch --print                       # errors and failed requests, last hour
-ssh twic-vps fortyfives-daily-report --print                # the daily report, now, unsent
 ssh twic-vps 'echo test | fortyfives-alert "test alert"'    # send an alert
 ssh twic-vps 'ausearch --input-logs -k exec -ts today -i'   # commands run in login sessions
 ssh twic-vps 'ausearch --input-logs -k ssh-keys -i'         # changes to /root/.ssh
@@ -548,8 +546,7 @@ Any S3-compatible store works (Cloudflare R2:
 on the host before it uploads, so the store only ever holds ciphertext.
 `RESTIC_PASSWORD` is the only way back in: keep a copy that is not on the
 host, or the bucket is useless on the day it is needed. The daily check
-alerts when the newest copy is over 28 hours old, and the daily report
-gives its age.
+alerts when the newest copy is over 28 hours old.
 
 ```sh
 ssh twic-vps fortyfives-offsite-backup            # copy now, if there is a new backup

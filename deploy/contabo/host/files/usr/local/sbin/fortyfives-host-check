@@ -6,8 +6,8 @@
 #   fortyfives-host-check --print  # prints only, never alerts
 #
 # It alerts (fortyfives-alert) when the list of problems differs from the
-# last run, repeats an unchanged list once a week, and says so when the list
-# becomes empty again.
+# last run and repeats an unchanged list once a week. Only problems are
+# emailed: the list becoming empty again goes to journald alone.
 set -u
 state=/var/lib/fortyfives
 last=$state/host-check.last
@@ -118,7 +118,7 @@ if [ -s "$problems" ]; then
       "fortyfives.net host check: $(wc -l < "$problems") problem(s)" && cp "$problems" "$last"
   fi
 elif [ -s "$last" ]; then
-  echo "Everything the daily host check looks at is fine again." |
-    /usr/local/sbin/fortyfives-alert "fortyfives.net host check: all clear" && : > "$last"
+  echo "fortyfives.net host check: all clear" | logger -t fortyfives-alert
+  : > "$last"
 fi
 exit 0

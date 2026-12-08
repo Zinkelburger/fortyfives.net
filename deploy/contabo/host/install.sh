@@ -86,7 +86,6 @@ put usr/local/sbin/fortyfives-login-alert 755 || true
 put usr/local/sbin/fortyfives-host-check 755 || true
 put usr/local/sbin/fortyfives-quiet-reboot 755 || true
 put usr/local/sbin/fortyfives-watch 755 || true
-put usr/local/sbin/fortyfives-daily-report 755 || true
 put usr/local/sbin/fortyfives-offsite-backup 755 || true
 
 # Alerts go to the site's admin accounts (ADMIN_USER_IDS in the site's .env)
@@ -126,10 +125,9 @@ if ! grep -q fortyfives-login-alert /etc/pam.d/sshd; then
   say "added the login alert to /etc/pam.d/sshd (previous file: $state/pam.d-sshd.before)"
 fi
 
-# --- Timers: daily check, quiet reboot, error watch, daily report, off-host
-# backup. A timer someone disabled on purpose (`systemctl disable --now`)
+# --- Timers: daily check, quiet reboot, error watch, off-host backup. A timer someone disabled on purpose (`systemctl disable --now`)
 # stays off: only one this script has never enabled is turned on.
-jobs="host-check quiet-reboot watch daily-report offsite-backup"
+jobs="host-check quiet-reboot watch offsite-backup"
 units_changed=
 for job in $jobs; do
   put "etc/systemd/system/fortyfives-$job.service" 644 && units_changed=1

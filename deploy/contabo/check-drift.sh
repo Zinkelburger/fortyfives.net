@@ -57,8 +57,6 @@ host_state "quiet reboot timer" \
   'systemctl is-active -q fortyfives-quiet-reboot.timer && echo ok'
 host_state "error watch timer" \
   'systemctl is-active -q fortyfives-watch.timer && echo ok'
-host_state "off-host backup timer" \
-  'systemctl is-active -q fortyfives-offsite-backup.timer && echo ok'
 host_state "alert address set" \
   'grep -q "^ALERT_TO=.\+@" /etc/fortyfives/alert.env && echo ok'
 

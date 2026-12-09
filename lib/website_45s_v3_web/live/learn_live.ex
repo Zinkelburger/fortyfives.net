@@ -12,7 +12,7 @@ defmodule Website45sV3Web.LearnLive do
      |> SiteTracking.put_data(%{layout: RulesGuide.layout()})
      |> assign(
        rules_layout: RulesGuide.layout(),
-       page_title: "Forty Fives Rules (45s)",
+       page_title: "45s Card Game Rules - Forty Fives",
        meta_description:
          "Forty Fives (45s) is played by four people in two teams. Each player gets five cards, the high bidder names trump, and the first team to 120 points wins.",
        json_ld: RulesGuide.questions_json_ld(),

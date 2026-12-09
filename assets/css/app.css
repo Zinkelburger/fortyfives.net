@@ -805,9 +805,10 @@ input[type='checkbox'], input[type='radio'] {
 }
 
 /* The first part opens with space alone: a rule there cut the opening off
-   from the page. */
+   from the page. More space than between two parts, which have a rule to
+   keep them apart; less, and the table crowded the heading. */
 .learn-body > .learn-hero + section {
-        margin-top: 40px;
+        margin-top: 72px;
         padding-top: 0;
         border-top: 0;
 }

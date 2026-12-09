@@ -21,6 +21,51 @@ from tbot import TABLE_PATH, get_driver, live_socket_connected
 SIZES = [(320, 480), (320, 568), (360, 640), (390, 844), (430, 932),
          (600, 800), (601, 800), (568, 320), (844, 390), (1400, 900)]
 
+# Notes, for the element about to be tapped, what the press landed on and
+# whether a click reached the element.
+TAP_WATCH = r"""
+if (!window.__tapWatch) {
+  window.__tapWatch = true;
+  const label = n => n instanceof Element ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') : String(n);
+  document.addEventListener('pointerdown', e => {
+    const t = window.__tap;
+    if (t && !t.down) t.down = {on: label(e.target), ours: t.el.contains(e.target)};
+  }, true);
+  document.addEventListener('click', e => {
+    const t = window.__tap;
+    if (t && t.el.contains(e.target)) t.clicked = true;
+  }, true);
+}
+window.__tap = {el: arguments[0], down: null, clicked: false};
+"""
+TAP_SEEN = "const t = window.__tap; return t ? {down: t.down, clicked: t.clicked} : null"
+
+# From the patch that brings the bid keys, every frame for a second: what a
+# tap at the centre of each key would land on, if not the key.
+KEYS_WATCH = r"""
+if (!window.__keysCovered) {
+  window.__keysCovered = [];
+  window.__keysDeals = 0;
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.id !== 'bidding-panel') continue;
+      window.__keysDeals++;
+      const began = performance.now(), covered = [];
+      const frame = () => {
+        const at = Math.round(performance.now() - began);
+        for (const key of document.querySelectorAll('#bidding-panel button')) {
+          const r = key.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          if (hit && !key.contains(hit)) covered.push({at, key: key.id, under: (hit.closest('[id]') || hit).id || hit.tagName});
+        }
+        if (at < 1000) requestAnimationFrame(frame); else window.__keysCovered.push(covered);
+      };
+      frame();
+    }
+  }).observe(document.body, {subtree: true, childList: true});
+}
+"""
+
 
 class MobileCheck:
     def __init__(self, url, out):
@@ -41,9 +86,79 @@ class MobileCheck:
         d.execute_cdp_cmd('Emulation.setTouchEmulationEnabled', {'enabled': w < 1000})
         d.execute_script('window.scrollTo(0, 0)')
 
-    def click(self, d, selector):
-        self.wait(lambda: d.find_element(By.CSS_SELECTOR, selector).is_enabled())
-        d.find_element(By.CSS_SELECTOR, selector).click()
+    def tap(self, d, target, ready=None):
+        """Taps an element (or the first one a selector finds) and returns
+        True once the browser has clicked it.
+
+        The driver works out where the element is, checks nothing is over
+        it, then presses there: three steps, and the page can change between
+        them. A press that landed on something else (a card passing over a
+        bid key on its way to the hand) is no click at all, without a trace;
+        left at that, the test fails twenty seconds later waiting for what
+        the tap should have done. So the page notes what each press landed
+        on and whether a click reached the element:
+
+          - a click reached it: done;
+          - the press landed on something else, or the driver saw something
+            over it: said in the log, and the tap is made again;
+          - the press landed on the element and no click came: the table
+            lost the tap (a patch took the element out of the page between
+            press and release, see held_tap). That is a defect in the table,
+            and fails here, saying so.
+
+        A selector is looked up again on every try, and waited for while its
+        element is disabled. An element given as such cannot be looked up
+        again: once it is disabled nothing is tapped and False comes back,
+        and once it has left the page StaleElementReferenceException does,
+        so the caller can look again. `ready`, if given, has to hold before
+        each try.
+        """
+        given = not isinstance(target, str)
+        name = None if given else target
+        gone, clicked = [], []
+
+        def attempt():
+            nonlocal name
+            if ready and not ready():
+                return False
+            if given:
+                try:
+                    if not target.is_enabled():
+                        return True
+                except StaleElementReferenceException as error:
+                    gone.append(error)
+                    return True
+            el = target if given else d.find_element(By.CSS_SELECTOR, target)
+            if not el.is_enabled():
+                return False
+            name = name or el.get_attribute('id') or el.tag_name
+            d.execute_script(TAP_WATCH, el)
+            try:
+                el.click()
+            except ElementClickInterceptedException as error:
+                print(f'tap on {name}: {error.msg.splitlines()[0]}; tapping again', flush=True)
+                return False
+            seen = d.execute_script(TAP_SEEN)
+            # The click can reach the page a moment after the driver's
+            # release has returned.
+            until = time.monotonic() + .3
+            while seen and not seen['clicked'] and seen['down'] and seen['down']['ours'] and time.monotonic() < until:
+                time.sleep(.02)
+                seen = d.execute_script(TAP_SEEN)
+            # No note left: the tap took the browser to another page.
+            if seen is None or seen['clicked']:
+                clicked.append(True)
+                return True
+            down = seen['down']
+            assert not (down and down['ours']), f'tap lost: pressed on {name}, and no click came'
+            print(f"tap on {name} landed on {down['on'] if down else 'nothing'}; tapping again", flush=True)
+            return False
+        self.wait(attempt)
+        if gone:
+            raise gone[0]
+        if not clicked:
+            print(f"tap on {name or 'an element'}: disabled, not tapped", flush=True)
+        return bool(clicked)
 
     def state(self, d):
         return d.execute_script("return document.querySelector('#game-container')?.dataset || {}")
@@ -66,22 +181,15 @@ class MobileCheck:
         # The hand slides when it is sorted again (trump named, the kitty
         # picked up), and on a phone its cards overlap. The driver works out
         # where to tap once, so a card tapped while it slides is tapped where
-        # it was, which its neighbour may cover by the time it is at rest.
-        # The hand's own cards come to rest first (other things on the page,
-        # like a countdown, may keep moving), and a tap that still met
-        # another card is made again.
-        def tap():
-            if not d.execute_script('''
-              return [...document.querySelectorAll('#player-hand button[data-card]')]
-                .every(b => b.getAnimations().every(a => a.playState !== 'running'));
-            '''):
-                return False
-            try:
-                card.click()
-            except ElementClickInterceptedException:
-                return False
-            return True
-        self.wait(tap)
+        # it was, which its neighbour may cover by the time it is at rest,
+        # and a press on the neighbour is a click on the neighbour. So the
+        # hand's own cards come to rest first (other things on the page,
+        # like a countdown, may keep moving). Before every try: a patch can
+        # set the hand sliding again between two of them.
+        return self.tap(d, card, ready=lambda: d.execute_script('''
+          return [...document.querySelectorAll('#player-hand button[data-card]')]
+            .every(b => b.getAnimations().every(a => a.playState !== 'running'));
+        '''))
 
     def layout(self, d, label, w, h, vertical=True):
         self.viewport(d, w, h)
@@ -168,6 +276,22 @@ class MobileCheck:
         self.checked.add('held-tap')
         print('PASS a tap held through a patch counts', flush=True)
 
+    def keys_clear(self, d):
+        """Nothing takes a tap meant for a bid key while a new hand is dealt.
+
+        The dealt cards come from the middle of the table to the hand, over
+        the bid keys, and they are buttons (disabled ones while bidding): a
+        press on one is no click. They used to take the pointer on the way,
+        each key for a few frames; a tap in one of those was lost. Read off
+        the page that saw this hand dealt: every frame of the first second,
+        what a tap at the centre of each key would have landed on.
+        """
+        covered = self.wait(lambda: d.execute_script(
+            "return window.__keysCovered.length < window.__keysDeals ? null : {frames: window.__keysCovered.flat()}"))['frames']
+        assert not covered, ('over a bid key during the deal', covered[:12])
+        self.checked.add('keys-clear')
+        print('PASS the dealt cards take no taps over the bid keys', flush=True)
+
     def matrix(self, d, phase):
         for w, h in SIZES:
             self.layout(d, phase, w, h)
@@ -211,7 +335,7 @@ class MobileCheck:
             d.get(self.url + '/play?tab=private' if i == 0 else lobby)
             self.wait(lambda: live_socket_connected(d))
             if i == 0:
-                self.click(d, '#create-private-button')
+                self.tap(d, '#create-private-button')
                 self.wait(lambda: TABLE_PATH.search(d.current_url))
                 lobby = self.lobby = d.current_url
             # Navigation can resolve before the new view has mounted.
@@ -249,14 +373,14 @@ class MobileCheck:
         self.viewport(d, 844, 390)
         assert self.selected(d) == keep
         self.viewport(d)
-        self.click(d, '#open-scores')
+        self.tap(d, '#open-scores')
         self.wait(lambda: bool(d.find_elements(By.ID, 'game-dialog')))
         assert d.execute_script("return document.activeElement.id") == 'close-score-overlay'
         self.dialog_matrix(d, 'scores')
         # A different player's server update must not unlock the modal backdrop.
         other = next(p for p in self.drivers if p != d and self.state(p).get('confirmDiscardClicked') != 'true')
-        self.click(other, 'button[data-card]')
-        self.click(other, '#confirm-discard-button')
+        self.tap(other, 'button[data-card]')
+        self.tap(other, '#confirm-discard-button')
         self.wait(lambda: self.state(other).get('confirmDiscardClicked') == 'true')
         assert d.execute_script("document.querySelector('#open-scores').focus(); return !!document.activeElement.closest('#game-dialog')")
         assert self.selected(d) == keep
@@ -271,16 +395,18 @@ class MobileCheck:
         self.wait(lambda: not d.find_elements(By.ID, 'game-dialog'))
         assert d.execute_script("return document.activeElement.id") == 'open-scores'
         assert self.selected(d) == keep
-        self.click(d, '#open-rules')
+        self.tap(d, '#open-rules')
         self.wait(lambda: bool(d.find_elements(By.CLASS_NAME, 'quick-rules')))
         self.dialog_matrix(d, 'rules', fits=True)
-        self.click(d, '#close-score-overlay')
+        self.tap(d, '#close-score-overlay')
         self.wait(lambda: not d.find_elements(By.ID, 'game-dialog'))
         for button in d.find_elements(By.CSS_SELECTOR, 'button[data-card][aria-pressed="true"]'):
             self.tap_card(d, button)
         print('PASS selection, keep limit, keyboard, rotation, dialogs', flush=True)
 
     def play(self):
+        for d in self.drivers:
+            d.execute_script(KEYS_WATCH)
         deadline = time.monotonic() + 600
         while time.monotonic() < deadline:
             phase = self.state(self.drivers[0]).get('phase')
@@ -290,7 +416,7 @@ class MobileCheck:
                 self.matrix(self.drivers[0], 'final-scoring')
                 # A private table has no Back to lobby; the 45 is the way out.
                 assert not self.drivers[0].find_elements(By.CSS_SELECTOR, '[phx-click="exit_game"]')
-                self.click(self.drivers[0], 'a.game-brand')
+                self.tap(self.drivers[0], 'a.game-brand')
                 self.wait(lambda: '/play' in self.drivers[0].current_url)
                 print('PASS complete game and return to lobby', flush=True)
                 self.next_game(self.drivers[1:])
@@ -318,7 +444,7 @@ class MobileCheck:
                     for card in cards[:5]:
                         self.tap_card(d, card)
                     self.wait(lambda: len(self.selected(d)) == 5)
-                    self.click(d, '#confirm-discard-button')
+                    self.tap(d, '#confirm-discard-button')
                     self.wait(lambda: self.state(d).get('confirmDiscardClicked') == 'true' or self.state(d).get('phase') != 'Discard')
                 continue
             current = next((d for d in self.drivers if self.state(d).get('currentTurn') == 'true'), None)
@@ -335,17 +461,20 @@ class MobileCheck:
                     if 'held-tap' not in self.checked and current.find_elements(By.ID, 'step-bid'):
                         self.held_tap(current)
                     else:
-                        self.click(current, '[phx-value-bid-number="15"]')
-                        self.click(current, '[phx-value-bid-suit="hearts"]')
+                        self.tap(current, '[phx-value-bid-number="15"]')
+                        self.tap(current, '[phx-value-bid-suit="hearts"]')
                     if 'bidding-selected' not in self.checked:
                         self.wait(lambda: current.find_element(By.ID, 'confirm-bid-button').is_enabled())
                         self.matrix(current, 'bidding-selected')
-                    self.click(current, '#confirm-bid-button')
+                    self.tap(current, '#confirm-bid-button')
                 else:
-                    self.click(current, '#pass-bid-button')
+                    self.tap(current, '#pass-bid-button')
                     self.wait(lambda: 'Confirm Pass' in current.find_element(By.ID, 'confirm-bid-button').text)
-                    self.click(current, '#confirm-bid-button')
+                    self.tap(current, '#confirm-bid-button')
                 self.wait(lambda: self.state(current).get('currentTurn') != 'true' or self.state(current).get('phase') != 'Bidding')
+                # A hand dealt at the table (the first was there when the page came).
+                if 'keys-clear' not in self.checked and (current.execute_script('return window.__keysDeals') or 0) > 0:
+                    self.keys_clear(current)
             elif state.get('phase') == 'Playing':
                 if 'playing' not in self.checked:
                     self.matrix(current, 'playing')
@@ -354,7 +483,7 @@ class MobileCheck:
                     # put while we check actual played cards at every size.
                     self.matrix(current, 'playing-trick')
                 if 'reconnect' not in self.checked:
-                    self.click(current, 'button[data-card]:not(:disabled)')
+                    self.tap(current, 'button[data-card]:not(:disabled)')
                     assert len(self.selected(current)) == 1
                     current.execute_script('window.liveSocket.disconnect()')
                     self.wait(lambda: not live_socket_connected(current))
@@ -363,7 +492,10 @@ class MobileCheck:
                     self.wait(lambda: live_socket_connected(current))
                     self.wait(lambda: self.selected(current) == [])
                     for close in current.find_elements(By.CSS_SELECTOR, '#flash-info button'):
-                        close.click()
+                        try:
+                            self.tap(current, close)
+                        except StaleElementReferenceException:
+                            pass  # the notice left by itself
                     self.checked.add('reconnect')
                     print('PASS socket disconnect and reconnect clears stale selection', flush=True)
                     continue
@@ -392,8 +524,9 @@ class MobileCheck:
                     if 'playing-selected' not in self.checked:
                         self.capture(current, 'playing-selected-390')
                         self.checked.add('playing-selected')
-                    action.click()
-                    return 'submitted'
+                    # Play can go disabled between the look above and the tap
+                    # (a broadcast cleared the selection): select again.
+                    return 'submitted' if self.tap(current, action) else False
 
                 if self.wait(select_and_confirm) == 'changed':
                     continue
@@ -406,7 +539,7 @@ class MobileCheck:
         before = d.find_element(By.CSS_SELECTOR, pair).text
         swap = d.find_element(By.ID, 'swap-partners')
         assert swap.get_attribute('aria-label') == 'Change partners'
-        self.click(d, '#swap-partners')
+        self.tap(d, '#swap-partners')
         self.wait(lambda: d.find_element(By.CSS_SELECTOR, pair).text != before)
         mine = d.find_element(By.CSS_SELECTOR, f'{pair} .seat-mine').text
         partner = next(c.text for c in d.find_elements(By.CSS_SELECTOR, f'{pair} .player-card')
@@ -427,7 +560,7 @@ class MobileCheck:
         self.viewport(late)
         late.get(self.lobby)
         self.wait(lambda: live_socket_connected(late))
-        self.click(late, 'button.seat-open')
+        self.tap(late, 'button.seat-open')
         self.wait(lambda: late.current_url == stayed.current_url)
         self.wait(lambda: bool(late.find_elements(By.ID, 'next-game-button')))
         self.matrix(late, 'final-scoring-latecomer')
@@ -442,10 +575,10 @@ class MobileCheck:
         stayed = stayed + [late]
         # Everyone at the table taps Next game; the last tap starts it.
         for d in stayed[:-1]:
-            self.click(d, '#next-game-button')
+            self.tap(d, '#next-game-button')
             self.wait(lambda: d.find_element(By.ID, 'next-game-button').get_attribute('aria-pressed') == 'true')
         self.matrix(stayed[0], 'final-scoring-ready')
-        self.click(stayed[-1], '#next-game-button')
+        self.tap(stayed[-1], '#next-game-button')
         self.wait(lambda: len({d.current_url for d in stayed}) == 1
                   and '/game/' in stayed[0].current_url and stayed[0].current_url != finished)
         self.wait(lambda: all(self.state(d).get('phase') == 'Bidding' for d in stayed))

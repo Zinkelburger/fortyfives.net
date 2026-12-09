@@ -5,8 +5,11 @@
 //   - Cards that stay in your hand slide from their old place to the new one
 //     (FLIP on the real buttons, so they stay tappable throughout).
 //   - Cards new to your hand come from the middle of the table: the deal and
-//     the kitty. The cards dealt back after the keep come from the dealer's
-//     pack instead, on the deal's own schedule (deal.mjs).
+//     the kitty. They are the real buttons too. A dealt hand cannot be
+//     played yet and passes over the bid keys on the way, so it takes no
+//     taps until it lands; the kitty can be tapped as it comes. The cards
+//     dealt back after the keep come from the dealer's pack instead, on the
+//     deal's own schedule (deal.mjs).
 //   - Cards that leave your hand without reaching the trick (the discard)
 //     rise toward the table and fade.
 //   - A card that lands in the trick comes from your hand or from its
@@ -15,7 +18,8 @@
 // Anything that crosses from one part of the table to another is drawn by a
 // copy ("ghost") in a layer of its own over the page, so it is never hidden
 // behind the hand panel. Ghosts carry no ids or card attributes and ignore
-// the pointer. Only transform and opacity are animated.
+// the pointer. Only transform and opacity are animated (and pointer-events
+// held off, for a dealt card arriving in the hand).
 
 import {preloadCards} from './card_preload.mjs'
 
@@ -328,23 +332,25 @@ export const CardMotion = {
   animate(before) {
     if (!this.el.isConnected) return
     const running = new Set(this.flips.keys())
+    // Cards this patch caught on their way in from the table.
+    const landing = new Set([...this.flips].filter(([, animation]) => animation.landing).map(([key]) => key))
     for (const animation of this.flips.values()) animation.cancel()
     this.flips.clear()
     if (!this.live()) return
-    for (const step of planMotion(before, readTable(document), running)) this.run(step)
+    for (const step of planMotion(before, readTable(document), running)) this.run(step, landing.has(step.key))
   },
 
-  run(step) {
+  run(step, landing = false) {
     switch (step.kind) {
       case 'move': return this.handCard(step, [
         {transform: flipTransform(step.from, step.to, step.base), opacity: step.fromOpacity},
         {transform: step.base || 'none', opacity: step.opacity},
-      ], {duration: step.duration, easing: ARRIVE})
+      ], {duration: step.duration, easing: ARRIVE}, landing)
       case 'enter': return this.handCard(step, [
         {transform: flipTransform(step.from, step.to, step.base, 0.55), opacity: 0, offset: 0},
         {opacity: step.opacity, offset: 0.3},
         {transform: step.base || 'none', opacity: step.opacity, offset: 1},
-      ], {duration: TIMING.enter, delay: step.delay, easing: ARRIVE})
+      ], {duration: TIMING.enter, delay: step.delay, easing: ARRIVE}, true)
       case 'play':
         // The trick can be patched before the hand is (see above): the card
         // stays out of sight in the hand until LiveView removes it there.
@@ -372,12 +378,20 @@ export const CardMotion = {
     }
   },
 
-  // The real card button, so it can be tapped wherever it is.
-  handCard(step, keyframes, timing) {
+  // The real card button, so it can be tapped wherever it is. Except a
+  // disabled one on its way in from the table (`landing`, the deal): it
+  // crosses the bid keys, and a press on a disabled button is no click
+  // anywhere, so a tap meant for the key under it would be lost. It takes
+  // no taps until it has landed, even if a patch meanwhile turns the rest
+  // of its way into a shift. A card that can be tapped (the kitty, in the
+  // keep) keeps its taps all the way.
+  handCard(step, keyframes, timing, landing = false) {
     const el = document.getElementById(`card-button-${step.value}`)
     if (!el) return
-    const animation = el.animate(keyframes, {...timing, fill: 'backwards'})
+    const frames = landing && el.disabled ? keyframes.map(frame => ({...frame, pointerEvents: 'none'})) : keyframes
+    const animation = el.animate(frames, {...timing, fill: 'backwards'})
     animation.id = ID
+    animation.landing = landing
     this.flips.set(step.key, animation)
     const done = () => { if (this.flips.get(step.key) === animation) this.flips.delete(step.key) }
     animation.onfinish = animation.oncancel = done

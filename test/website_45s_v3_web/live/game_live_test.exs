@@ -1364,6 +1364,40 @@ defmodule Website45sV3Web.GameLiveTest do
       assert {^path, _flash} = assert_redirect(ann_view)
     end
 
+    test "a ready player starts the next game with bots for the players who have not tapped",
+         %{conn: conn} do
+      user = unique("table_user_")
+      {game_name, pid} = start_game(user)
+      finish_private_table(pid)
+      ann = Enum.at(GameController.get_game_state(pid).player_ids, 1)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
+
+      # The button counts the table's ready seats, and the offer is there.
+      assert has_element?(view, "#next-game-button", "Ready for next game")
+      view |> element("#next-game-button") |> render_click()
+      assert has_element?(view, "#next-game-button", "Ready 1/4 ✓")
+      assert has_element?(view, "#start-now-button", "Start with bots for Ann, Ben, Cat →")
+      refute has_element?(ann_view, "#start-now-button")
+
+      view |> element("#start-now-button") |> render_click()
+      {"/game/" <> next = path, _flash} = assert_redirect(view)
+      on_exit(fn -> kill_game(next) end)
+
+      # Ann's page keeps the final scores, with the game in progress to join.
+      [{next_pid, _}] = Registry.lookup(Website45sV3.Registry, next)
+      assert has_element?(ann_view, "#next-game-button", "Join game in progress →")
+      assert has_element?(ann_view, "#swap-partners[disabled]")
+      refute render(ann_view) =~ "Bot playing"
+      assert MapSet.member?(GameController.get_game_state(next_pid).auto_play_players, ann)
+
+      # Joining takes her seat back from the bot.
+      ann_view |> element("#next-game-button") |> render_click()
+      assert {^path, _flash} = assert_redirect(ann_view)
+      refute MapSet.member?(GameController.get_game_state(next_pid).auto_play_players, ann)
+    end
+
     test "Back to lobby tapped as the next game starts gives up the seat in it", %{conn: conn} do
       user = unique("table_user_")
       {game_name, pid} = start_game(user)

@@ -1632,6 +1632,65 @@ defmodule Website45sV3.Game.GameControllerTest do
       refute MapSet.member?(next.auto_play_players, first)
     end
 
+    test "a ready player starts without the others, whose seats bots hold until they join" do
+      [{_, first}, {_, second}, {_, third}, {_, gone}] = players = unique_players()
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{first}")
+      {pid, _rematch_id} = start_private_table(players)
+      finish_game(pid, %{team1: 1, team2: 0})
+      join_presence(pid, [first, second, third])
+
+      # Not before a tap of their own: the offer goes to ready players alone.
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{second}")
+      send(pid, {:start_now, first})
+      assert GameController.get_game_state(pid).phase == :final_scoring
+      send(pid, {:next_game, first})
+      state = GameController.get_game_state(pid)
+      assert GameController.player_view(state, first).can_start
+      refute GameController.player_view(state, second).can_start
+      send(pid, {:start_now, second})
+      assert GameController.get_game_state(pid).phase == :final_scoring
+      refute_received {:redirect, _}
+
+      send(pid, {:start_now, first})
+      {name, next} = next_game_of(first)
+      # The others' pages are not moved: they are offered the game.
+      assert_received {:started_without, "/game/" <> ^name}
+      refute_received {:redirect, _}
+      assert next.player_ids == [first, second, third, gone]
+      assert next.auto_play_players == MapSet.new([second, third, gone])
+      assert next.held == MapSet.new([second, third, gone])
+
+      # A page at the new table does not take its seat back; a tap does.
+      [{next_pid, _}] = Registry.lookup(Website45sV3.Registry, name)
+      state = join_presence(next_pid, [first, second])
+      assert MapSet.member?(state.auto_play_players, second)
+      send(next_pid, {:resume_control, second})
+      state = GameController.get_game_state(next_pid)
+      refute MapSet.member?(state.auto_play_players, second)
+      assert state.held == MapSet.new([third, gone])
+    end
+
+    test "a bot is ready from the table's first tap; nobody ready, nobody may start" do
+      unique = System.unique_integer([:positive])
+      humans = for n <- 1..3, do: {"Player#{n}", "offer_h#{n}_#{unique}"}
+      [{_, first}, {_, second} | _] = humans
+      {pid, _rematch_id} = start_private_table(humans ++ [{"Bot1", "bot_offer_#{unique}"}])
+      finish_game(pid, %{team1: 1, team2: 0})
+      join_presence(pid, [first, second])
+      view = fn -> GameController.player_view(GameController.get_game_state(pid), first) end
+
+      assert Enum.map(view.().next_seats, & &1.ready) == [false, false, false, false]
+      send(pid, {:next_game, first})
+      assert Enum.map(view.().next_seats, & &1.ready) == [true, false, false, true]
+      assert view.().can_start
+
+      send(pid, {:not_ready, first})
+      assert Enum.map(view.().next_seats, & &1.ready) == [false, false, false, false]
+      refute view.().can_start
+      send(pid, {:start_now, first})
+      assert GameController.get_game_state(pid).phase == :final_scoring
+    end
+
     test "only a player seated at a finished private table starts the next game" do
       [{_, first}, _, _, {_, quitter}] = players = unique_players()
       {pid, _rematch_id} = start_private_table(players)

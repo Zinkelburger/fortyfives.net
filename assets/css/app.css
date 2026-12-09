@@ -5089,6 +5089,10 @@ dialog.score-overlay::backdrop { background: transparent; }
 .table-tally { margin: 0; font-size: .9375rem; color: var(--muted, #a9c7db); }
 .table-tally strong { padding: 0 3px; font-size: 1.125rem; color: #d2e8f9; font-variant-numeric: tabular-nums; }
 .final-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+/* A table's own button, and under it the offer to start without the players
+   who have not tapped. The offer's row is kept from the start: when it
+   comes, nothing above it moves and it does not land under a finger. */
+.final-actions:has(> #next-game-button) { grid-auto-flow: row; grid-auto-rows: minmax(48px, auto); align-content: start; min-height: 104px; }
 /* A finished table's next game as it stands: its two pairs, who has tapped
    Next game, who is away. A change of partners flashes the pairs. */
 .next-pairs-wrap { position: relative; }
@@ -5099,13 +5103,21 @@ dialog.score-overlay::backdrop { background: transparent; }
 .next-pairs { width: 100%; max-width: none; margin: 0; gap: 8px; }
 .next-pairs .seat-pair { gap: 6px; padding: 6px; border: 1px solid #1d4562; background: transparent; }
 .next-pairs .seat-vs { min-width: 0; }
-.next-pairs .player-card { min-height: 2.75rem; padding: 4px 8px; background: #16374e; }
+/* Every seat is as tall as one with a note under its name ("✓ ready",
+   "away"), so a tap never moves the tally and the buttons under the pairs. */
+.next-pairs .player-card { min-height: 3.0625rem; padding: 4px 8px; background: #16374e; }
 .next-pairs .player-card-away { background: transparent; }
+/* Nothing left to rearrange (the next game has started): the button keeps
+   its place between the pairs, unseen. */
+.next-pairs .seat-swap-off { visibility: hidden; }
 .next-pairs .player-card p:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .next-pairs .player-card-note { margin: 0; font-size: .8125rem; }
 .next-pairs .player-card-ready { background: #0d3328; }
 .player-card-ready .player-card-note { color: #86e0ad; font-weight: 700; }
-.game .blue-button.ready-button { background: transparent; border-color: #86e0ad; color: #86e0ad; }
+/* A table's "Ready for next game" is green, as the ready seats are; pressed
+   it stays filled, a shade deeper, with the count and a tick. */
+.game .blue-button.next-game-button { background: #1c7a50; }
+.game .blue-button.next-game-button.ready-button { background: #17643f; border-color: transparent; color: #fff; }
 /* The table's Scores dialog: the table's link under the sheet. */
 .game-live ~ .score-overlay .pass-button { justify-self: center; background: #16374e; border-color: #49677b; }
 .game[data-phase="Final Scoring"] .turn-text { font-size: 1.5rem; }
@@ -5161,7 +5173,7 @@ dialog.score-overlay::backdrop { background: transparent; }
    has the totals and the pairs have the names, so the two boxes go. */
 @media (max-height: 700px) and (orientation: portrait) {
   .game-live .scoring-panel:has(> .next-pairs-wrap) .score-totals { display: none; }
-  .game-live .next-pairs .player-card { min-height: 2.25rem; padding: 2px 8px; }
+  .game-live .next-pairs .player-card { min-height: 2.8125rem; padding: 2px 8px; }
 }
 @media (max-height: 550px) and (orientation: portrait) {
   .game { --hand-card: 52px; gap: 4px; padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
@@ -5218,7 +5230,7 @@ dialog.score-overlay::backdrop { background: transparent; }
      header has the totals. */
   .game-live .scoring-panel:has(> .next-pairs-wrap) .score-totals { display: none; }
   .game-live .scoring-panel > .next-pairs-wrap { grid-column: 1; }
-  .game-live .next-pairs .player-card { min-height: 2.25rem; padding: 2px 8px; }
+  .game-live .next-pairs .player-card { min-height: 2.8125rem; padding: 2px 8px; }
 }
 
 /* Public pages remain document layouts, with comfortable phone controls. */

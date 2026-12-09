@@ -375,6 +375,7 @@ defmodule Website45sV3.Game.GameController do
       hand_points: hand_points(state),
       high_trump: high_trump(state),
       ready: MapSet.member?(state.ready, player_id),
+      can_start: can_start?(state, player_id),
       partners_changed: state.partners_changed,
       can_pause: can_pause?(state, player_id),
       can_redeal: can_redeal?(state, player_id),
@@ -545,6 +546,9 @@ defmodule Website45sV3.Game.GameController do
         # game (`everyone_ready?/1`), and the last change of partners,
         # which every player sees: who made it, when, and a count.
         ready: MapSet.new(),
+        # The players a table started without (`:start_now`): a bot plays
+        # the seat until their first tap, their page here or not.
+        held: MapSet.new(),
         partners_changed: nil,
         # When the lone player last asked for a new deal (`redeal/2`).
         redealt_at: nil,
@@ -787,6 +791,16 @@ defmodule Website45sV3.Game.GameController do
     here != [] and Enum.all?(here, &MapSet.member?(state.ready, &1))
   end
 
+  # The players still at the table who have not tapped Next game.
+  defp not_ready(state),
+    do: Enum.filter(human_seats(state), &(seated?(state, &1) and &1 not in state.ready))
+
+  # A ready player may start the next game without the others.
+  defp can_start?(state, player_id) do
+    awaiting_next_game?(state) and seated?(state, player_id) and
+      MapSet.member?(state.ready, player_id) and not_ready(state) != []
+  end
+
   # Who is at the table has changed: the last player the others were
   # waiting for has gone, or someone who tapped before going is back at a
   # table the rest have left.
@@ -823,6 +837,7 @@ defmodule Website45sV3.Game.GameController do
       state
       |> Map.update!(:auto_play_players, &MapSet.delete(&1, player_id))
       |> Map.update!(:watching, &MapSet.delete(&1, player_id))
+      |> Map.update!(:held, &MapSet.delete(&1, player_id))
       |> log("resume", %{p: GameEvents.seat(state, player_id)})
       |> reconcile_all_bot_controlled_timer()
     else
@@ -1406,16 +1421,18 @@ defmodule Website45sV3.Game.GameController do
   defp next_seats(state, player_id) do
     if awaiting_next_game?(state) do
       occupants = next_occupants(state)
+      tapped? = MapSet.size(state.ready) > 0
 
       for seat <- state.next_order do
         id = Enum.at(state.player_ids, seat)
+        next = next_seat(state, id, Enum.at(occupants, seat))
 
-        state
-        |> next_seat(id, Enum.at(occupants, seat))
-        |> Map.merge(%{
+        # A bot is ready from the first tap on: the seats left without a
+        # mark are the ones the table is waiting for.
+        Map.merge(next, %{
           seat: seat,
           you: id == player_id,
-          ready: MapSet.member?(state.ready, id),
+          ready: MapSet.member?(state.ready, id) or (next.bot and tapped?),
           away: seated?(state, id) and id not in state.active_players
         })
       end
@@ -1784,10 +1801,12 @@ defmodule Website45sV3.Game.GameController do
         # Abandoned seats stay bot-controlled even if the player somehow
         # shows up in presence again. A player watching the bots
         # (`watch/2`): a reload or reconnect leaves the bot playing, and
-        # only Resume playing takes the seat back.
-        if abandoned?(acc, player) or MapSet.member?(acc.watching, player),
-          do: acc,
-          else: disable_auto_play(acc, player)
+        # only Resume playing takes the seat back. A player the table
+        # started without (`held`) likewise: only their tap does.
+        if abandoned?(acc, player) or MapSet.member?(acc.watching, player) or
+             MapSet.member?(acc.held, player),
+           do: acc,
+           else: disable_auto_play(acc, player)
       end)
 
     # A page fetches its first view before the game knows it is there, so
@@ -1845,7 +1864,8 @@ defmodule Website45sV3.Game.GameController do
   # `table` holds the `id` the table's link opens and what its previous
   # game hands to this one: the `tally` so far and the players who were
   # `away` from the table when it started, whose seats a bot plays until
-  # their page is back.
+  # their page is back, and the ones it was started without (`held`),
+  # whose seats a bot plays until they tap.
   defp handle_message({:private_table, rematch_id, lobby, table}, state)
        when is_binary(rematch_id) do
     state = %{
@@ -1864,7 +1884,9 @@ defmodule Website45sV3.Game.GameController do
     end
 
     away = Enum.filter(Map.get(table, :away, []), &(&1 in human_seats(state)))
-    {:noreply, Enum.reduce(away, state, &enable_auto_play(&2, &1))}
+    held = Enum.filter(Map.get(table, :held, []), &(&1 in human_seats(state)))
+    state = %{state | held: MapSet.new(held)}
+    {:noreply, Enum.reduce(Enum.uniq(away ++ held), state, &enable_auto_play(&2, &1))}
   end
 
   # A player at a finished private table taps Next game. The next game
@@ -1884,6 +1906,16 @@ defmodule Website45sV3.Game.GameController do
     else
       {:noreply, state}
     end
+  end
+
+  # A ready player starts the next game without the players who have not
+  # tapped: they keep their seats, a bot playing each until its player
+  # joins (`held`). Their pages stay on the final scores, which offer the
+  # game in progress (`Matchmaking.start_game/2`).
+  defp handle_message({:start_now, player_id}, state) do
+    if can_start?(state, player_id),
+      do: start_next_game(state, not_ready(state)),
+      else: {:noreply, state}
   end
 
   # A second tap takes it back.
@@ -2154,7 +2186,7 @@ defmodule Website45sV3.Game.GameController do
     if abandoned?(state, player_id), do: {:noreply, state}, else: move.(state)
   end
 
-  defp start_next_game(state) do
+  defp start_next_game(state, held \\ []) do
     occupants = next_occupants(state)
     players = next_game_players(state, occupants)
 
@@ -2170,7 +2202,12 @@ defmodule Website45sV3.Game.GameController do
            rematch_id: state.rematch_id,
            queue: "private",
            lobby: state.lobby,
-           table: %{id: state.table_id, tally: next_tally(state, occupants), away: away},
+           table: %{
+             id: state.table_id,
+             tally: next_tally(state, occupants),
+             away: away,
+             held: held
+           },
            replacing: state.game_name
          ) do
       :ok ->

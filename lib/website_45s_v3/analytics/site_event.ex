@@ -16,7 +16,9 @@ defmodule Website45sV3.Analytics.SiteEvent do
   At a finished private table (`data.game_name`): `"partners_changed"`
   (a tap of the swap button; `overwrote`: another player had changed the
   pairing in the 3 seconds before) and `"next_game"` (`partners_changed`:
-  the pairing was changed at this table since the game ended).
+  the pairing was changed at this table since the game ended), and
+  `"start_now"` (a ready player started the next game with `bots` in the
+  seats of the players who had not tapped).
   `"partners_opened"` (the Partners dialog, until 2026-12-03) and
   `"link_copied"` (the Scores dialog's Copy table link button, until
   2026-12-07) are kept for the rows already recorded.
@@ -35,7 +37,7 @@ defmodule Website45sV3.Analytics.SiteEvent do
   import Ecto.Changeset
 
   @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused
-             partners_opened partners_changed next_game link_copied
+             partners_opened partners_changed next_game start_now link_copied
              play_along rules_read rules_jump rules_print rules_replay client_error page_leave
              page_hidden page_shown tap page_exit no_connect)
 

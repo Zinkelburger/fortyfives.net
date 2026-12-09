@@ -104,6 +104,26 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
+  # A tap that may start the table's next game, which another player's tap
+  # can have started already.
+  defp to_next_game(socket, message) do
+    %{game_id: game_id, user_id: user_id} = socket.assigns
+
+    case GameController.dispatch(game_id, message) do
+      :ok ->
+        socket
+
+      {:error, :game_not_found} ->
+        case ActiveGames.find_game(user_id) do
+          next when is_binary(next) and next != game_id ->
+            push_navigate(socket, to: ~p"/game/#{next}")
+
+          _ ->
+            game_gone(socket)
+        end
+    end
+  end
+
   # A game can end between finding its process and asking it.
   defp player_view(game_pid, user_id) do
     GameController.get_player_view(game_pid, user_id)
@@ -122,6 +142,7 @@ defmodule Website45sV3Web.GameLive do
       selected_suit: nil,
       selected_bid: nil,
       bid_error: nil,
+      started_without: false,
       overlay_visible: false,
       rules_visible: false,
       help_tab: :bid,
@@ -452,8 +473,12 @@ defmodule Website45sV3Web.GameLive do
   def handle_info({:next_game_failed, game}, %{assigns: %{game_id: game}} = socket),
     do: {:noreply, put_flash(socket, :error, "Could not start the next game. Try again.")}
 
-  def handle_info(:auto_playing, socket),
-    do: {:noreply, socket |> assign(:auto_playing, true) |> sync_coach()}
+  # Not on a table's final scores: there it is the next game, started
+  # without this player, that has given their seat to a bot.
+  def handle_info(:auto_playing, socket) do
+    playing = socket.assigns.game_state.phase != :final_scoring
+    {:noreply, socket |> assign(:auto_playing, playing) |> sync_coach()}
+  end
 
   def handle_info(:auto_play_disabled, socket),
     do: {:noreply, socket |> assign(:auto_playing, false) |> sync_coach()}
@@ -478,6 +503,12 @@ defmodule Website45sV3Web.GameLive do
   end
 
   def handle_info({:redirect, _url}, socket), do: {:noreply, socket}
+
+  # The table's ready players started its next game without this one: the
+  # final scores stay, with the game in progress to join (`join_game`).
+  def handle_info({:started_without, "/game/" <> _}, socket),
+    do: {:noreply, assign(socket, :started_without, true)}
+
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   defp game_crashed(socket) do
@@ -676,19 +707,31 @@ defmodule Website45sV3Web.GameLive do
       partners_changed: socket.assigns.game_state[:partners_changed] != nil
     })
 
-    case GameController.dispatch(game_id, {:next_game, user_id}) do
-      :ok ->
-        {:noreply, socket}
+    {:noreply, to_next_game(socket, {:next_game, user_id})}
+  end
 
-      {:error, :game_not_found} ->
-        case ActiveGames.find_game(user_id) do
-          next when is_binary(next) and next != game_id ->
-            {:noreply, push_navigate(socket, to: ~p"/game/#{next}")}
+  # The table's next game was started without this player, who takes the
+  # seat back from its bot on the way in.
+  def handle_event("join_game", _params, socket) do
+    %{game_id: game_id, user_id: user_id} = socket.assigns
 
-          _ ->
-            {:noreply, game_gone(socket)}
-        end
+    case ActiveGames.find_game(user_id) do
+      next when is_binary(next) and next != game_id ->
+        GameController.dispatch(next, {:resume_control, user_id})
+        {:noreply, push_navigate(socket, to: ~p"/game/#{next}")}
+
+      _ ->
+        {:noreply, game_gone(socket)}
     end
+  end
+
+  # A ready player starts the next game with a bot in the seat of each
+  # player who has not tapped (`data.bots`: how many).
+  def handle_event("start_now", _params, socket) do
+    %{game_id: game_id, user_id: user_id} = socket.assigns
+    waited_for = Enum.count(next_seats(socket.assigns) || [], &(not &1.bot and not &1.ready))
+    SiteTracking.track(socket, "start_now", %{game_name: game_id, bots: waited_for})
+    {:noreply, to_next_game(socket, {:start_now, user_id})}
   end
 
   # Help's Watch bots: a bot plays the seat until Resume playing.
@@ -1247,6 +1290,9 @@ defmodule Website45sV3Web.GameLive do
   end
 
   attr :seats, :list, required: true
+  # The seats as they were when the next game started without this player:
+  # nothing left to rearrange.
+  attr :fixed, :boolean, default: false
 
   # The next game's two pairs of partners, the viewer's first, as every
   # player at the finished table sees them right now: who has tapped Next
@@ -1280,7 +1326,8 @@ defmodule Website45sV3Web.GameLive do
             :if={@swap_to}
             id="swap-partners"
             type="button"
-            class="seat-swap"
+            class={["seat-swap", @fixed && "seat-swap-off"]}
+            disabled={@fixed}
             phx-click="swap_seat"
             phx-value-position={@swap_to}
             aria-label="Change partners"
@@ -2193,6 +2240,8 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:games, games_won(assigns, teams))
       |> assign(:pairs, next_seats(assigns))
       |> assign(:ready, assigns.game_state[:ready] == true)
+      |> assign(:can_start, assigns.game_state[:can_start] == true)
+      |> assign(:started_without, Map.get(assigns, :started_without, false))
       |> then(fn a ->
         waiting = a.table_open and a.game_state.phase == :final_scoring
         counted = not a.in_dialog and not waiting
@@ -2252,6 +2301,7 @@ defmodule Website45sV3Web.GameLive do
       <.next_pairs
         :if={@pairs && not @in_dialog}
         seats={@pairs}
+        fixed={@started_without}
       />
       <p
         :if={@games && (@in_dialog or @game_state.phase == :final_scoring)}
@@ -2273,10 +2323,17 @@ defmodule Website45sV3Web.GameLive do
           :if={@table_open}
           id="next-game-button"
           type="button"
-          class={["blue-button", @ready && "ready-button"]}
+          class={["blue-button", "next-game-button", @ready && "ready-button"]}
           aria-pressed={to_string(@ready)}
-          phx-click={if @ready, do: "not_ready", else: "next_game"}
-        >{if @ready, do: "Ready ✓", else: "Next game"}</button>
+          phx-click={next_game_tap(assigns)}
+        >{next_game_label(assigns)}</button>
+        <button
+          :if={@table_open and @can_start and not @started_without and @pairs}
+          id="start-now-button"
+          type="button"
+          class="blue-button"
+          phx-click="start_now"
+        >{start_label(@pairs)}</button>
         <button
           :if={@rematch and not @table_open}
           id="play-again-button"
@@ -2293,6 +2350,29 @@ defmodule Website45sV3Web.GameLive do
       </div>
     </div>
     """
+  end
+
+  # The table's one button on its final scores. It stays the same button
+  # when the others start without this player, so a press already on its
+  # way joins their game.
+  defp next_game_tap(%{started_without: true}), do: "join_game"
+  defp next_game_tap(%{ready: true}), do: "not_ready"
+  defp next_game_tap(_assigns), do: "next_game"
+
+  defp next_game_label(%{started_without: true}), do: "Join game in progress →"
+  defp next_game_label(%{ready: true, pairs: pairs}), do: ready_count(pairs)
+  defp next_game_label(_assigns), do: "Ready for next game"
+
+  # The pressed Next game button: how many of the table's seats are ready.
+  defp ready_count(nil), do: "Ready ✓"
+  defp ready_count(seats), do: "Ready #{Enum.count(seats, & &1.ready)}/#{length(seats)} ✓"
+
+  # Whose seats a bot takes if the ready players start now.
+  defp start_label(seats) do
+    case for seat <- seats, not seat.bot and not seat.ready, do: seat.name do
+      [name] -> "Start with bot for #{name} →"
+      names -> "Start with bots for #{Enum.join(names, ", ")} →"
+    end
   end
 
   # Games won at a private table, `{yours, theirs}`, once one is decided.

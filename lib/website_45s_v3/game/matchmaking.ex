@@ -86,13 +86,7 @@ defmodule Website45sV3.Game.Matchmaking do
           "#{length(humans)} human(s) [#{human_ids}], #{length(bots)} bot(s)"
       )
 
-      for {_name, user_id} <- players do
-        Phoenix.PubSub.broadcast(
-          Website45sV3.PubSub,
-          "user:#{user_id}",
-          {:redirect, "/game/#{game_name}"}
-        )
-      end
+      send_to_game(players, game_name, get_in(opts, [:table, :held]) || [])
 
       :ok
     else
@@ -122,6 +116,21 @@ defmodule Website45sV3.Game.Matchmaking do
       {:error, reason} ->
         Logger.error("Failed to start game #{game_name}: #{inspect(reason)}")
         {:error, reason}
+    end
+  end
+
+  # Every player's page goes to the game, except those of the players a
+  # table's next game was started without (`held`): they stay on its final
+  # scores, which offer them the game.
+  defp send_to_game(players, game_name, held) do
+    for {_name, user_id} <- players do
+      kind = if user_id in held, do: :started_without, else: :redirect
+
+      Phoenix.PubSub.broadcast(
+        Website45sV3.PubSub,
+        "user:#{user_id}",
+        {kind, "/game/#{game_name}"}
+      )
     end
   end
 

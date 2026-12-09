@@ -118,6 +118,7 @@ defmodule Website45sV3.Game.State do
           table_id: String.t() | nil,
           next_order: [0..3],
           ready: MapSet.t(player_id()),
+          held: MapSet.t(player_id()),
           redealt_at: integer() | nil,
           watching: MapSet.t(player_id()),
           partners_changed:
@@ -179,6 +180,7 @@ defmodule Website45sV3.Game.State do
     :table_id,
     :next_order,
     :ready,
+    :held,
     :redealt_at,
     :watching,
     :partners_changed,

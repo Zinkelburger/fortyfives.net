@@ -2333,7 +2333,7 @@ defmodule Website45sV3Web.GameLive do
           type="button"
           class="blue-button"
           phx-click="start_now"
-        >{start_label(@pairs)}</button>
+        ><span>{start_label(@pairs)}</span></button>
         <button
           :if={@rematch and not @table_open}
           id="play-again-button"

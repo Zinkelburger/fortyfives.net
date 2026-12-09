@@ -82,11 +82,25 @@ function fixture(t, {tops, barTop = 0, scrollY = 0, pageHeight = 5000, hash = ''
     layouts: () => layouts, head, scrolls, events}
 }
 
-test('at the top the first section is current', t => {
+test('in the opening the bar names the first section and no link is marked', t => {
+  // The first section's top is past 0.4 of the 800 window.
   const {label, links} = fixture(t, {tops: [400, 1200, 3000], barTop: 100})
+  assert.equal(label.textContent, 'At a glance')
+  assert.deepEqual(links.map(l => l.attrs['aria-current']), Array(6).fill(undefined))
+})
+
+test('once the first section has come up the window it is current', t => {
+  const {hook, label, links} = fixture(t, {tops: [400, 1200, 3000], barTop: 100})
+  hook.sections[0].getBoundingClientRect = () => ({top: 300})
+  hook.update()
   assert.equal(label.textContent, 'At a glance')
   assert.deepEqual(links.map(l => l.attrs['aria-current']),
     ['location', undefined, undefined, 'location', undefined, undefined])
+
+  // Back at the top the mark goes again.
+  hook.sections[0].getBoundingClientRect = () => ({top: 400})
+  hook.update()
+  assert.deepEqual(links.map(l => l.attrs['aria-current']), Array(6).fill(undefined))
 })
 
 test('further down the bar names the section being read, in every list', t => {

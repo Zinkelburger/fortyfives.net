@@ -41,10 +41,13 @@
         </div>
         <p class="learn-lead">
           Forty Fives (45s) is a trick-taking card game for four players in two teams.
-          Each player gets five cards, the high bidder names trump, and the first
-          team to 120 points wins. These are the Merrimack Valley rules.
+          These are the Merrimack Valley rules.
         </p>
         <p class="learn-paper">From fortyfives.net, where you can play 45s online.</p>
+        <%!-- The table the lead describes, and a hand played on it. --%>
+        <div id="glance" class="learn-replay">
+          <.seats hand={@replay} steps={@glance} />
+        </div>
       </header>
 
       <section id="hand" data-rules-section="How a hand works">
@@ -63,10 +66,6 @@
             The high bidder names one suit trump for the hand. A trump beats any card that is not a trump.
           </li>
         </ul>
-
-        <div id="glance" class="learn-replay">
-          <.seats hand={@replay} steps={@glance} />
-        </div>
 
         <section id="deal" data-rules-section="Deal">
           <.step_heading number={1} title="Deal" />

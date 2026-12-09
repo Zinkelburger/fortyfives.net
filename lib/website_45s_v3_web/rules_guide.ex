@@ -19,7 +19,7 @@ defmodule Website45sV3Web.RulesGuide do
   compares how far readers get within one layout only. /rules page views
   and the page's section reads carry it (`LearnLive`, `rules_nav.mjs`).
   """
-  def layout, do: 3
+  def layout, do: 4
 
   # The five steps of a hand, as `{anchor, title}`. The same five words
   # name them wherever the page goes through a hand: At a glance, the

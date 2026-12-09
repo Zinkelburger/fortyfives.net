@@ -690,10 +690,22 @@ input[type='checkbox'], input[type='radio'] {
         text-wrap: balance;
 }
 
+/* The brightest text under the title, so it is read before the first
+   heading. */
 .learn-page .learn-lead {
-        margin: 0 0 6px;
+        margin: 0;
+        color: #ffffff;
         font-size: 1.1rem;
         line-height: 1.5;
+}
+
+/* The table closes the opening, under the lead. */
+.learn-hero .learn-replay {
+        margin-top: 20px;
+}
+
+.learn-page .learn-hero .learn-player {
+        margin-bottom: 0;
 }
 
 .learn-page .learn-play-online {
@@ -792,9 +804,12 @@ input[type='checkbox'], input[type='radio'] {
         border-top: 2px solid #d2e8f9;
 }
 
-/* The first part sits close under the title block. */
+/* The first part opens with space alone: a rule there cut the opening off
+   from the page. */
 .learn-body > .learn-hero + section {
-        margin-top: 28px;
+        margin-top: 40px;
+        padding-top: 0;
+        border-top: 0;
 }
 
 /* A way to the page's other form, under the lead. */
@@ -3345,6 +3360,7 @@ input[type='checkbox'], input[type='radio'] {
 
         .learn-page .learn-lead {
                 margin: 0;
+                color: inherit;
                 font-size: 10pt;
         }
 

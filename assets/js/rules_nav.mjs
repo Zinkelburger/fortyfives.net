@@ -12,6 +12,9 @@
 
 // How far below the top of the window a heading counts as reached.
 const READING_LINE = 24
+// The page's opening (title, lead and table) is being read while the first
+// part's top is further down the window than this share of its height.
+const OPENING = 0.4
 // How long the reader stays on a section before it counts as read to:
 // scrolling past does not.
 const DWELL_MS = 1500
@@ -333,9 +336,14 @@ export const RulesNav = {
     const atEnd = window.innerHeight + window.scrollY >= page.scrollHeight - 2
     const index = currentIndex(tops, atEnd ? Number.MAX_VALUE : line)
     const section = this.sections[index]
-    if (!section || section.id === this.current) return
+    // While the page's opening is being read (the first part has not come
+    // up the window yet), no link is marked. The bar still names the first
+    // part.
+    const opening = index === 0 && tops[0] > window.innerHeight * OPENING
+    const key = opening ? '' : section?.id
+    if (!section || key === this.current) return
 
-    this.current = section.id
+    this.current = key
     this.label.textContent = section.dataset.rulesSection
     clearTimeout(this.dwell)
     if (index > this.furthest) this.dwell = setTimeout(() => this.reached(index), DWELL_MS)
@@ -343,9 +351,9 @@ export const RulesNav = {
     // found; its part is marked too.
     const part = section.parentElement?.closest?.('[data-rules-section]')
     for (const link of this.links) {
-      if (link.dataset.section === section.id) link.setAttribute('aria-current', 'location')
+      if (!opening && link.dataset.section === section.id) link.setAttribute('aria-current', 'location')
       else link.removeAttribute('aria-current')
-      if (part && link.dataset.section === part.id) link.setAttribute('data-within', '')
+      if (!opening && part && link.dataset.section === part.id) link.setAttribute('data-within', '')
       else link.removeAttribute('data-within')
     }
   },

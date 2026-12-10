@@ -36,6 +36,26 @@ defmodule Website45sV3Web.Layouts do
   defp canonical_path(path), do: path
 
   @doc """
+  The address a shared link opens (`og:url`). Facebook and Messenger send a
+  tap on a shared link's card to this address, not to the link that was
+  pasted, so a private table gives its own link: with `/play` here a guest
+  landed in the lobby with no table.
+  """
+  def share_url(assigns) do
+    case assigns[:canonical_path] do
+      "/play/" <> _id = path -> @site_url <> path
+      _path -> canonical_url(assigns)
+    end
+  end
+
+  @doc """
+  Whether the page names a canonical URL. A private table does not: it is
+  kept out of search (`noindex?/1`), and link previews fall back to
+  `rel="canonical"` for the address to open.
+  """
+  def canonical?(assigns), do: not match?("/play/" <> _id, assigns[:canonical_path])
+
+  @doc """
   Whether search engines should skip the page: the live queue and private
   lobbies are dynamic, per-session pages with nothing durable to index.
   """

@@ -31,6 +31,31 @@ defmodule Website45sV3Web.HomeLiveTest do
     refute conn |> get(~p"/rules") |> html_response(200) =~ ~s(content="noindex")
   end
 
+  test "a friend table's link preview opens the table, not the lobby", %{conn: conn} do
+    alias Website45sV3Web.Layouts
+
+    for path <- ["/play/KWPX", "/play/private/0b0e5a3c-6f0e-4a4e-9a52-2f0f3c1d7e11"] do
+      assigns = %{canonical_path: path}
+      assert Layouts.share_url(assigns) == "https://fortyfives.net" <> path
+      refute Layouts.canonical?(assigns)
+      assert Layouts.noindex?(assigns)
+    end
+
+    assert Layouts.share_url(%{canonical_path: "/play"}) == "https://fortyfives.net/play"
+    assert Layouts.share_url(%{canonical_path: "/rules"}) == "https://fortyfives.net/rules"
+    assert Layouts.share_url(%{}) == "https://fortyfives.net/"
+    assert Layouts.canonical?(%{canonical_path: "/play"})
+    assert Layouts.canonical?(%{})
+
+    lobby = conn |> get(~p"/play") |> html_response(200)
+    assert lobby =~ ~s(<meta property="og:url" content="https://fortyfives.net/play")
+    assert lobby =~ ~s(<link rel="canonical" href="https://fortyfives.net/play")
+
+    table = conn |> get("/play/KWPX") |> html_response(200)
+    assert table =~ ~s(<meta property="og:url" content="https://fortyfives.net/play/KWPX")
+    refute table =~ ~s(rel="canonical")
+  end
+
   test "the rules page's old address moves to the new one for good", %{conn: conn} do
     assert conn |> get("/learn") |> redirected_to(301) == "/rules"
   end

@@ -19,7 +19,7 @@
     <meta :if={noindex?(assigns)} name="robots" content="noindex" />
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
-    <meta property="og:url" content={canonical_url(assigns)} />
+    <meta property="og:url" content={share_url(assigns)} />
     <meta
       property="og:title"
       content={assigns[:page_title] || "Play Forty Fives Online (45s)"}
@@ -34,7 +34,7 @@
     />
     <meta name="twitter:description" content={meta_description(assigns)} />
     <meta name="twitter:image" content="https://fortyfives.net/images/og-card.png" />
-    <link rel="canonical" href={canonical_url(assigns)} />
+    <link :if={canonical?(assigns)} rel="canonical" href={canonical_url(assigns)} />
     <.live_title>
       {assigns[:page_title] || "Play Forty Fives Online (45s)"}
     </.live_title>

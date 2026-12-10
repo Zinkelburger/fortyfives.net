@@ -286,6 +286,42 @@ ssh twic-vps 'cd /home/fortyfives && docker compose exec -T web-$(sed -n "s/^# l
   had left the queue by navigating to another page, then got matched anyway.
   Any new one is worth a look at the logs around that game's start.
 
+### Friend table links shared on Facebook
+
+Facebook and Messenger do not open the link a player pasted. Their fetcher
+reads the page's `og:url` (or, without one, `rel="canonical"`) and a tap on
+the preview card goes there. Until v2.0.1.62 a table page named
+`https://fortyfives.net/play` in both, so a guest who tapped the card landed
+in the lobby with no table (found 2026-12-10: a host posted a table link
+twice and waited 21 minutes). A table page now gives its own link as
+`og:url` and has no canonical URL (`Layouts.share_url/1`, `canonical?/1`).
+
+After any change to the page head (`root.html.heex`, `Layouts`), check what
+the fetcher is told. Any four letters will do as the code:
+
+```sh
+curl -s -A facebookexternalhit/1.1 https://fortyfives.net/play/KWPX | grep -oE '<(meta property="og:url"|link rel="canonical")[^>]*>'
+```
+
+It should print one line, `og:url` with `/play/KWPX` in it, and no canonical
+line. The same command on `/play` and `/rules` should print both lines with
+the page's own address.
+
+What Facebook does with it can only be seen from a Facebook account, so the
+owner runs this part: make a friend table, paste its link into
+<https://developers.facebook.com/tools/debug/>, press Debug (and Scrape
+Again for a link Facebook has seen before). "Canonical URL" should be the
+table link, not `/play`. Then send the link in Messenger and tap the card:
+it should open the table. An agent that changes the page head asks the
+owner to do this before the release is called done.
+
+In the logs a shared link looks like this, none of it a guest: a burst of
+`facebookexternalhit` requests for the link and, on some shares, an Android
+Chrome from Facebook's own addresses in the same minute (referrer
+`http://m.facebook.com`) that opens the link for about 30 seconds. That
+browser is seated at the table like anyone who opens the link ("Private
+lobby XXXX: ... joined (2 seated)", then "left") and writes no site events.
+
 ### Logs
 
 Since v2.0.1.29 every container logs to the host's journald (persistent, in

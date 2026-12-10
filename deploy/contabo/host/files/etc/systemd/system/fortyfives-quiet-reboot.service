@@ -5,4 +5,5 @@ After=docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/fortyfives-quiet-reboot
-TimeoutStartSec=1h
+# The script gives up for the day at 11:00 UTC; it starts at 07:15 UTC.
+TimeoutStartSec=4h

@@ -377,7 +377,7 @@ compares the files and checks that the pieces are running.
 | Login alert | `/usr/local/sbin/fortyfives-login-alert`, last line of `/etc/pam.d/sshd` | One alert the first time anyone logs in from an address not in `/var/lib/fortyfives/ssh-known-sources`. It is sent while the session opens. |
 | Error watch | `fortyfives-watch.timer` (every 5 minutes) | App log lines at `[error]` or above, requests nginx answered with a 5xx, nginx's own `crit` lines, and the live web container unhealthy on two runs in a row. The first finding is emailed at once; what follows is held and sent together an hour later. State in `/var/lib/fortyfives/watch.*`. |
 | Daily check | `fortyfives-host-check.timer` (08:30 UTC) | Containers up and healthy, a database backup under 26 hours old, 14 days left on the certificate, disk under 85%, auditd/fail2ban/ufw on, audit rules loaded, no failed units, no password logins, only root has uid 0, `authorized_keys` unchanged, only 22/80/443 listening, no packaged file modified, no reboot pending for over a week. Alerts when the list of problems changes and weekly while it stays; nothing is emailed when it clears. |
-| Reboot for updates | `fortyfives-quiet-reboot.timer` (07:15 UTC) | Only when `/var/run/reboot-required` exists. Waits for every running game to end and nobody to be connected to the site, until 11:00 UTC, skips while a deploy is draining, otherwise tries the next day. See [Reboots](#reboots). |
+| Reboot for updates | `fortyfives-quiet-reboot.timer` (07:15 UTC) | Only when `/var/run/reboot-required` exists. Waits until 11:00 UTC for every game to end and for nobody to be seated in the queue, in a friend lobby or on a game screen, skips while a deploy is draining, otherwise tries the next day. See [Reboots](#reboots). |
 | Uptime | `.github/workflows/uptime.yml` | Every 30 minutes from GitHub, straight to the server: `/healthz`, `/healthz/auth`, certificate expiry. GitHub emails a failed run to whoever last edited the schedule. |
 
 ```sh
@@ -400,17 +400,24 @@ so the daily check takes the new file as the one to compare against.
 
 Unattended upgrades install security updates but never reboot. When a kernel
 or libc update needs one, `fortyfives-quiet-reboot` reboots the host at
-07:15 UTC, the quietest time of day, as soon as nobody is on the site: no
-game is running in either web slot and nobody has been connected to the
-lobby, a private table or a game screen for 5 minutes (the script counts
-Phoenix.Presence entries with non-`bot_` keys; a slot it cannot ask blocks
-the reboot). It keeps checking every minute until 11:00 UTC, then leaves it
-for the next day (the daily host check still alerts when a reboot has been
-pending for a week). Everything comes back by itself: Docker starts at boot, every
+07:15 UTC, the quietest time of day, as soon as nobody is playing or about
+to: no game is running in either web slot, and for 5 minutes nobody has been
+seated in the queue, in a friend lobby or on a game screen (final scores
+included). The script counts Phoenix.Presence entries with non-`bot_` keys,
+and a slot it cannot ask blocks the reboot. The app tracks presence when
+someone takes a seat or opens a game, so a person who is only looking at the
+lobby, the rules or the analysis board is not counted and can still be
+caught by a reboot. A tab left open on a seat or on the final scores does
+count, and holds the reboot off for as long as it stays connected.
+
+The script checks every minute until 11:00 UTC, then leaves it for the next
+day. It never reboots from 08:20 to 08:40 UTC, so the daily check at
+08:30 UTC is not cut short or run against containers that are still
+starting. Everything comes back by itself: Docker starts at boot, every
 container is `restart: unless-stopped`, `live.conf` still names the live slot,
 and the host's other services (`twic-api`, `bld-api`, `cloudflared`) are
-enabled. The site is down for a minute or two. The daily check at 08:30 UTC
-reports the result, and still alerts if a reboot has been pending for a week.
+enabled. The site is down for a minute or two. The daily check reports the
+result, and alerts if a reboot has been pending for a week.
 
 ```sh
 ssh twic-vps fortyfives-quiet-reboot --dry-run                  # what it would do now

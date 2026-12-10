@@ -1,9 +1,9 @@
 [Unit]
-Description=Reboot for installed updates once no fortyfives.net game is running
+Description=Reboot for installed updates once nobody is playing on fortyfives.net
 After=docker.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/fortyfives-quiet-reboot
-# The script gives up for the day at 11:00 UTC; it starts at 07:15 UTC.
+# The script starts at 07:15 UTC and gives up for the day at 11:00 UTC.
 TimeoutStartSec=4h

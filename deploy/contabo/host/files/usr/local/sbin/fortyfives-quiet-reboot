@@ -1,11 +1,13 @@
 #!/bin/sh
-# Reboots the host for installed updates once nobody is on the site: no game
-# running, and nobody connected to a lobby or a table for a few minutes. Run
+# Reboots the host for installed updates once nobody is playing or about to:
+# no game running, and for a few minutes nobody seated in the queue, in a
+# friend lobby or on a game screen (final scores included). Someone only
+# looking at the lobby, the rules or the analysis board is not counted. Run
 # daily by fortyfives-quiet-reboot.timer at the site's quietest hour (see
 # "Reboots" in deploy/contabo/README.md). Does nothing unless the updates
 # asked for a reboot (/var/run/reboot-required).
 #
-#   fortyfives-quiet-reboot            # reboot once nobody is on the site
+#   fortyfives-quiet-reboot            # reboot once nobody is playing
 #   fortyfives-quiet-reboot --dry-run  # say what it would do, never reboot
 #
 # Tries until 11:00 UTC, then leaves it for the next day. The daily host
@@ -15,10 +17,17 @@ dry_run=
 [ "${1:-}" = --dry-run ] && dry_run=1
 slots=/home/fortyfives/nginx/slot/live.conf
 
-# Nobody may have been connected for this many checks in a row (1 min apart):
-# someone on the final scores, in a queue or between games holds no running
-# game, but a reboot would still land on them.
+# Nobody may have been seated or at a table for this many checks in a row
+# (1 min apart): someone on the final scores, in a queue or between games
+# holds no running game, but a reboot would still land on them.
 quiet_checks=5
+
+# No reboot from 08:20 to 08:40 UTC (seconds since midnight UTC): the daily
+# host check runs at 08:30 UTC (fortyfives-host-check.timer). A reboot there
+# would kill it or have it run again while the containers are still starting,
+# and it would then alert about a healthy host.
+hold_from=30000
+hold_until=31200
 
 say() {
   echo "$*"
@@ -38,12 +47,14 @@ if [ -n "$draining" ]; then
   exit 0
 fi
 
-# Connections in a web slot, over Phoenix.Presence's shard tables (this
-# catches the queue, every private lobby and every table without knowing
-# their topics). Bot players track presence under keys that start "bot_" and
-# don't count; the fallback clause makes the count total whatever a future
-# Phoenix stores, and a slot that can't be asked yields "?" and blocks the
-# reboot. Key tuple: {{topic, pid, key}, meta, tag} (Phoenix.Tracker state).
+# People seated or at a table in a web slot, over Phoenix.Presence's shard
+# tables (this catches the queue, every friend lobby and every game screen
+# without knowing their topics). The app tracks presence when someone takes
+# a seat or opens a game, not when they open the lobby page. Bot players
+# track presence under keys that start "bot_" and don't count. A row of any
+# other shape counts as nobody, and a slot that can't be asked yields "?"
+# and blocks the reboot. Row: {{topic, pid, key}, meta, tag}
+# (Phoenix.Tracker.State in phoenix_pubsub).
 count_humans='IO.puts(:ets.all() |> Enum.filter(&(is_atom(&1) and String.contains?(Atom.to_string(&1), "Presence_shard"))) |> Enum.flat_map(&:ets.tab2list/1) |> Enum.count(fn {{_, pid, key}, _, _} -> Process.alive?(pid) and not String.starts_with?(to_string(key), "bot_"); _ -> false end))'
 count_games='IO.puts DynamicSupervisor.count_children(Website45sV3.Game.GameSupervisor).active'
 
@@ -70,7 +81,7 @@ if [ -n "$dry_run" ]; then
   if [ "$games" = 0 ] && [ "$humans" = 0 ]; then
     say "would reboot now for ${pkgs:-updates} (after waiting out the $quiet_checks quiet checks)"
   else
-    say "would wait: ${games} game(s), ${humans} human(s) connected"
+    say "would wait: ${games} game(s), ${humans} human(s) seated or at a table"
   fi
   exit 0
 fi
@@ -84,14 +95,21 @@ while :; do
   else
     quiet=0
   fi
+  now=$(date +%s)
+  of_day=$((now % 86400))
   if [ "$quiet" -ge "$quiet_checks" ]; then
-    say "no games, nobody connected for $quiet_checks min; rebooting for ${pkgs:-updates}"
-    systemctl reboot
-  fi
-  if [ "$(date +%s)" -ge "$deadline" ]; then
-    say "reboot pending (${pkgs:-updates}) but $games game(s), $humans human(s) still around at $(date -u +%H:%M) UTC; trying tomorrow"
+    if [ "$of_day" -ge "$hold_from" ] && [ "$of_day" -lt "$hold_until" ]; then
+      say "nobody playing, but the daily host check is due; holding the reboot until 08:40 UTC"
+    else
+      say "no games, nobody seated or at a table for $quiet_checks min; rebooting for ${pkgs:-updates}"
+      systemctl reboot
+      exit 0
+    fi
+  elif [ "$now" -ge "$deadline" ]; then
+    say "reboot pending (${pkgs:-updates}) but no $quiet_checks quiet min by $(date -u +%H:%M) UTC ($games game(s), $humans human(s) now); trying tomorrow"
     exit 0
+  else
+    say "$games game(s), $humans human(s) seated or at a table; waiting"
   fi
-  say "$games game(s), $humans human(s) connected; waiting"
   sleep 60
 done

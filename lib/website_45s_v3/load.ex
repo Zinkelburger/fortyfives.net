@@ -4,20 +4,30 @@ defmodule Website45sV3.Load do
   new game may start, how many seats one network may hold, how far the join
   budgets stretch, whether a game page records.
 
-  `share/0` is a number from 0.0 (quiet) to 1.0 (full: no new games). With
-  the `:machine` source it comes from the machine itself, read every
-  `@sample_ms` from `/proc/stat` and `/proc/meminfo`:
+  `share/0` is a number from 0.0 (quiet) to 1.0 (full). With the `:machine`
+  source it comes from the machine itself, read every `@sample_ms` from
+  `/proc/stat` and `/proc/meminfo`:
 
     * CPU: the vCPUs busy, over the cores the machine really has (`:cores`).
       A rented box's vCPUs are not all cores: the production box shows 4 and
       does the work of 2 (`measure_cores/0` measures it; docs/capacity.md),
       so 2 busy vCPUs there is all of it. Time stolen by the host counts as
-      busy. The figure is smoothed over about six seconds.
+      busy.
     * Memory: the share not available (`MemAvailable`).
 
-  The fuller of the two is divided by `:full_at` (0.8), so the site calls
-  itself full with a fifth of the machine left: a reading is a few seconds
-  old, and past its real cores the same work takes twice the CPU time.
+  The fuller of the two is divided by `:full_at` (0.7), so the site calls
+  itself full with three tenths of the machine left: a reading is a few
+  seconds old, the people already seated stay, the ones waiting for a
+  table cost CPU too, and past its real cores the same work takes twice
+  the CPU time.
+
+  The CPU figure is kept twice. `full?/1` goes by the one smoothed over
+  about six seconds, so a rush of arrivals is held back while it lasts: a
+  table that is refused tries again every second. `share/0`, which the
+  limits that tighten by degrees read, goes by the one smoothed over about
+  a minute: a rush that is over in half a minute must not stop every
+  recording or tell a household its wifi is limited (load test of
+  2026-12-11, where 400 people arriving in 30 s did the first).
 
   The machine's figure covers everything on it, not only this app: the
   other copy of the app during a deploy, a backup, the other services on
@@ -46,9 +56,12 @@ defmodule Website45sV3.Load do
 
   @table __MODULE__
   @sample_ms 2_000
-  # 1 - exp(-2 s / 6 s)
+  # 1 - exp(-2 s / 6 s), and the same for a minute.
   @smoothing 0.28
-  @default_full_at 0.8
+  @slow_smoothing 0.033
+  # The log says the server has room again once it has for this long.
+  @calm_ms 30_000
+  @default_full_at 0.7
   @default_quiet_seats 50
 
   def start_link(opts) do
@@ -58,30 +71,42 @@ defmodule Website45sV3.Load do
 
   ## Reading
 
-  @doc "How full the server is, 0.0 to 1.0."
+  @doc "How full the server is, 0.0 to 1.0, over the last minute or so."
   def share do
     case machine() do
       nil -> seats_share()
-      machine -> if quiet?(), do: 0.0, else: min(machine / full_at(), 1.0)
+      {_now, steady} -> if quiet?(), do: 0.0, else: min(steady / full_at(), 1.0)
     end
   end
 
   @doc """
   Whether a game that seats `adding` more people must be refused. By seats,
-  that is the cap itself; by the machine, the share at 1.0.
+  that is the cap itself; by the machine, its last few seconds at
+  `:full_at` or over.
   """
   def full?(adding \\ 0) do
     case machine() do
       nil -> seated() + adding > GameSupervisor.max_players()
-      machine -> not quiet?() and machine >= full_at()
+      {now, _steady} -> not quiet?() and now >= full_at()
     end
   end
 
-  @doc "The figures behind `share/0`, for the log and the capacity checks."
+  @doc """
+  The figures behind `share/0` and `full?/1`, for the log and the capacity
+  checks: `cpu` over the last few seconds and `cpu_steady` over the last
+  minute, both as shares of the machine's real cores, and `memory`.
+  """
   def reading do
     case :ets.lookup(@table, :machine) do
-      [{:machine, cpu, memory}] ->
-        %{source: :machine, cpu: cpu, memory: memory, share: share(), seated: seated()}
+      [{:machine, cpu, steady, memory}] ->
+        %{
+          source: :machine,
+          cpu: cpu,
+          cpu_steady: steady,
+          memory: memory,
+          share: share(),
+          seated: seated()
+        }
 
       [] ->
         %{source: :seats, share: share(), seated: seated()}
@@ -90,11 +115,11 @@ defmodule Website45sV3.Load do
     ArgumentError -> %{source: :seats, share: share(), seated: seated()}
   end
 
-  # The fuller of CPU and memory as a share of the machine, or nil when the
-  # machine is not being read.
+  # The fuller of CPU and memory as a share of the machine, now and over
+  # the last minute, or nil when the machine is not being read.
   defp machine do
     case :ets.lookup(@table, :machine) do
-      [{:machine, cpu, memory}] -> max(cpu, memory)
+      [{:machine, cpu, steady, memory}] -> {max(cpu, memory), max(steady, memory)}
       [] -> nil
     end
   rescue
@@ -200,7 +225,7 @@ defmodule Website45sV3.Load do
   @doc """
   Changes what a running server goes by, and reads the machine once before
   returning: `source:`, `cores:`, and for the tests `stat_path:`,
-  `meminfo_path:` and `sample_ms:`. `configure(source: :seats)` on a live
+  `meminfo_path:`, `sample_ms:` and `calm_ms:`. `configure(source: :seats)` on a live
   node puts the limits back on the seat count at once.
   """
   def configure(opts, server \\ __MODULE__), do: GenServer.call(server, {:configure, opts})
@@ -223,7 +248,11 @@ defmodule Website45sV3.Load do
       timer: nil,
       last: nil,
       cpu: nil,
-      full: false
+      steady: nil,
+      # For the log: whether it has said "full", and since when it has not been.
+      calm_ms: Keyword.get(opts, :calm_ms, @calm_ms),
+      full: false,
+      room_since: nil
     }
 
     {:ok, tick(state)}
@@ -234,9 +263,9 @@ defmodule Website45sV3.Load do
     state =
       state
       |> Map.merge(
-        Map.new(Keyword.take(opts, ~w(source cores stat_path meminfo_path sample_ms)a))
+        Map.new(Keyword.take(opts, ~w(source cores stat_path meminfo_path sample_ms calm_ms)a))
       )
-      |> Map.merge(%{last: nil, cpu: nil})
+      |> Map.merge(%{last: nil, cpu: nil, steady: nil})
 
     {:reply, :ok, tick(state)}
   end
@@ -259,7 +288,7 @@ defmodule Website45sV3.Load do
 
       _seats ->
         :ets.delete(@table, :machine)
-        %{state | timer: nil, last: nil, cpu: nil, full: false}
+        %{state | timer: nil, last: nil, cpu: nil, steady: nil, full: false, room_since: nil}
     end
   end
 
@@ -268,21 +297,23 @@ defmodule Website45sV3.Load do
   defp sample_machine(state) do
     now = read(state.stat_path, &parse_stat/1)
     memory = read(state.meminfo_path, &memory_share/1)
-    cpu = now && smoothed(state.cpu, cpu_share(state.last, now, state.cores || now.vcpus))
+    raw = now && cpu_share(state.last, now, state.cores || now.vcpus)
+    cpu = now && smoothed(state.cpu, raw, @smoothing)
+    steady = now && smoothed(state.steady, raw, @slow_smoothing)
 
     cond do
       now == nil or memory == nil -> :ets.delete(@table, :machine)
       cpu == nil -> :ok
-      true -> :ets.insert(@table, {:machine, cpu, memory})
+      true -> :ets.insert(@table, {:machine, cpu, steady, memory})
     end
 
-    %{state | last: now, cpu: cpu}
+    %{state | last: now, cpu: cpu, steady: steady}
   end
 
   # The first figure as it is, the rest eased towards.
-  defp smoothed(cpu, nil), do: cpu
-  defp smoothed(nil, raw), do: raw
-  defp smoothed(cpu, raw), do: cpu + @smoothing * (raw - cpu)
+  defp smoothed(figure, nil, _by), do: figure
+  defp smoothed(nil, raw, _by), do: raw
+  defp smoothed(figure, raw, by), do: figure + by * (raw - figure)
 
   defp read(path, parse) do
     case File.read(path) do
@@ -291,20 +322,39 @@ defmodule Website45sV3.Load do
     end
   end
 
-  # One line when the site starts refusing games and one when it stops.
+  # One line when the site starts refusing games and one when it has
+  # stopped for `calm_ms`: at the limit it goes in and out of full every
+  # few seconds, which is the limit working and not worth a line each time.
   defp say_full(state) do
-    full = full?()
+    now = System.monotonic_time(:millisecond)
 
-    if full != state.full do
-      %{cpu: cpu, memory: memory, seated: seated} = Map.merge(%{cpu: 0.0, memory: 0.0}, reading())
+    cond do
+      full?() and not state.full ->
+        say("full: no new games")
+        %{state | full: true, room_since: nil}
 
-      Logger.warning(
-        "Server #{if full, do: "full: no new games", else: "has room again"} " <>
-          "(CPU #{percent(cpu)} of the machine, memory #{percent(memory)}, #{seated} seated)"
-      )
+      full?() ->
+        %{state | room_since: nil}
+
+      state.full and state.room_since == nil ->
+        %{state | room_since: now}
+
+      state.full and now - state.room_since >= state.calm_ms ->
+        say("has room again")
+        %{state | full: false, room_since: nil}
+
+      true ->
+        state
     end
+  end
 
-    %{state | full: full}
+  defp say(what) do
+    %{cpu: cpu, memory: memory, seated: seated} = Map.merge(%{cpu: 0.0, memory: 0.0}, reading())
+
+    Logger.warning(
+      "Server #{what} (CPU #{percent(cpu)} of the machine, memory #{percent(memory)}, " <>
+        "#{seated} seated)"
+    )
   end
 
   defp percent(share), do: "#{round(share * 100)}%"

@@ -279,7 +279,7 @@ defmodule Website45sV3.Game.QueueTest do
           refute_receive {:redirect, _}, 1_300
         end)
 
-      assert length(String.split(log, "at its game cap")) == 2
+      assert length(String.split(log, "the server is full")) == 2
       assert QueueStarter.player_count() == 4
 
       # Nobody else joins; a game somewhere ends.
@@ -915,7 +915,7 @@ defmodule Website45sV3.Game.QueueTest do
           refute_receive {:redirect, _}, 1_300
         end)
 
-      assert length(String.split(log, "at its game cap")) == 2
+      assert length(String.split(log, "the server is full")) == 2
       assert length(PrivateQueueManager.queue_players(private_id)) == 4
 
       assert {:error, :table_full} =

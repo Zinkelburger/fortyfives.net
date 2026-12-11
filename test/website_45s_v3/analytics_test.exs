@@ -166,7 +166,7 @@ defmodule Website45sV3.AnalyticsTest do
       assert Analytics.record_replays?()
       {:ok, replay} = Analytics.append_chunk(replay, 0, @batch)
 
-      # Half full (40% of the machine is half of the 80% it fills to): a
+      # Half full (35% of the machine is half of the 70% it fills to): a
       # page that opens now does not record; one that is recording goes on.
       busy.(45)
       refute Analytics.record_replays?()

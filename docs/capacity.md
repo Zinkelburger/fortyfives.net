@@ -36,7 +36,7 @@ update the numbers here.
   was never more than a few percent busy.
 - **The limit is the machine, not a count** (since 2026-12-11; before, 500
   seated people): new games are refused while the box's CPU or memory is
-  four fifths used, with recording given up first and the per-network
+  seven tenths used, with recording given up first and the per-network
   limits tightening on the way ("The limit is the machine" below). Peak so
   far is 8 people seated at once.
 
@@ -44,7 +44,7 @@ update the numbers here.
 
 | Limit | Value | Where | What happens at the limit |
 | --- | --- | --- | --- |
-| New games and open seats | the machine: refused while its CPU or memory is four fifths used and 50 or more people are seated (since 2026-12-11; before, 500 seated people) | `Website45sV3.Load` (`full?/1`), read by `GameSupervisor` and `GameController.take_seat/3`. See "The limit is the machine". | A full table waits and retries every second; its players see "Server full. Waiting for a table." An open seat at a table that is playing is refused with "Server full", unless it is the seat of a player whose page is gone, who is counted already. One warning in the log when it starts ("Server full: no new games (CPU ...)") and one when it ends. |
+| New games and open seats | the machine: refused while its CPU or memory is seven tenths used and 50 or more people are seated (since 2026-12-11; before, 500 seated people) | `Website45sV3.Load` (`full?/1`), read by `GameSupervisor` and `GameController.take_seat/3`. See "The limit is the machine". | A full table waits and retries every second; its players see "Server full. Waiting for a table." An open seat at a table that is playing is refused with "Server full", unless it is the seat of a player whose page is gone, who is counted already. One warning in the log when it starts ("Server full: no new games (CPU ...)") and one when it has had room for 30 s. |
 | Game processes | 2,000 in production (`config/runtime.exs`), 500 elsewhere | `GameSupervisor`, `:max_concurrent_games` | Same as a full table. Only a backstop: games nobody sits at. |
 | Seats one network holds at once | 100 while the server is under half full (`Load.share/0`), then 40 (under 3/4), 12 (under 9/10), 4 | `NetworkSeats`, application env `:network_seats` (`max`, `enabled`) | The join, the new private table or the open seat is refused, with "Due to demand, your wifi is limited to N players." in a box under the lobby's buttons ("Your wifi is limited to 100 players." at the top figure). Nobody is put out of a game. A `refused` site event with reason `network_limit` records it. |
 | How long a game stays paused | 30 minutes (flat since 2026-12-07; before, 15 once half the seat cap was in use and 5 past three quarters) | `GameController`, the `:pause_timeout` timing | The paused game ends and its seats come back. Since 2026-12-05 the pause holds a game with nobody connected only at a private table: any other paused game ends 60 s (`:unattended_timeout`) after its player's page is gone, as a game that is not paused does. |
@@ -91,29 +91,43 @@ the room multiplier on the join budgets, and whether a page records
   the figure covers the other copy of the app during a deploy, the nginx
   and backup containers and the other services on the box. CPU is the
   vCPUs busy (time stolen by the host counts as busy; waiting on the disk
-  does not), smoothed over about 6 s. Memory is the share not available.
-  The fuller of the two is the machine's figure.
+  does not). Memory is the share not available. The fuller of the two is
+  the machine's figure.
 - **Real cores.** The busy vCPUs are divided by the cores the machine
   really has, not by the vCPUs it shows: 2 on the Contabo box (the
   2026-12-11 measurement below), set as the default of `MACHINE_CORES` in
   `config/runtime.exs`. On another machine run
   `bin/website_45s_v3 rpc "IO.inspect(Website45sV3.Load.measure_cores())"`
-  while it is quiet (it takes one vCPU for 2 s, then all of them for 2 s) and set `MACHINE_CORES`
-  to the result. Too low a figure only makes the site full early.
-- **Full at four fifths.** `share/0` is the machine's figure over 0.8
-  (`:full_at`), so 1.0, "no new games", is 1.6 busy vCPUs on the box, 40%
-  on a CPU graph. The fifth left is for a reading that is a few seconds
-  old and for the cliff past two busy vCPUs. The 0.8 is the agent's
-  choice.
+  while it is quiet (it takes one vCPU for 2 s, then all of them for 2 s)
+  and set `MACHINE_CORES` to the result. Too low a figure only makes the
+  site full early. On the box it returned 1.89.
+- **Full at seven tenths.** No game starts while the machine's last few
+  seconds (smoothed over about 6 s) are at 0.7 (`:full_at`) or over: 1.4
+  busy vCPUs on the box, 35% on a CPU graph. A table that is refused tries
+  again every second, so a rush of arrivals is let in as fast as the
+  machine takes them. The three tenths left are for a reading that is a
+  few seconds old, for the people waiting for a table (their pages cost
+  CPU too, and nothing unseats the ones already playing) and for the cliff
+  past two busy vCPUs. The 0.7 is the agent's choice; it was 0.8 for the
+  first run with the limit on, which let 800 in and then had the slowest
+  5% of taps at 0.27 s with 400 more waiting.
 - **Nothing is limited under 50 seated** (`:quiet_seats`): the share is
   0.0 whatever the machine reads. Otherwise a backup or a deploy at a
   quiet hour would tell the two people playing that the server is full.
   The 50 is the agent's choice.
-- **By degrees.** At a share of 0.5 (0.8 busy vCPUs) new pages stop
-  recording, networks go from 100 seats to 40 and the join budgets from
-  ten times their figures to three; at 0.75 the recordings under way stop,
-  networks go to 12 seats and the budgets to their figures; at 0.9
-  networks go to 4 seats; at 1.0 no game starts.
+- **By degrees, on the last minute.** `share/0` is the machine's figure
+  smoothed over about a minute, over 0.7. At a share of 0.5 (0.7 busy
+  vCPUs) new pages stop recording, networks go from 100 seats to 40 and
+  the join budgets from ten times their figures to three; at 0.75 the
+  recordings under way stop, networks go to 12 seats and the budgets to
+  their figures; at 0.9 networks go to 4 seats. These go by the minute and
+  not the last few seconds because they do not undo themselves: in the
+  first run with the limit on, the 30 s in which 400 people arrived read
+  as a full machine, which ends every recording under way.
+- **The log.** "Server full: no new games (CPU 74% of the machine, ...)"
+  when it starts, and "Server has room again" once it has had room for
+  30 s. At the limit it goes in and out of full every few seconds, which
+  is the limit working.
 - **What it does not do.** It gates games, not page loads: a crowd
   reloading a page costs CPU without asking for a seat. nginx's request
   limit per address is what bounds that. And it reads the past: people
@@ -243,6 +257,52 @@ recorded players arriving 12.5 a second, with every limit lifted.
 - The first run's "21 of the first 300 pages crashed at 23 arrivals a
   second" did not happen again on v2.0.1.63 with 304 players (two tries,
   no crash); the crashes came at the 400 step.
+
+## With the site's own limits on (2026-12-11, third run)
+
+The same test copy on the box, `--limits machine`, recorded players
+arriving 12.5 a second in steps of 400. Two tries; the second was stopped
+at the owner's word one minute into its last step.
+
+| | Full at 0.8, one CPU figure | Full at 0.7, two CPU figures (as committed) |
+| --- | --- | --- |
+| Seated after asking for 400 / 800 / 1,200 | 400 / 800 / 784 | 400 / 800 / not run |
+| Taps at 400, 50% / 95% | 10 / 52 ms | 9 / 52 ms |
+| Taps at 800, 50% / 95% | 12 / 68 ms | 11 / 59 ms |
+| Taps with 400 more waiting for a table | 17 / 269 ms, slowest 2.8 s | not run |
+| Share at 400 / 800 seated | 1.0 / 1.0 | 0.55 / 1.0 |
+| "Server full" and "has room again" lines | 13 and 12 | 2 and 1 |
+| Crashed pages, refused queries, lost site events | 0 | 0 |
+
+- **The site calls the box full at about 800 scripted players**: the CPU
+  of the last minute read 74% of the machine there, against the 900 the
+  first run found by hand. The box was at 1.0 to 1.7 busy vCPUs, of which
+  the app 0.6 to 1.3; the rest is the test's own 20 SSH tunnels, which a
+  real crowd does not bring.
+- **A rush is let in.** Each step's 400 arrivals in 30 s took the box to
+  3 busy vCPUs and all of them were seated, the tables that were refused
+  trying again every second. That is as meant: the limit is for a full
+  machine, not for a busy half minute.
+- **Whether the last 400 are kept out by the committed figures is not
+  measured.** With 0.8 they were (784 seated of 1,200 asked, the 16 short
+  being the script's players giving up), but taps slowed to 0.27 s for the
+  slowest 5% while 400 pages waited for a table; that is why it is 0.7
+  now. The run that would show 0.7 doing better was the one stopped.
+- **What was recorded is not measured either.** The script sends its
+  batches whether or not the server keeps them, and the test copy's
+  database went with it. By the readings, pages that opened after about
+  400 were seated did not record (share 0.55) and the recordings under way
+  ended at about 800 (share 1.0).
+- A refused table is one warning in the log ("Game ... not started: the
+  server is full"): 792 of them in the second try. Noisy on a full server,
+  left as it is.
+- 298 pages crashed in the first try, all in the four seconds after the
+  script closed 1,200 pages at once: the queue page's `terminate/2`
+  calling a `QueueStarter` that was busy with the others. Nothing was lost by
+  it (the pages were leaving), and it predates these changes.
+- The live site, probed every 10 s through both tries: every answer a
+  200, none over 0.5 s. Nobody was seated on it; the run waited 20 minutes
+  for a solo player to finish first.
 
 ## Measurements on the laptop (2026-12-02)
 
@@ -512,6 +572,11 @@ From the 2026-12-11 tests, ahead of the older items:
 
 - **Release the changes.** Everything under "After the database changes"
   and "The limit is the machine" is on main and not deployed.
+- **Run the last step again**: 1,200 asked with the limits as committed
+  (`--limits machine`), to see the 400 who do not fit kept out without
+  slowing the 800 who do, and count what was recorded (the `replays` and
+  `replay_chunks` tables of the test copy, before it is removed). About 10
+  minutes on the box, when nobody is seated.
 - **Put the nginx files on the host**: copy `site.conf` and reload (the
   request limit), and mount `nginx.conf` (more connections), which
   recreates the nginx container and drops every open page for a few

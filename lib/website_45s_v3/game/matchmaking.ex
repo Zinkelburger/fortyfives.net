@@ -95,7 +95,7 @@ defmodule Website45sV3.Game.Matchmaking do
       # second.
       {:error, :too_many_games} ->
         level = if opts[:retry], do: :debug, else: :warning
-        Logger.log(level, "Game #{game_name} not started: the server is at its game cap")
+        Logger.log(level, "Game #{game_name} not started: the server is full")
         unless opts[:retry], do: tell_server_full(players)
         {:error, :too_many_games}
 

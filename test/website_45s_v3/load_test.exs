@@ -84,46 +84,82 @@ defmodule Website45sV3.LoadTest do
         cores: 2,
         stat_path: stat,
         meminfo_path: meminfo,
-        sample_ms: 3_600_000
+        sample_ms: 3_600_000,
+        calm_ms: 0
       )
 
       %{machine: machine}
     end
 
-    test "the share is the CPU in use over the real cores, full at four fifths", %{
-      machine: machine
-    } do
-      # 1 of 4 vCPUs busy on two real cores: half the machine, 0.625 of full.
+    test "full goes by the last few seconds, the share by the last minute", %{machine: machine} do
+      # 1 of 4 vCPUs busy on two real cores: half the machine, and the
+      # site fills to seven tenths of it.
       machine.(250, 1000, 100)
       Load.sample()
 
-      assert %{source: :machine, cpu: 0.5, memory: memory} = Load.reading()
+      assert %{source: :machine, cpu: 0.5, cpu_steady: 0.5, memory: memory} = Load.reading()
       assert_in_delta memory, 0.1, 0.001
-      assert_in_delta Load.share(), 0.625, 0.001
+      assert_in_delta Load.share(), 0.5 / 0.7, 0.001
       refute Load.full?()
 
-      # 2 of 4 vCPUs busy from here on: all of it. The figure is smoothed,
-      # so it takes a few readings to say so.
+      # 2 of 4 vCPUs busy from here on: all of it. Two readings later the
+      # site is full, while the share has hardly moved.
       log =
         capture_log(fn ->
-          for n <- 1..6 do
+          for n <- 1..2 do
             machine.(250 + 500 * n, 1000 + 1000 * n, 100)
             Load.sample()
           end
         end)
 
       assert Load.full?()
-      assert Load.share() == 1.0
-      assert log =~ "Server full: no new games (CPU"
+      assert log =~ "Server full: no new games (CPU 74% of the machine"
+      assert_in_delta Load.share(), 0.76, 0.01
 
-      assert capture_log(fn ->
-               for n <- 7..20 do
-                 machine.(3250, 1000 + 1000 * n, 100)
-                 Load.sample()
-               end
-             end) =~ "Server has room again"
+      # After a minute and a half of it the share says so too.
+      capture_log(fn ->
+        for n <- 3..45 do
+          machine.(250 + 500 * n, 1000 + 1000 * n, 100)
+          Load.sample()
+        end
+      end)
+
+      assert Load.share() == 1.0
+
+      # Idle again: games start within seconds, the share takes its time.
+      log =
+        capture_log(fn ->
+          for n <- 46..50 do
+            machine.(22_750, 1000 + 1000 * n, 100)
+            Load.sample()
+          end
+        end)
 
       refute Load.full?()
+      assert log =~ "Server has room again"
+      assert Load.share() == 1.0
+    end
+
+    test "going in and out of full is said once, until it has had room for a while", %{
+      machine: machine
+    } do
+      Load.configure(calm_ms: 3_600_000)
+      machine.(0, 1000, 100)
+      Load.sample()
+
+      # Two readings with every vCPU busy, two idle, over and over.
+      log =
+        capture_log(fn ->
+          Enum.reduce(1..12, 0, fn n, busy ->
+            busy = if rem(div(n - 1, 2), 2) == 0, do: busy + 1000, else: busy
+            machine.(busy, 1000 + 1000 * n, 100)
+            Load.sample()
+            busy
+          end)
+        end)
+
+      assert length(String.split(log, "Server full: no new games")) == 2
+      refute log =~ "has room again"
     end
 
     test "memory counts when it is the fuller of the two", %{machine: machine} do

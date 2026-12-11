@@ -46,12 +46,12 @@ defmodule Website45sV3Web.AdminControllerTest do
     assert redirected_to(conn) == ~p"/users/log_in"
   end
 
-  test "admins see games, timelines, replays and raw logs", %{conn: conn, user: user} do
+  test "admins see games, timelines, tap logs and raw logs", %{conn: conn, user: user} do
     make_admin(user)
     log = finished_game!()
 
     {:ok, replay} =
-      Analytics.start_replay(%{
+      Analytics.open_tap_log(%{
         game_name: "ADMIN1",
         player_id: "a",
         display_name: "Ann",
@@ -71,26 +71,53 @@ defmodule Website45sV3Web.AdminControllerTest do
 
     clicks =
       Analytics.clicks_from_client(
-        [%{"ts" => start_ms + 8_000 - skew, "el" => "button.blue-button", "dead" => true}],
+        [
+          %{
+            "ts" => start_ms + 8_000 - skew,
+            "el" => "button.blue-button",
+            "dead" => true,
+            "x" => 120,
+            "y" => 640
+          }
+        ],
         start_ms + 9_000 - skew,
         start_ms + 9_000
       )
 
-    {:ok, _} = Analytics.append_chunk(replay, 0, ~s([{"type":4,"timestamp":1}]), clicks)
+    {:ok, _} = Analytics.append_taps(replay, clicks)
 
     html = conn |> get(~p"/admin") |> html_response(200)
     assert html =~ "Ann, Bot1, Bot2, Bot3"
     assert html =~ "finished"
-    assert html =~ ~p"/admin/replays/#{replay.id}"
+    assert html =~ "mobile 390x800"
+    # A tap log has nothing to watch.
+    refute html =~ ~p"/admin/replays/#{replay.id}"
     assert html =~ "/assets/admin.js"
 
     html = conn |> get(~p"/admin/games/#{log.id}") |> html_response(200)
     assert html =~ "Ann bids 20 hearts"
     assert html =~ "winner: team1"
-    assert html =~ "00:08.0  [+8.0s] Ann clicked button.blue-button DEAD CLICK"
+    assert html =~ "Screens: Ann = mobile 390x800"
+    assert html =~ "00:08.0  [+8.0s] Ann clicked button.blue-button DEAD CLICK at 120,640"
+    refute html =~ ~p"/admin/replays/#{replay.id}"
 
     json = conn |> get(~p"/admin/games/#{log.id}/events.json") |> json_response(200)
     assert json["game"] == "ADMIN1"
+
+    # A recording of the page from before the tap log replaced it still
+    # plays, and is linked from both lists.
+    Website45sV3.Repo.insert!(%Analytics.ReplayChunk{
+      replay_id: replay.id,
+      seq: 0,
+      data: :zlib.gzip(~s([{"type":4,"timestamp":1}]))
+    })
+
+    replay |> Ecto.Changeset.change(chunk_count: 1) |> Website45sV3.Repo.update!()
+
+    assert conn |> get(~p"/admin") |> html_response(200) =~ ~p"/admin/replays/#{replay.id}"
+
+    assert conn |> get(~p"/admin/games/#{log.id}") |> html_response(200) =~
+             ~p"/admin/replays/#{replay.id}"
 
     html = conn |> get(~p"/admin/replays/#{replay.id}") |> html_response(200)
     assert html =~ ~s(id="replay-player")

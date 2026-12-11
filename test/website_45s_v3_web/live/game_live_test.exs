@@ -317,88 +317,123 @@ defmodule Website45sV3Web.GameLiveTest do
     end
   end
 
-  describe "session replay" do
+  describe "the tap log" do
     alias Website45sV3.Analytics
 
-    defp replay_batch(seq, extra \\ %{}) do
+    defp tap_batch(extra \\ %{}) do
+      now = System.os_time(:millisecond)
+
       Map.merge(
         %{
-          "seq" => seq,
-          "data" => ~s([{"type":4,"timestamp":1}]),
-          "clicks" => [],
-          "now" => System.os_time(:millisecond)
+          "taps" => [%{"ts" => now, "el" => "button#x", "dead" => false, "x" => 12, "y" => 34}],
+          "now" => now,
+          "device" => "mobile",
+          "w" => 390,
+          "h" => 800
         },
         extra
       )
     end
 
-    test "batches are stored with their clicks on the server's clock", %{conn: conn} do
+    test "taps are stored on the server's clock, with the screen they were made on",
+         %{conn: conn} do
       user = unique("glt_user_")
       {game_name, _pid} = start_game(user)
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      assert html =~ ~s(data-record="true")
-      # Only the table loads rrweb, from its own bundle.
-      assert html =~ ~s(data-recorder="/assets/recorder.js)
+      assert html =~ ~s(phx-hook="TapLog")
+      assert html =~ ~s(data-taps="true")
+      # No film of the page: nothing names a recorder to load.
+      refute html =~ "recorder.js"
 
-      # The browser's clock is a minute slow; the click was 1s before it sent.
+      # The browser's clock is a minute slow; the tap was 1s before it sent.
       now = System.os_time(:millisecond)
       browser_now = now - 60_000
 
       render_hook(
         view,
-        "replay_chunk",
-        replay_batch(0, %{
-          "device" => "mobile",
-          "w" => 390,
-          "h" => 800,
-          "clicks" => [%{"ts" => browser_now - 1_000, "el" => "button#x", "dead" => false}],
+        "taps",
+        tap_batch(%{
+          "taps" => [
+            %{
+              "ts" => browser_now - 1_000,
+              "el" => "button#x",
+              "dead" => false,
+              "x" => 12,
+              "y" => 34
+            }
+          ],
           "now" => browser_now
         })
       )
 
-      render_hook(view, "replay_chunk", replay_batch(1))
+      render_hook(view, "taps", tap_batch())
 
-      assert [replay] = Analytics.list_replays(game_name: game_name)
-      assert %{chunk_count: 2, display_name: "Me", device: "mobile", viewport_w: 390} = replay
+      assert [log] = Analytics.list_replays(game_name: game_name)
 
-      assert [{"Me", %{"el" => "button#x", "dead" => false}, at_ms}] =
+      assert %{chunk_count: 0, display_name: "Me", device: "mobile", viewport_w: 390} = log
+      assert log.bytes > 0
+
+      assert [{"Me", %{"el" => "button#x", "dead" => false, "x" => 12, "y" => 34}, at_ms}, _] =
                Analytics.list_clicks(game_name)
 
       assert_in_delta at_ms, now - 1_000, 2_000
-      assert render(view) =~ ~s(data-record="true")
+      assert render(view) =~ ~s(data-taps="true")
     end
 
-    test "a stale reconnect batch cannot open a replay before the new initial chunk",
-         %{conn: conn} do
+    test "a page that comes back carries on in the same log", %{conn: conn} do
+      user = unique("glt_user_")
+      {game_name, _pid} = start_game(user)
+      player = anon_conn(conn, user)
+
+      {:ok, view, _html} = live(player, ~p"/game/#{game_name}")
+      render_hook(view, "taps", tap_batch())
+
+      {:ok, view, _html} = live(player, ~p"/game/#{game_name}")
+      render_hook(view, "taps", tap_batch())
+
+      assert [_one] = Analytics.list_replays(game_name: game_name)
+      assert length(Analytics.list_clicks(game_name)) == 2
+    end
+
+    test "a batch that is not taps stores nothing and the table goes on", %{conn: conn} do
       user = unique("glt_user_")
       {game_name, _pid} = start_game(user)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
 
-      render_hook(view, "replay_chunk", replay_batch(3))
-      assert Analytics.list_replays(game_name: game_name) == []
-      assert render(view) =~ ~s(data-record="true")
+      render_hook(view, "taps", %{"taps" => "all of them"})
+      render_hook(view, "taps", tap_batch(%{"taps" => ["x", 3, %{"el" => "no time"}]}))
+      # What a page left open from before the film was dropped still sends.
+      render_hook(view, "replay_chunk", %{"seq" => 0, "data" => "[]", "clicks" => []})
 
-      render_hook(view, "replay_chunk", replay_batch(0, %{"device" => "mobile"}))
-      assert [%{chunk_count: 1, device: "mobile"}] = Analytics.list_replays(game_name: game_name)
+      assert Analytics.list_clicks(game_name) == []
+      assert Process.alive?(view.pid)
+      assert render(view) =~ ~s(data-taps="true")
     end
 
-    test "a batch over the size cap ends the recording and later batches are ignored",
-         %{conn: conn} do
+    test "a log at its size cap ends and later batches are ignored", %{conn: conn} do
       user = unique("glt_user_")
       {game_name, _pid} = start_game(user)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
 
-      huge = "[" <> String.duplicate("1,", 600_000) <> "1]"
-      render_hook(view, "replay_chunk", replay_batch(0, %{"data" => huge}))
+      now = System.os_time(:millisecond)
+      many = for _ <- 1..500, do: %{"ts" => now, "el" => String.duplicate("x", 120)}
 
-      assert render(view) =~ ~s(data-record="false")
-      render_hook(view, "replay_chunk", replay_batch(1))
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          for _ <- 1..6, do: render_hook(view, "taps", tap_batch(%{"taps" => many}))
+        end)
 
-      assert [%{chunk_count: 0}] = Analytics.list_replays(game_name: game_name)
+      assert log =~ "Tap log for game #{game_name} stopped: :replay_too_large"
+      assert render(view) =~ ~s(data-taps="false")
+      stored = length(Analytics.list_clicks(game_name))
+      assert stored in 500..2_500
+
+      render_hook(view, "taps", tap_batch())
+      assert length(Analytics.list_clicks(game_name)) == stored
       assert Process.alive?(view.pid)
     end
 
-    test "a network past its recording budget for the day records no more", %{conn: conn} do
+    test "a network past its budget for the day logs no more", %{conn: conn} do
       alias Website45sV3.Security.RateLimiter
 
       limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
@@ -420,15 +455,15 @@ defmodule Website45sV3Web.GameLiveTest do
       {game_name, _pid} = start_game(user)
       player = anon_conn(conn, user)
       {:ok, view, html} = live(player, ~p"/game/#{game_name}")
-      assert html =~ ~s(data-record="true")
+      assert html =~ ~s(data-taps="true")
 
-      render_hook(view, "replay_chunk", replay_batch(0))
-      assert render(view) =~ ~s(data-record="false")
-      assert [%{chunk_count: 0}] = Analytics.list_replays(game_name: game_name)
+      ExUnit.CaptureLog.capture_log(fn -> render_hook(view, "taps", tap_batch()) end)
+      assert render(view) =~ ~s(data-taps="false")
+      assert Analytics.list_clicks(game_name) == []
 
-      # The next page from that network does not record at all.
+      # The next page from that network does not log at all.
       {:ok, _view, html} = live(player, ~p"/game/#{game_name}")
-      assert html =~ ~s(data-record="false")
+      assert html =~ ~s(data-taps="false")
     end
 
     test "a page sending events faster than anyone taps has the excess dropped",
@@ -438,11 +473,11 @@ defmodule Website45sV3Web.GameLiveTest do
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
 
       # Forty at once are let through; the rest of the hundred are not
-      # handled, so the batch among them opens no recording.
+      # handled, so the batch among them opens no tap log.
       log =
         ExUnit.CaptureLog.capture_log(fn ->
           for _ <- 1..100, do: render_hook(view, "toggle_score_overlay", %{})
-          render_hook(view, "replay_chunk", replay_batch(0))
+          render_hook(view, "taps", tap_batch())
         end)
 
       assert log =~ "events over 20 a second dropped"
@@ -450,7 +485,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert Process.alive?(view.pid)
     end
 
-    test "a database failure ends the recording instead of crashing the table",
+    test "a database failure ends the tap log instead of crashing the table",
          %{conn: conn} do
       user = unique("glt_user_")
       {game_name, _pid} = start_game(user)
@@ -460,11 +495,11 @@ defmodule Website45sV3Web.GameLiveTest do
       # process raises, as it would with the pool exhausted.
       Sandbox.mode(Website45sV3.Repo, :manual)
 
-      render_hook(view, "replay_chunk", replay_batch(0))
+      ExUnit.CaptureLog.capture_log(fn -> render_hook(view, "taps", tap_batch()) end)
 
       assert Process.alive?(view.pid)
       assert render(view) =~ ~s(id="game-container")
-      assert render(view) =~ ~s(data-record="false")
+      assert render(view) =~ ~s(data-taps="false")
     end
   end
 

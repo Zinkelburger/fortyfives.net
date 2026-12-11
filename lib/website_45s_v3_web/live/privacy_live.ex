@@ -10,7 +10,7 @@ defmodule Website45sV3Web.PrivacyLive do
   use Website45sV3Web, :live_view
 
   @contact "privacy@fortyfives.net"
-  @updated "December 3, 2026"
+  @updated "December 11, 2026"
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -61,8 +61,8 @@ defmodule Website45sV3Web.PrivacyLive do
           and the site you came from.
         </li>
         <li>
-          <strong>Game recordings.</strong>
-          A recording of the game table, used to find problems with the game. Anything you type is hidden.
+          <strong>Taps at the table.</strong>
+          What you tap or click during a game and where on the screen, used to find problems with the game.
         </li>
         <li>
           <strong>Server logs.</strong>
@@ -81,7 +81,7 @@ defmodule Website45sV3Web.PrivacyLive do
       </h2>
       <p class="mb-3">
         If you visit from the EU, the EEA, the UK or Switzerland, the site sets no visitor cookie and
-        records no games. Your visits are counted without linking one visit to the next.
+        logs no taps at the table. Your visits are counted without linking one visit to the next.
       </p>
 
       <h2
@@ -114,7 +114,8 @@ defmodule Website45sV3Web.PrivacyLive do
         How long it is kept
       </h2>
       <ul class="list-disc pl-6 space-y-2">
-        <li>Game recordings: 60 days.</li>
+        <li>Taps at the table: 60 days.</li>
+        <li>Recordings of the game table, which the site made until December 2026: 60 days.</li>
         <li>Visits: 1 year.</li>
         <li>The moves of each game: 1 year. Results (who played and the score) are kept.</li>
         <li>

@@ -12,8 +12,14 @@ update the numbers here.
 ## The short version
 
 - What costs is a **seated person**, not a game. Their page is redrawn on
-  every move and their browser sends a session-recording batch every 10 s.
-  Bots and the game process itself are close to free.
+  every move and their browser sent a session-recording batch every 10 s.
+  Bots and the game process itself are close to free. **Since 2026-12-11
+  (not released yet) the page is not recorded**: it sends its taps every
+  30 s, which on the laptop cost about a third of what the recording did
+  in CPU and 370 MB less memory at 400 players
+  ([table-redraw.md](table-redraw.md), "The tap log"). Every "recorded"
+  figure below is the recording's and is higher than the tap log's; they
+  have not been measured again on the box.
 - **Measured on the box (2026-12-11): about 900 people playing at once**,
   taps answered in under 0.1 s. At about 1,000 playing (1,640 connections)
   it was overloaded. The cap of 500 is about 55% of that.
@@ -56,11 +62,11 @@ update the numbers here.
 | Pages and socket connections one address asks for | 20 a second, 100 at once; static files and the deploy's own checks not counted (in the repo since 2026-12-11, on the host once `site.conf` is copied there) | `deploy/contabo/nginx/conf.d/site.conf`, `limit_req` | 429. A page's socket tries again by itself. nginx logs a warning ("limiting requests"). |
 | Events one game page sends | 20 a second, 40 at once | `Website45sV3Web.EventRate`, attached in `GameLive.mount/3` | The rest are dropped unanswered; the first drop on a page is a warning in the log. The fastest run of taps in a game is six. |
 | Open connections from one address | 100 | `deploy/contabo/nginx/conf.d/site.conf`, `limit_conn per_addr` (since 2026-12-02) | The 101st gets 429 and nginx logs a warning ("limiting connections by zone \"per_addr\""). The address is the Cloudflare visitor (`real_ip_header`, trusted only from Cloudflare's ranges), or the connecting address for anyone reaching the origin directly. Without it one script could hold all ~2,000 nginx connections. Connections still sending their request headers are not counted (nginx's 60 s `client_header_timeout` bounds those). |
-| Recording on a filling server | pages opened with the server half full or more do not record; at three quarters the recordings under way stop | `Analytics.record_replays?/0`, `append_chunk/5` (`:shed`) | The seats keep playing. Nothing in the log: the "Server full" lines bracket it. |
-| Recording taken in a day | 150 MB stored, per UTC day | `Analytics`, `:replay_daily_bytes` | Nothing more is recorded until 00:00 UTC; games play on. One warning in the log ("Recording budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
-| Recording one network takes in a day | 30 MB stored, per UTC day | `RateLimiter`, `recordings: max_network_bytes` | That network's seats stop recording and keep playing; its new pages do not record. Counted in memory per node; a restart starts it again. |
-| One recording | 2 MB stored, 10 MB decoded, 1 MB a batch, 5 recordings a seat at a table | `Analytics` (`@max_replay_bytes` and the lines by it) | That seat stops recording and keeps playing. |
-| All recordings | 2 GB stored, 60 days | `Analytics`, `:replay_max_bytes`, `:replay_days` | The oldest are deleted, when a recording starts and once a day. |
+| Tap log on a filling server | at three quarters full a batch of taps is dropped; the page keeps sending, and the log picks up again when there is room | `Analytics.append_taps/3` (`:shed`) | The seats keep playing. Nothing in the log: the "Server full" lines bracket it. |
+| Taps taken in a day | 150 MB stored, per UTC day (a game is about 20 KB) | `Analytics`, `:replay_daily_bytes` | No more taps are logged until 00:00 UTC; games play on. One warning in the log ("Tap log budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
+| Taps one network sends in a day | 30 MB stored, per UTC day | `RateLimiter`, `recordings: max_network_bytes` | That network's seats stop logging taps and keep playing. Counted in memory per node; a restart starts it again. |
+| One seat's tap log at one table | 400 KB stored (about 2,000 taps), 500 taps a batch | `Analytics` (`@max_replay_bytes`, `@max_clicks_per_batch`) | That seat's taps stop being logged; it keeps playing. A page that reconnects carries on in the same log. |
+| All tap logs, and the recordings kept from before 2026-12-11 | 2 GB stored, 60 days | `Analytics`, `:replay_max_bytes`, `:replay_days` | The oldest are deleted, when a log is opened and once a day. |
 | Site events in a day | 50,000, per UTC day | `Analytics`, `:site_event_daily_rows` | No more site events are kept until 00:00 UTC; pages and games carry on. One warning in the log ("Site event budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
 | Site events one network sends in a day | 10,000, per UTC day | `RateLimiter`, `site_events: max_network` | That network's events are dropped until 00:00 UTC. In memory per node. |
 | One websocket frame | 10 MB | `WebSockAdapter`'s default; the endpoint sets none | The socket is closed (1009). |
@@ -117,13 +123,15 @@ the room multiplier on the join budgets, and whether a page records
   The 50 is the agent's choice.
 - **By degrees, on the last minute.** `share/0` is the machine's figure
   smoothed over about a minute, over 0.7. At a share of 0.5 (0.7 busy
-  vCPUs) new pages stop recording, networks go from 100 seats to 40 and
-  the join budgets from ten times their figures to three; at 0.75 the
-  recordings under way stop, networks go to 12 seats and the budgets to
-  their figures; at 0.9 networks go to 4 seats. These go by the minute and
-  not the last few seconds because they do not undo themselves: in the
-  first run with the limit on, the 30 s in which 400 people arrived read
-  as a full machine, which ends every recording under way.
+  vCPUs) networks go from 100 seats to 40 and the join budgets from ten
+  times their figures to three; at 0.75 batches of taps are dropped,
+  networks go to 12 seats and the budgets to their figures; at 0.9
+  networks go to 4 seats. These go by the minute and not the last few
+  seconds: in the first run with the limit on, the 30 s in which 400
+  people arrived read as a full machine, which then ended every recording
+  under way. (Until the tap log replaced the recordings, the same day, a
+  page opened at 0.5 or more did not record at all and a recording stopped
+  at 0.75 did not start again.)
 - **The log.** "Server full: no new games (CPU 74% of the machine, ...)"
   when it starts, and "Server has room again" once it has had room for
   30 s. At the limit it goes in and out of full every few seconds, which
@@ -155,7 +163,7 @@ IPv6 is grouped by /64.
 | Emails | 20 an hour per network, 5 per address, 5 per account |
 | Seat moves | 100 per 10 minutes per player |
 | Site events | 10,000 a UTC day per network |
-| Recording | 30 MB stored a UTC day per network |
+| Tap log | 30 MB stored a UTC day per network |
 
 These limit how fast one network can ask. How many seats one network holds
 at once is `NetworkSeats`' limit, in the table above.

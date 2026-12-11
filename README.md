@@ -165,21 +165,31 @@ Two things are recorded, both first-party and both bounded:
   `game_logs.events` when the game ends (2–3 KB per game). The summary columns
   (`ended`, `winner`, `hands`, scores, `duration_ms`, `human_count`) are
   plain and queryable.
-- **Session replays** – the game page records itself with
-  [rrweb](https://github.com/rrweb-io/rrweb) (DOM, clicks, sampled mouse
-  movement; all inputs masked) and ships batches over the LiveView socket;
-  they are stored gzipped in `replays`/`replay_chunks`. Only `/game/:id` is
-  recorded, and never an IP address or account: a replay is tied to the game
-  and the anonymous seat id. `REPLAY_RECORDING=false` switches it off.
+- **Taps at the table** – the game page describes each tap (what it landed
+  on, its text or card, where on the screen, whether it did anything) and
+  sends them in small batches over the LiveView socket
+  (`assets/js/tap_log.mjs`); they are stored in `replays` (one row for a
+  seat at a table, with its device and screen size) and `replay_clicks`.
+  About 100 taps and 20 KB for a whole game. Only `/game/:id` is logged,
+  and never an IP address or account: a tap log is tied to the game and the
+  anonymous seat id. `REPLAY_RECORDING=false` switches it off.
 
-Retention (`config :website_45s_v3, Website45sV3.Analytics`): replays are
-deleted after 60 days or once total storage passes 2 GB (oldest first); event
-logs are dropped after a year, keeping the summary row. The
-`Website45sV3.Analytics.Pruner` process applies this daily.
+Until 2026-12-11 the page was also recorded as a film with
+[rrweb](https://github.com/rrweb-io/rrweb), about 1.3 MB a game from the
+browser. Nothing but the admin player read it, so nothing records it now
+([docs/table-redraw.md](docs/table-redraw.md)); the names `replays` and
+`REPLAY_RECORDING` are from then.
 
-`/admin` (user ids listed in `ADMIN_USER_IDS`) lists games, shows each
-game's timeline merged with the clicks from its replays (the text meant for
-reading or for handing to a model), and plays replays back with rrweb-player.
+Retention (`config :website_45s_v3, Website45sV3.Analytics`): tap logs (and
+the recordings stored before 2026-12-11) are deleted after 60 days or once
+total storage passes 2 GB (oldest first); event logs are dropped after a
+year, keeping the summary row. The `Website45sV3.Analytics.Pruner` process
+applies this daily.
+
+`/admin` (user ids listed in `ADMIN_USER_IDS`) lists games and shows each
+game's timeline merged with its taps (the text meant for reading or for
+handing to a model). A recording from before 2026-12-11 still plays at
+`/admin/replays/:id` with rrweb-player until it expires.
 
 ## Analysis board
 

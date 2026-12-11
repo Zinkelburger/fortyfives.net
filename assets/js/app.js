@@ -26,7 +26,7 @@ import {HandReplay} from "./hand_replay.mjs"
 import {KeepDeal} from "./keep_deal.mjs"
 import {createAnalysisNet} from "./analysis_net.mjs"
 import {MoveTree, KeepInView} from "./move_tree.mjs"
-import {createSessionRecorder} from "./session_recorder.mjs"
+import {createTapLog} from "./tap_log.mjs"
 import {createArrival} from "./arrival.mjs"
 import {createPageSignals} from "./page_signals.mjs"
 
@@ -179,24 +179,7 @@ Hooks.ShareGame = {
   destroyed() { this.el.removeEventListener('click', this.share) },
 }
 
-// rrweb comes in its own script (js/recorder.js), loaded the first time a
-// table records; the table names its digested URL in data-recorder.
-let rrwebLoad = null
-function loadRrweb(el) {
-  if (window.rrwebRecord) return window.rrwebRecord
-  if (!rrwebLoad) {
-    rrwebLoad = new Promise((resolve, reject) => {
-      const script = document.createElement("script")
-      script.src = el.dataset.recorder
-      script.async = true
-      script.onload = () => resolve(window.rrwebRecord)
-      script.onerror = () => { rrwebLoad = null; script.remove(); reject(new Error("recorder")) }
-      document.head.appendChild(script)
-    })
-  }
-  return rrwebLoad
-}
-Hooks.SessionRecorder = createSessionRecorder(loadRrweb)
+Hooks.TapLog = createTapLog()
 
 // Analysis board: the value networks run here, not on the server.
 Hooks.AnalysisNet = createAnalysisNet()

@@ -1,4 +1,4 @@
-# What a table costs: redraws and recordings (2026-12-11)
+# What a table costs: redraws, recordings and the tap log (2026-12-11)
 
 The owner asked, after the load test of 2026-12-11
 ([capacity-report-2026-12-11.md](capacity-report-2026-12-11.md)): why is
@@ -18,12 +18,11 @@ measured, what was changed, and what was left alone and why.
   (the top bar's score and a few attributes went out with every update,
   changed or not). Bytes per update 1,574 → 1,324, CPU per update down
   about 12%.
-- **A recording is 87% page changes and 3% taps and mouse.** A third of the
-  page changes were the copies the page makes to animate a card's glide
-  and a phase's fade. They are no longer recorded: playback never showed
-  their motion anyway.
-- **The first batch of every recording is about 215 KB, 186 KB of it the
-  site's stylesheet.** Left as it is; the choice is described below.
+- **A recording was 87% page changes and 3% taps and mouse**, about
+  1.3 MB a game from the browser, and nothing read it but the admin
+  player, which nobody watched. The page is no longer recorded. The taps
+  are sent on their own, with where on the screen each landed: about
+  20 KB a game ("The tap log" below).
 - **About half of the CPU the load test measured is the Erlang VM
   spinning while it waits for work.** With three VM flags the same 600
   players cost 0.20 cores instead of 0.37, with the same response times.
@@ -32,11 +31,11 @@ measured, what was changed, and what was left alone and why.
 
 ## Recordings
 
-### What is in one
+### What was in one
 
 Three recordings from the dev database (the e2e test players, so moves
 come faster than people make them; the makeup is the same), by kind of
-rrweb event:
+rrweb event, as they were until 2026-12-11:
 
 | Kind | Share of the bytes |
 | --- | --- |
@@ -63,49 +62,105 @@ The elements added, by where on the page, before the change below:
 | Bid keys | 9% |
 | Turn line and heading | 4% |
 
-In production the average recording is 927 KB decoded in 33 batches (28 KB
-a batch), stored as 148 KB gzipped (the 14 days to 2026-12-02,
-capacity.md). A phone uploads the decoded size.
+In production the average recording was 927 KB decoded in 33 batches
+(28 KB a batch), stored as 148 KB gzipped (the 14 days to 2026-12-02,
+capacity.md). A phone uploaded the decoded size.
 
-### What was changed
+### Why record it at all
 
-The two layers of copies (`.card-motion-layer`, `.phase-ghosts`) are named
-in the recorder's `blockSelector` (`assets/js/session_recorder.mjs`,
-`UNRECORDED`). rrweb then records each layer as one empty box and nothing
-inside it.
+The owner's question, the same day: "We know what we're drawing, don't
+we? Why record that?" The server does know. Three things were kept for
+every game:
 
-- Nothing is lost on playback. The copies move by the Web Animations API,
-  which rrweb does not record: a recorded copy only sat still where it
-  started until it was removed. The table under the copies is recorded as
-  before, so a card still appears in the trick and leaves the hand.
-- The empty box keeps its class and nothing else, so `.card-motion-layer`
-  has its place in `app.css` (the layer set it by inline style alone);
-  without that the box would sit in the page's flow under the table.
-- Checked by recording a solo game in Chrome and playing it in
-  `/admin/replays/:id`: the table never moves, the boxes are fixed and
-  empty, no console errors. In that recording the two layers were 7% of
-  the added elements' bytes (they were 32%).
-- `assets/test/session_recorder.test.mjs` fails if either layer is
-  renamed without the recorder being told.
+| What | Size for one game | Who reads it |
+| --- | --- | --- |
+| The film of the page (rrweb) | about 1,300 KB from the browser, 190 KB stored | the player at `/admin/replays/:id`, in a browser |
+| The taps: what each landed on, whether it did anything | about 14 KB stored | the game's timeline, the insights report |
+| The game log: every deal, bid, keep, card, trick, timeout | about 1 KB stored | the same two |
 
-### Left alone
+(Averages of the 267 recordings of ten batches or more in the
+development database.) The timeline (`Analytics.Timeline`, the text handed
+to a model when someone asks what confused a player), the visitor trail
+and the insights report are all built from the last two rows and the site
+events. Nothing but the admin player ever read the film, the owner does
+not watch it, and no analysis in the project's notes used it. What the
+film had that the logs did not was the screen: where a tap landed, and
+on what size of window.
 
-- **The stylesheet in the first batch (186 KB of 215 KB).** rrweb copies
-  every stylesheet into the recording so that playback looks as the page
-  did that day. With `inlineStylesheet: false` it would keep only the
-  link, and old recordings would play with whatever the stylesheet is on
-  the day they are watched (or unstyled, once that file is gone from the
-  image). It is about a fifth of what an average recording uploads, and
-  gzip brings it down to about 30 KB stored. Worth doing only together
-  with keeping each release's stylesheet somewhere the player can load it.
-- **The rest of the page changes** are the table really changing: a card
-  into the trick, a bid under a name, the score sheet built for each
-  hand's results.
-- **Recording under load.** Since 2026-12-11 pages opened on a half-full
-  server do not record and recordings stop at three quarters
-  (capacity.md), so recording no longer sets the box's ceiling. What a
-  smaller recording buys is more games inside the day's 150 MB and the
-  2 GB kept, and less upload from phones.
+## The tap log
+
+Since 2026-12-11 the page is not recorded. The taps go on their own.
+
+- `assets/js/tap_log.mjs` (the `TapLog` hook on the table) describes each
+  tap as before (the control, its text or card, the phase, whose turn,
+  dead or not) and adds `x`, `y`: where it landed, in CSS pixels from the
+  window's top left. Every 30 s in which there was a tap it sends them
+  (`"taps"`), with the window's size. Nothing is sent when nobody tapped.
+- Taps made while the page has lost its server are kept (up to 200) and
+  sent when it is back. With the film they were thrown away, and they are
+  the taps of someone whose table has stopped answering.
+- The server stores them as before (`replay_clicks`, on its own clock),
+  under one `replays` row for the seat at that table. A page that
+  reconnects carries on in the same row; with the film every reconnect
+  opened a new recording and the sixth was refused.
+- The timeline gives each tap's place and heads the game with the
+  screens: `Screens: Ann = mobile 390x844`, then
+  `00:43.5  Ann clicked img#hand-card-5_hearts (card 5_hearts) DEAD CLICK
+  during Bidding on their turn at 120,640`.
+- The film could be lost whole (a page opened on a half-full server did
+  not record, and a recording stopped by a full one did not start again).
+  A batch of taps a full server drops is that batch only
+  (capacity.md, "What limits what").
+- The recordings already stored play at `/admin/replays/:id` until they
+  are 60 days old. Then `replay_chunks`, `Analytics.replay_events_json/1`,
+  the chunk half of `rename_in_replays/4`, the admin player
+  (`assets/js/admin.js`, `assets/vendor/rrweb-player*`) and the empty
+  `assets/js/recorder.js` (with its name in the esbuild line of
+  `config/config.exs`) can be deleted.
+- `/privacy` says "Taps at the table" where it said "Game recordings".
+
+### What it saves
+
+Four runs of `python/load_test.py --mode four --steps 100` (400 players
+at 100 tables), on the laptop held to two cores as in "Where the CPU goes
+instead", all without the VM's spinning. The film runs are the released
+image (v2.0.1.63) with `--film`, which sends the 28 KB batches it took;
+the others are an image of this change. CPU is the container's, from its
+start to the same point of the same script (230 s); memory and the
+database are at the end.
+
+| 400 players | CPU, seconds | Over no logging | Container memory | Database after 4 minutes | Batch answered, typical / slowest 5% |
+| --- | --- | --- | --- | --- | --- |
+| Film, a batch every 10 s (v2.0.1.63) | 37.6 | +50% | 918 MB | 40 MB | 4 / 8 ms |
+| Nothing logged (v2.0.1.63) | 25.0 | | 748 MB | | |
+| Taps, a batch every 10 s | 31.0 | +40% | 525 MB | 5.7 MB | 3 / 6 ms |
+| Taps, a batch every 30 s (as built) | 26.0 | +18% | 545 MB | 5.6 MB | 4 / 7 ms |
+| Nothing logged | 22.1 | | 537 MB | | |
+
+Reading it:
+
+- **What a log costs the server is the batch, not its size.** Each batch
+  is a synced write to the database. Taps sent as often as the film was
+  cost nearly as much CPU as the film, at a fiftieth of the bytes. So the
+  page sends them every 30 s, not 10 (`FLUSH_MS` in `tap_log.mjs`), and at
+  once when it is hidden or left. That is what took the cost from 40% to
+  18% over a table that logs nothing.
+- **Memory is the larger saving**: 370 MB less at 400 players. The film's
+  batches were 28 KB strings passing through every page's process.
+- **The scripted players tap more than people do** (18 taps a minute, in
+  every 30 s; a real game is about 100 taps in ten minutes, and the
+  average log in the development database is 46). The database column
+  understates the saving for the same reason: a real game stored about
+  190 KB of film and stores about 10 to 20 KB of taps.
+- **A phone uploads about 20 KB a game where it uploaded about 1.3 MB.**
+  Checked in Chrome with `python/solo_check.py`: one hand, 22 taps, 5 KB
+  stored, no film, the page's reconnect carried on in the same log.
+- The two "nothing logged" rows differ by the redraw change above and the
+  capacity changes of the same day.
+- Not measured on the production box, and not at its ceiling.
+
+The change the same morning that left the glide and fade copies out of
+the film (`blockSelector`) was never released and went with the film.
 
 ## The table's redraw
 

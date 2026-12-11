@@ -11,12 +11,16 @@
     </span>
   </p>
 
-  <h2>Replays</h2>
-  <p :if={@replays == []} class="admin-muted">No browser recordings for this game.</p>
+  <h2>Tap logs</h2>
+  <p :if={@replays == []} class="admin-muted">No taps logged for this game.</p>
   <ul>
     <li :for={r <- @replays}>
-      <a href={~p"/admin/replays/#{r.id}"}>{r.display_name}</a>
-      &middot; {r.device} {r.viewport_w}x{r.viewport_h} &middot; {human_bytes(r.bytes)}
+      {r.display_name} &middot; {r.device} {r.viewport_w}x{r.viewport_h} &middot; {human_bytes(
+        r.bytes
+      )}
+      <span :if={r.chunk_count > 0}>
+        &middot; <a href={~p"/admin/replays/#{r.id}"}>watch</a>
+      </span>
     </li>
   </ul>
 

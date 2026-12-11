@@ -133,7 +133,7 @@ defmodule Website45sV3Web.GameLive do
   end
 
   defp seat(socket, game_id, user_id, game_state) do
-    replay_network = replay_network(socket, user_id)
+    tap_network = tap_network(socket, user_id)
 
     socket
     |> assign(
@@ -159,18 +159,17 @@ defmodule Website45sV3Web.GameLive do
       # ("Tutorial" under "Steps").
       tutorial: false,
       played_before: connected?(socket) and played_before?(socket, game_id),
-      # Session replay (see Website45sV3.Analytics). Only a connected socket
-      # can receive chunks; the replay row is opened on the first one. A
-      # network that has used its recording budget for the day does not
-      # record (`RateLimiter.check_recording/2`).
-      # Nor is a visitor recorded whom the site does not track
-      # (`Website45sV3Web.TrackingRegion`).
-      record_replay:
-        connected?(socket) and Analytics.record_replays?() and
+      # The tap log (see Website45sV3.Analytics). Only a connected socket
+      # can receive taps; the log is opened on the first batch. A network
+      # that has used its budget for the day is not logged
+      # (`RateLimiter.check_recording/2`), nor is a visitor whom the site
+      # does not track (`Website45sV3Web.TrackingRegion`).
+      log_taps:
+        connected?(socket) and Analytics.log_taps?() and
           not socket.assigns[:site_untracked] and
-          not RateLimiter.recording_spent?(replay_network),
-      replay_network: replay_network,
-      replay: nil
+          not RateLimiter.recording_spent?(tap_network),
+      tap_network: tap_network,
+      tap_log: nil
     )
     |> assign_game_state(game_state)
   end
@@ -800,19 +799,16 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
-  # A batch of rrweb events from the SessionRecorder hook. `data` is the
-  # JSON array as a string so it is stored without being decoded here; the
-  # clicks in it come separately (`clicks`, `now`) for the admin timeline.
-  def handle_event("replay_chunk", %{"seq" => seq, "data" => data} = params, socket)
-      when is_integer(seq) and is_binary(data) do
-    if socket.assigns.record_replay do
-      {:noreply, store_replay_chunk(socket, seq, data, params)}
+  # The taps of the last few seconds from the TapLog hook, for the admin
+  # timeline. (A page still open from before a release may send
+  # "replay_chunk" instead, which nothing takes any more.)
+  def handle_event("taps", %{"taps" => taps} = params, socket) when is_list(taps) do
+    if socket.assigns.log_taps do
+      {:noreply, store_taps(socket, taps, params)}
     else
       {:noreply, socket}
     end
   end
-
-  def handle_event("replay_chunk", _params, socket), do: {:noreply, socket}
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
@@ -884,9 +880,9 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
-  # Charged for what this page records: its address, or, when that cannot
+  # Charged for the taps this page logs: its address, or, when that cannot
   # be known, its player (as the lobby does for its own limits).
-  defp replay_network(socket, user_id) do
+  defp tap_network(socket, user_id) do
     if connected?(socket) do
       Turnstile.client_ip(
         get_connect_info(socket, :x_headers),
@@ -896,70 +892,47 @@ defmodule Website45sV3Web.GameLive do
   end
 
   # Rejections that mean no later batch can succeed either.
-  @replay_stoppers [
-    :replay_too_large,
-    :chunk_too_large,
-    :replay_gone,
-    :invalid_events,
-    :too_many_replays,
-    :replay_budget_spent,
-    :network_budget_spent,
-    # The writer could not take the batch, or the server is too full to
-    # record. A recording with a batch missing does not play back.
-    :busy,
-    :shed
-  ]
+  @tap_stoppers [:replay_too_large, :replay_budget_spent, :network_budget_spent]
 
   # Analytics must never take the table down: whatever goes wrong while
-  # storing a batch (a full recording, a pruned replay row, a database that
-  # stopped answering) ends this seat's recording, not their game.
-  defp store_replay_chunk(socket, seq, data, params) do
-    clicks = Analytics.clicks_from_client(params["clicks"], params["now"])
+  # storing a batch (a full log, a database that stopped answering) costs
+  # this seat taps, not their game. A batch the server is too busy or too
+  # full to take is dropped and the next one tried.
+  defp store_taps(socket, taps, params) do
+    clicks = Analytics.clicks_from_client(taps, params["now"])
 
-    with {:ok, replay} <- ensure_replay(socket, params),
-         {:ok, replay} <-
-           Analytics.append_chunk(replay, seq, data, clicks,
-             network: socket.assigns.replay_network
-           ) do
-      assign(socket, replay: replay)
+    with {:ok, log} <- ensure_tap_log(socket, params),
+         {:ok, log} <- Analytics.append_taps(log, clicks, network: socket.assigns.tap_network) do
+      assign(socket, tap_log: log)
     else
-      {:error, reason} when reason in @replay_stoppers ->
-        stop_replay(socket, reason)
+      {:error, reason} when reason in @tap_stoppers ->
+        stop_tap_log(socket, reason)
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        stop_replay(socket, "bad recording metadata #{inspect(changeset.errors)}")
+        stop_tap_log(socket, "bad metadata #{inspect(changeset.errors)}")
 
-      {:error, reason} ->
-        Logger.debug(
-          "Replay chunk for game #{socket.assigns.game_id} dropped: #{inspect(reason)}"
-        )
+      # The pruner took the log mid-game: the next batch opens a new one.
+      {:error, :replay_gone} ->
+        assign(socket, tap_log: nil)
 
+      {:error, _busy_or_shed} ->
         socket
     end
   rescue
-    error -> stop_replay(socket, Exception.message(error))
+    error -> stop_tap_log(socket, Exception.message(error))
   catch
-    :exit, reason -> stop_replay(socket, "exit: #{inspect(reason)}")
+    :exit, reason -> stop_tap_log(socket, "exit: #{inspect(reason)}")
   end
 
-  # A full server stops every recording at once; that is not a line each.
-  defp stop_replay(socket, :shed), do: assign(socket, record_replay: false)
-
-  defp stop_replay(socket, why) do
-    Logger.warning("Replay for game #{socket.assigns.game_id} stopped: #{why}")
-    assign(socket, record_replay: false)
+  defp stop_tap_log(socket, why) do
+    Logger.warning("Tap log for game #{socket.assigns.game_id} stopped: #{inspect(why)}")
+    assign(socket, log_taps: false)
   end
 
-  defp ensure_replay(%{assigns: %{replay: %Analytics.Replay{} = replay}}, _params),
-    do: {:ok, replay}
+  defp ensure_tap_log(%{assigns: %{tap_log: %Analytics.Replay{} = log}}, _params), do: {:ok, log}
 
-  # A stale batch buffered before disconnect cannot open a recording without
-  # its initial snapshot. The reconnected hook will send a fresh sequence 0.
-  defp ensure_replay(%{assigns: %{replay: nil}}, %{"seq" => seq}) when seq != 0,
-    do: {:error, :missing_initial_chunk}
-
-  defp ensure_replay(socket, params) do
-    Analytics.start_replay(
+  defp ensure_tap_log(socket, params) do
+    Analytics.open_tap_log(
       %{
         game_name: socket.assigns.game_id,
         player_id: socket.assigns.user_id,
@@ -968,7 +941,7 @@ defmodule Website45sV3Web.GameLive do
         viewport_w: params["w"],
         viewport_h: params["h"]
       },
-      network: socket.assigns.replay_network
+      network: socket.assigns.tap_network
     )
   end
 
@@ -1010,9 +983,8 @@ defmodule Website45sV3Web.GameLive do
     <div
       id="game-container"
       class="game game-live"
-      phx-hook="SessionRecorder"
-      data-record={to_string(@record_replay)}
-      data-recorder={~p"/assets/recorder.js"}
+      phx-hook="TapLog"
+      data-taps={to_string(@log_taps)}
       data-phase={Phase.label(@game_state.phase)}
       data-current-turn={to_string(@user_id == @game_state.current_player_id)}
       data-bagged={to_string(@game_state.bagged)}

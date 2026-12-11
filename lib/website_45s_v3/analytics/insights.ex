@@ -519,8 +519,8 @@ defmodule Website45sV3.Analytics.Insights do
 
   ## Taps at the table that did nothing
   ##
-  ## The recorder marks a tap dead when it landed on nothing that responds,
-  ## or on a card while cards were locked (`assets/js/session_recorder.mjs`).
+  ## The tap log marks a tap dead when it landed on nothing that responds,
+  ## or on a card while cards were locked (`assets/js/tap_log.mjs`).
 
   @card_in_id ~r/-?\d+_(hearts|diamonds|clubs|spades)/
 

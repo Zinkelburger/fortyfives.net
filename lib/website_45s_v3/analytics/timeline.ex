@@ -1,8 +1,8 @@
 defmodule Website45sV3.Analytics.Timeline do
   @moduledoc """
   Renders a game's event log (see `Website45sV3.Game.GameEvents`) as
-  chronological plain-text lines, optionally merged with the click events
-  from the players' browser replays.
+  chronological plain-text lines, optionally merged with the players' taps
+  (`Website45sV3.Analytics`, the tap log).
 
   This is the form meant for reading and for handing to a model: one line
   per thing that happened, stamped `mm:ss.s`, with the gap since the
@@ -10,7 +10,10 @@ defmodule Website45sV3.Analytics.Timeline do
 
       00:04.2  Alice bids 20 hearts
       00:41.0  [+36.8s] Bob timed out in Bidding; a bot takes over
-      00:43.5  Bob clicked img#hand-card-5_hearts (card 5_hearts) DEAD CLICK
+      00:43.5  Bob clicked img#hand-card-5_hearts (card 5_hearts) DEAD CLICK at 120,640
+
+  A tap's `at x,y` is where on the screen it landed, in CSS pixels from the
+  top left; `text/4` heads the timeline with each player's screen size.
   """
 
   @hesitation_ms 5_000
@@ -41,18 +44,36 @@ defmodule Website45sV3.Analytics.Timeline do
     |> Enum.map(fn {t, gap, text} -> format_time(t) <> "  " <> gap <> text end)
   end
 
-  def text(document, clicks \\ [], notes \\ []) do
+  def text(document, clicks \\ [], notes \\ [], screens \\ []) do
     header = [
       "Game #{document["game"]} started #{document["started_at"]}, ended: #{document["ended"]}" <>
         if(document["winner"], do: ", winner: #{document["winner"]}", else: ""),
       "Seats: " <>
         Enum.map_join(document["players"] || [], "; ", fn p ->
           "#{p["seat"]} = #{player_label(p)} (team #{rem(p["seat"], 2) + 1})"
-        end),
-      ""
+        end)
     ]
 
-    Enum.join(header ++ lines(document, clicks, notes), "\n")
+    Enum.join(header ++ screen_lines(screens) ++ ["" | lines(document, clicks, notes)], "\n")
+  end
+
+  # `screens` are the tap logs of the game (`Analytics.list_replays/1`):
+  # who played on what, so that a tap's position can be read.
+  defp screen_lines([]), do: []
+
+  defp screen_lines(screens) do
+    [
+      "Screens: " <>
+        (screens
+         |> Enum.map(fn s ->
+           size =
+             if s.viewport_w && s.viewport_h, do: " #{s.viewport_w}x#{s.viewport_h}", else: ""
+
+           "#{s.display_name || "Anonymous"} = #{s.device || "unknown"}#{size}"
+         end)
+         |> Enum.uniq()
+         |> Enum.join("; "))
+    ]
   end
 
   @doc """
@@ -180,10 +201,14 @@ defmodule Website45sV3.Analytics.Timeline do
         click["phase"] && "during #{click["phase"]}"
       ]
       |> Enum.concat(for {flag, words} <- @click_circumstances, click[flag], do: words)
+      |> Enum.concat([click_position(click)])
       |> Enum.filter(&is_binary/1)
 
     Enum.join(parts, " ")
   end
+
+  defp click_position(%{"x" => x, "y" => y}), do: "at #{x},#{y}"
+  defp click_position(_click), do: nil
 
   defp hands(hands, names) do
     hands

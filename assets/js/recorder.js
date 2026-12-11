@@ -1,6 +1,5 @@
-// rrweb's recorder, built on its own (priv/static/assets/recorder.js) so that
-// only the game page downloads it: it is a quarter of app.js. The
-// SessionRecorder hook loads this file when it first needs to record.
-import {record} from "../vendor/rrweb-record"
-
-window.rrwebRecord = record
+// Empty on purpose. This was rrweb's recorder, loaded by the game page when
+// it recorded itself; the tap log (tap_log.mjs) replaced that on 2026-12-11
+// and nothing loads this file. It stays as an entry only because the
+// esbuild line in config/config.exs names it: delete it together with
+// `js/recorder.js` there.

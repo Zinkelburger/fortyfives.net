@@ -1,24 +1,34 @@
 defmodule Website45sV3.Analytics do
   @moduledoc """
-  Gameplay analytics: browser session replays and retention of both replays
-  and the per-game event logs on `game_logs`.
+  Gameplay analytics: the taps players make at a table, and retention of
+  those and of the per-game event logs on `game_logs`.
 
-  Recording is client-side (rrweb, see `assets/js/app.js`): the game page
-  ships batches of events over its LiveView socket and this module stores
-  each batch gzipped as a `ReplayChunk`, plus the clicks in it as
-  `ReplayClick` rows on the server's clock so a game's timeline never has to
-  decode a recording. Nothing here sees IP addresses or accounts; a replay
-  is tied to a game name and the anonymous seat id.
+  The game page describes each tap (what it landed on, where on the screen,
+  whether it did anything; see `assets/js/tap_log.mjs`) and sends them in
+  small batches over its LiveView socket. This module stores them as
+  `ReplayClick` rows on the server's clock, under one `Replay` row for that
+  seat at that table, and a game's timeline
+  (`Website45sV3.Analytics.Timeline`) lists them between the game's own
+  events. Nothing here sees IP addresses or accounts; a tap log is tied to
+  a game name and the anonymous seat id.
+
+  Through v2.0.1.63 the page was also recorded as a film (rrweb), stored
+  gzipped as `ReplayChunk`s: about 1.3 MB a game from the browser, against
+  about 15 KB for its taps, and nothing but the admin player ever read it
+  (docs/table-redraw.md). Nothing records one now. Those already stored
+  play until they are `:replay_days` old; `replay_events_json/1` and the
+  chunk half of `rename_in_replays/4` can go once they are gone. The
+  tables and options still say "replay" for that reason.
 
   Retention is driven by the `Website45sV3.Analytics` application env:
 
-    * `:record_replays` - master switch for browser recording (default true).
-      Whatever it says, nothing is recorded while the server is filling
-      (see `record_replays?/0`).
-    * `:replay_days` - delete replays older than this (default 60)
-    * `:replay_max_bytes` - keep total compressed replay storage under this
-      by deleting the oldest replays first (default 2 GB)
-    * `:replay_daily_bytes` - stop recording for the rest of the UTC day
+    * `:record_replays` - master switch for the tap log (default true; see
+      `log_taps?/0`)
+    * `:replay_days` - delete tap logs and old recordings older than this
+      (default 60)
+    * `:replay_max_bytes` - keep their total storage under this by deleting
+      the oldest first (default 2 GB)
+    * `:replay_daily_bytes` - stop logging taps for the rest of the UTC day
       once this much has been stored in it (default 150 MB)
     * `:game_events_days` - null `game_logs.events` older than this; the
       summary row is kept forever (default 365)
@@ -49,39 +59,35 @@ defmodule Website45sV3.Analytics do
   alias Website45sV3.Security.RateLimiter
 
   # Caps on what one browser may send, to keep a misbehaving (or hostile)
-  # client from filling the disk or the admin's memory: one batch, one whole
-  # recording (stored bytes, clicks included, and decoded bytes, which is
-  # what the player has to hold), the clicks reported with one batch, and
-  # the recordings one seat may open at one table (each reconnect opens a
-  # new one).
+  # client from filling the disk: the taps in one batch, and the stored
+  # size of one seat's tap log at one table.
   #
-  # The largest of the 2,955 recordings production held on 2026-12-02 was
-  # 361 KB stored and 2.5 MB decoded, and none had ever been stopped for
-  # its size, so a whole recording is allowed about five times that.
-  @max_chunk_bytes 1_000_000
-  @max_replay_bytes 2_000_000
-  @max_replay_raw_bytes 10_000_000
-  @max_clicks_per_chunk 500
-  @max_replays_per_seat 5
+  # A game played to the end is about 100 taps and 20 KB stored. The
+  # largest of the 655 logs in the development database on 2026-12-11 was
+  # 193 taps and 41 KB, so one log is allowed about ten times that.
+  @max_clicks_per_batch 500
+  @max_replay_bytes 400_000
 
   # Stored size charged per click row on top of its data: the row's id,
   # foreign key, timestamp and tuple overhead.
   @click_row_overhead 64
 
-  # rrweb's EventType values (DomContentLoaded .. Plugin).
-  @rrweb_event_types 0..6
-
-  # What a reported click may carry (see SessionRecorder.logClick in
-  # assets/js/app.js); anything else is dropped, strings are cut short.
+  # What a reported click may carry (see `logClick` in
+  # assets/js/tap_log.mjs); anything else is dropped, strings are cut
+  # short. `x` and `y` are where on the screen it landed, in CSS pixels
+  # from the top left of the window; the log's row has the window's size.
   @click_strings ~w(el phx card text phase)
   @click_flags ~w(dead turn auto paused)
+  @click_numbers ~w(x y)
   @click_string_max 120
+  @click_number_max 20_000
 
   @defaults [
     record_replays: true,
     replay_days: 60,
     replay_max_bytes: 2_000_000_000,
-    # Ten times the busiest day so far (15 MB, 2026-11-30).
+    # Ten times the busiest day so far (15 MB, 2026-11-30), when a game was
+    # stored as a film; a day's taps are about a tenth of its films.
     replay_daily_bytes: 150_000_000,
     game_events_days: 365,
     site_event_days: 365,
@@ -90,7 +96,7 @@ defmodule Website45sV3.Analytics do
     site_event_daily_rows: 50_000
   ]
 
-  # Bytes of recording and site events stored so far, by UTC day (see
+  # Bytes of tap log and site events stored so far, by UTC day (see
   # `replay_intake_today/0` and `take_site_event_slot/0`).
   @intake __MODULE__.Intake
 
@@ -100,38 +106,33 @@ defmodule Website45sV3.Analytics do
     |> Keyword.get(key, Keyword.fetch!(@defaults, key))
   end
 
-  # Recording is the first thing a filling server gives up: a recorded seat
-  # costs up to half as much CPU again as one that is not, and a synced
-  # write every 10 s (docs/capacity.md). A page that opens with the server
-  # (`Website45sV3.Load.share/0`) half full or more does not record, and
-  # past three quarters the recordings under way stop at their next batch.
-  @record_start_below 0.5
-  @record_stop_at 0.75
+  # The tap log is the first thing a filling server gives up: past three
+  # quarters full (`Website45sV3.Load.share/0`) a batch is dropped and the
+  # game plays on. The page keeps sending, so the log picks up again when
+  # there is room.
+  @shed_at 0.75
 
   @doc """
-  Whether game pages should record. Read once per mount, so flipping the
-  config affects new games only. False for the rest of a day whose
-  recording budget is spent, and while the server is half full or more.
+  Whether game pages should log taps. Read once per mount, so flipping the
+  config affects new games only. False for the rest of a day whose budget
+  is spent.
   """
-  def record_replays?,
-    do:
-      config(:record_replays) == true and not replay_budget_spent?() and
-        Load.share() < @record_start_below
+  def log_taps?, do: config(:record_replays) == true and not replay_budget_spent?()
 
-  defp shedding?, do: Load.share() >= @record_stop_at
+  defp shedding?, do: Load.share() >= @shed_at
 
-  ## The day's recording budget
+  ## The day's budget
   #
-  # The storage cap keeps the disk from filling by deleting the oldest
-  # recordings, which on its own lets a flood of new ones (scripted clients
+  # The storage cap keeps the disk from filling by deleting the oldest tap
+  # logs, which on its own lets a flood of new ones (scripted clients
   # sending valid batches, or a day far busier than any so far) push every
-  # real recording out within the hour. So one UTC day takes in no more
-  # than `:replay_daily_bytes`; past that nothing more is recorded until
+  # real one out within the hour. So one UTC day takes in no more
+  # than `:replay_daily_bytes`; past that no more taps are logged until
   # midnight UTC and the games play on. The count is kept in memory, per
   # node, and starts from what the database holds for today.
 
   @doc """
-  Creates the day's intake counts (recording bytes and site events).
+  Creates the day's intake counts (tap log bytes and site events).
   Called by `Website45sV3.Analytics.Pruner`, which owns the table.
   """
   def init_intake do
@@ -164,7 +165,7 @@ defmodule Website45sV3.Analytics do
     _error -> 0
   end
 
-  @doc "Compressed bytes of recording stored so far today (UTC), on this node."
+  @doc "Bytes of tap log stored so far today (UTC), on this node."
   def replay_intake_today do
     case :ets.lookup(@intake, {:bytes, Date.utc_today()}) do
       [{_key, bytes}] -> bytes
@@ -191,8 +192,8 @@ defmodule Website45sV3.Analytics do
 
     if warn_once?({:warned, today}) do
       Logger.warning(
-        "Recording budget for #{today} spent (#{replay_intake_today()} bytes stored, " <>
-          "limit #{config(:replay_daily_bytes)}): nothing more is recorded until 00:00 UTC"
+        "Tap log budget for #{today} spent (#{replay_intake_today()} bytes stored, " <>
+          "limit #{config(:replay_daily_bytes)}): no more taps are logged until 00:00 UTC"
       )
     end
 
@@ -244,22 +245,22 @@ defmodule Website45sV3.Analytics do
     ArgumentError -> :ok
   end
 
-  ## Recording
+  ## The tap log
 
   @doc """
-  Opens a recording for one seat at one table.
+  The tap log of one seat at one table: the one it already has there, or a
+  new one. A page that reconnects, or the same player on a second screen,
+  carries on in the same log, so one seat's taps at one table stay under
+  one size cap however often its page reloads.
 
-  Refused with `{:error, :too_many_replays}` once the seat has opened
-  `#{@max_replays_per_seat}` recordings at that table, so reconnecting in a
-  loop cannot mint fresh per-recording budgets, and with
-  `{:error, :replay_budget_spent}` once the day's recording budget is spent,
-  or `{:error, :network_budget_spent}` once the day's budget of the
-  `network:` option (the client's address; see `append_chunk/5`) is, and
-  with `{:error, :busy}` when the writer cannot take it.
-  When total replay storage is already over the cap, the oldest recordings
-  are deleted first rather than waiting for the daily pruner.
+  Refused with `{:error, :replay_budget_spent}` once the day's budget is
+  spent, `{:error, :network_budget_spent}` once the day's budget of the
+  `network:` option (the client's address; see `append_taps/3`) is, and
+  `{:error, :busy}` when the writer cannot take it. When total storage is
+  already over the cap, the oldest logs are deleted first rather than
+  waiting for the daily pruner.
   """
-  def start_replay(attrs, opts \\ []) do
+  def open_tap_log(attrs, opts \\ []) do
     changeset = Replay.changeset(%Replay{}, attrs)
     network = opts[:network]
 
@@ -273,29 +274,36 @@ defmodule Website45sV3.Analytics do
       network && RateLimiter.recording_spent?(network) ->
         {:error, :network_budget_spent}
 
-      seat_replay_count(changeset) >= @max_replays_per_seat ->
-        {:error, :too_many_replays}
-
       true ->
-        prune_replays_over_cap()
-        Writer.run(fn -> Repo.insert(changeset) end)
+        seat_tap_log(changeset) || new_tap_log(changeset)
     end
   end
 
-  defp seat_replay_count(changeset) do
+  defp new_tap_log(changeset) do
+    prune_replays_over_cap()
+    Writer.run(fn -> Repo.insert(changeset) end)
+  end
+
+  defp seat_tap_log(changeset) do
     game_name = Ecto.Changeset.get_field(changeset, :game_name)
     player_id = Ecto.Changeset.get_field(changeset, :player_id)
 
-    Repo.aggregate(
-      from(r in Replay, where: r.game_name == ^game_name and r.player_id == ^player_id),
-      :count
-    )
+    log =
+      Repo.one(
+        from(r in Replay,
+          where: r.game_name == ^game_name and r.player_id == ^player_id,
+          order_by: [desc: r.id],
+          limit: 1
+        )
+      )
+
+    log && {:ok, log}
   end
 
   @doc """
   Puts the clicks a browser reports with a batch onto the server's clock.
 
-  `clicks` are the maps the SessionRecorder hook sends, each with `"ts"`,
+  `clicks` are the maps the TapLog hook sends, each with `"ts"`,
   the browser's `Date.now()` at the click; `client_now` is the browser's
   `Date.now()` when it sent the batch. The difference between that and
   `server_now` is the browser's clock skew (plus a little network delay),
@@ -304,7 +312,7 @@ defmodule Website45sV3.Analytics do
 
   Unknown keys and oversize strings are dropped, as is anything past the
   per-batch cap. Returns `%{at_ms: epoch_ms, data: click}` maps ready for
-  `append_chunk/4`; garbage in, empty list out.
+  `append_taps/3`; garbage in, empty list out.
   """
   def clicks_from_client(clicks, client_now, server_now \\ System.os_time(:millisecond))
 
@@ -313,7 +321,7 @@ defmodule Website45sV3.Analytics do
     offset = server_now - client_now
 
     clicks
-    |> Enum.take(@max_clicks_per_chunk)
+    |> Enum.take(@max_clicks_per_batch)
     |> Enum.flat_map(fn
       %{"ts" => ts} = click when is_integer(ts) ->
         [%{at_ms: ts + offset, data: sanitize_click(click)}]
@@ -330,6 +338,7 @@ defmodule Website45sV3.Analytics do
     |> Enum.filter(fn
       {key, value} when key in @click_strings -> is_binary(value)
       {key, value} when key in @click_flags -> is_boolean(value)
+      {key, value} when key in @click_numbers -> value in 0..@click_number_max
       _ -> false
     end)
     |> Map.new(fn
@@ -339,20 +348,13 @@ defmodule Website45sV3.Analytics do
   end
 
   @doc """
-  Stores one batch of rrweb events (`json`, a JSON array as sent by the
-  client) as chunk `seq` of the replay, with the `clicks` reported alongside
-  it (see `clicks_from_client/3`).
+  Stores a batch of taps (see `clicks_from_client/3`) in a tap log and
+  returns the log with its new size.
 
-  `json` must be an array of rrweb events (objects with an integer `type`
-  and `timestamp`): the admin replay page splices chunks together and hands
-  them to the player, so anything else is refused with `:invalid_events`
-  rather than stored.
-
-  Batches beyond the size caps, replayed sequence numbers, batches for a
-  replay that has since been pruned, batches after the day's recording
-  budget is spent and batches the writer cannot take (`:busy`) are refused
-  with `{:error, reason}`, as is every batch while the server is three
-  quarters full (`:shed`).
+  Refused with `{:error, reason}`: `:replay_too_large` past the log's size
+  cap, `:replay_gone` when the log has since been pruned,
+  `:replay_budget_spent` after the day's budget, `:shed` while the server
+  is three quarters full, and `:busy` when the writer cannot take it.
 
   With `network:` (the client's address, or an opaque key for a client
   whose address is unknown), the stored bytes are also charged to that
@@ -360,42 +362,21 @@ defmodule Website45sV3.Analytics do
   `{:error, :network_budget_spent}`.
   Never raises for a well-formed call; the game view relies on that.
   """
-  def append_chunk(replay, seq, json, clicks \\ [], opts \\ [])
+  def append_taps(replay, clicks, opts \\ [])
 
-  def append_chunk(%Replay{} = replay, seq, json, clicks, opts)
-      when is_integer(seq) and seq >= 0 and is_binary(json) and is_list(clicks) do
-    with :ok <- chunk_fits(replay, json),
-         :ok <- recording_open() do
-      if rrweb_events?(json),
-        do: store_chunk(replay, seq, json, clicks, opts[:network]),
-        else: {:error, :invalid_events}
-    end
-  end
+  def append_taps(%Replay{} = replay, [], _opts), do: {:ok, replay}
 
-  def append_chunk(_replay, _seq, _json, _clicks, _opts), do: {:error, :invalid}
-
-  defp chunk_fits(replay, json) do
-    cond do
-      byte_size(json) > @max_chunk_bytes -> {:error, :chunk_too_large}
-      replay.raw_bytes + byte_size(json) > @max_replay_raw_bytes -> {:error, :replay_too_large}
-      true -> :ok
-    end
-  end
-
-  # Whether the site is taking recording at all just now.
-  defp recording_open do
-    cond do
-      replay_budget_spent?() -> replay_budget_refusal()
-      shedding?() -> {:error, :shed}
-      true -> :ok
-    end
-  end
-
-  defp store_chunk(replay, seq, json, clicks, network) do
-    data = :zlib.gzip(json)
-    stored = byte_size(data) + clicks_bytes(clicks)
+  def append_taps(%Replay{} = replay, clicks, opts) when is_list(clicks) do
+    network = opts[:network]
+    stored = clicks_bytes(clicks)
 
     cond do
+      replay_budget_spent?() ->
+        replay_budget_refusal()
+
+      shedding?() ->
+        {:error, :shed}
+
       replay.bytes + stored > @max_replay_bytes ->
         {:error, :replay_too_large}
 
@@ -403,11 +384,13 @@ defmodule Website45sV3.Analytics do
         {:error, :network_budget_spent}
 
       true ->
-        fn -> insert_chunk(replay, seq, json, data, stored, clicks) end
+        fn -> insert_taps(replay, clicks, stored) end
         |> Writer.run()
         |> counted(stored)
     end
   end
+
+  def append_taps(_replay, _clicks, _opts), do: {:error, :invalid}
 
   defp counted({:ok, _replay} = stored, bytes) do
     count_replay_intake(bytes)
@@ -416,21 +399,7 @@ defmodule Website45sV3.Analytics do
 
   defp counted(error, _bytes), do: error
 
-  defp rrweb_events?(json) do
-    case Jason.decode(json) do
-      {:ok, events} when is_list(events) -> Enum.all?(events, &rrweb_event?/1)
-      _ -> false
-    end
-  end
-
-  defp rrweb_event?(%{"type" => type, "timestamp" => ts})
-       when type in @rrweb_event_types and is_integer(ts),
-       do: true
-
-  defp rrweb_event?(_event), do: false
-
-  # What the click rows will occupy, so they count against the same caps as
-  # the recording itself.
+  # What the click rows will occupy.
   defp clicks_bytes(clicks) do
     Enum.reduce(clicks, 0, fn click, acc ->
       acc + @click_row_overhead + byte_size(Jason.encode!(click.data))
@@ -439,48 +408,22 @@ defmodule Website45sV3.Analytics do
 
   # Runs in the writer's transaction with other seats' batches, so a batch
   # that is refused returns the reason and must not roll back. The
-  # transaction holds the write lock, so the pruner cannot delete this
-  # replay between the check and the insert. (SQLite does not report
-  # foreign-key constraint names.)
-  defp insert_chunk(replay, seq, json, data, stored, clicks) do
-    with true <- Repo.exists?(from(r in Replay, where: r.id == ^replay.id)),
-         {:ok, _chunk} <-
-           %ReplayChunk{replay_id: replay.id, seq: seq, data: data}
-           |> Ecto.Changeset.change()
-           |> Ecto.Changeset.unique_constraint([:replay_id, :seq])
-           |> Ecto.Changeset.foreign_key_constraint(:replay_id)
-           |> Repo.insert() do
-      insert_clicks(replay, clicks)
+  # transaction holds the write lock, so the pruner cannot delete this log
+  # between the update and the insert.
+  defp insert_taps(replay, clicks, stored) do
+    case Repo.update_all(
+           from(r in Replay, where: r.id == ^replay.id, select: r),
+           inc: [bytes: stored],
+           set: [updated_at: DateTime.utc_now(:second)]
+         ) do
+      {1, [updated]} ->
+        rows = Enum.map(clicks, &Map.put(&1, :replay_id, replay.id))
+        Repo.insert_all(ReplayClick, rows)
+        {:ok, updated}
 
-      {1, [updated]} =
-        Repo.update_all(
-          from(r in Replay, where: r.id == ^replay.id, select: r),
-          inc: [bytes: stored, raw_bytes: byte_size(json), chunk_count: 1],
-          set: [updated_at: DateTime.utc_now(:second)]
-        )
-
-      {:ok, updated}
-    else
-      false -> {:error, :replay_gone}
-      {:error, changeset} -> {:error, rejection(changeset)}
+      {0, _} ->
+        {:error, :replay_gone}
     end
-  end
-
-  defp insert_clicks(_replay, []), do: :ok
-
-  defp insert_clicks(replay, clicks) do
-    rows = Enum.map(clicks, &Map.put(&1, :replay_id, replay.id))
-    Repo.insert_all(ReplayClick, rows)
-    :ok
-  end
-
-  # The replay row is gone when the pruner removed it mid-game (it deletes
-  # the oldest recordings first, and a long game's can be the oldest); the
-  # only other constraint on a chunk is its sequence number.
-  defp rejection(%Ecto.Changeset{errors: errors}) do
-    if Enum.any?(errors, fn {_field, {_msg, opts}} -> opts[:constraint] == :foreign end),
-      do: :replay_gone,
-      else: :duplicate_seq
   end
 
   ## Reading
@@ -501,9 +444,8 @@ defmodule Website45sV3.Analytics do
   defp maybe_filter_game(query, game_name), do: where(query, game_name: ^game_name)
 
   @doc """
-  Every click recorded at a table, oldest first, as
-  `{display_name, click, epoch_ms}` on the server's clock. A query over the
-  click rows only; no recording is decoded.
+  Every click logged at a table, oldest first, as
+  `{display_name, click, epoch_ms}` on the server's clock.
   """
   def list_clicks(nil), do: []
 
@@ -519,8 +461,9 @@ defmodule Website45sV3.Analytics do
   end
 
   @doc """
-  The whole recording as one JSON array string, ready for rrweb-player.
-  Chunks are concatenated without decoding them.
+  A recording made before the tap log replaced it, as one JSON array
+  string ready for rrweb-player. Chunks are concatenated without decoding
+  them.
   """
   def replay_events_json(%Replay{id: id}) do
     inner =
@@ -669,7 +612,7 @@ defmodule Website45sV3.Analytics do
   defp rename_text_mutation(text, _rename), do: text
 
   @doc """
-  Total compressed bytes held in replays.
+  Total bytes held in tap logs and old recordings.
   """
   def replay_bytes do
     # sum() over a bigint comes back as a Decimal.

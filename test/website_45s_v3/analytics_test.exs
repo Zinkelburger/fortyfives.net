@@ -10,19 +10,19 @@ defmodule Website45sV3.AnalyticsTest do
   alias Website45sV3.Game.GameLog
   alias Website45sV3.Load
 
-  # A minimal valid rrweb batch.
-  @batch ~s([{"type":3,"timestamp":1}])
+  # One tap, as `Analytics.clicks_from_client/3` hands it on.
+  @taps [%{at_ms: 1_000, data: %{"el" => "button.card-button", "x" => 120, "y" => 640}}]
 
-  defp start_replay!(attrs \\ %{}) do
-    {:ok, replay} =
-      Analytics.start_replay(
+  defp open_tap_log!(attrs \\ %{}) do
+    {:ok, log} =
+      Analytics.open_tap_log(
         Map.merge(
           %{game_name: "G1", player_id: "p1", display_name: "Ann", device: "desktop"},
           attrs
         )
       )
 
-    replay
+    log
   end
 
   defp backdate(schema, id, days) do
@@ -30,90 +30,62 @@ defmodule Website45sV3.AnalyticsTest do
     Repo.update_all(from(r in schema, where: r.id == ^id), set: [inserted_at: at])
   end
 
-  describe "replays" do
-    test "chunks are stored gzipped, counted, and played back as one array" do
-      replay = start_replay!()
+  describe "the tap log" do
+    test "taps are stored under the seat's log and counted" do
+      log = open_tap_log!()
+      assert log.bytes == 0
 
-      {:ok, replay} =
-        Analytics.append_chunk(replay, 0, ~s([{"type":4,"timestamp":1},{"type":2,"timestamp":2}]))
+      {:ok, log} = Analytics.append_taps(log, @taps)
+      {:ok, log} = Analytics.append_taps(log, [])
+      {:ok, log} = Analytics.append_taps(log, @taps ++ @taps)
 
-      {:ok, replay} = Analytics.append_chunk(replay, 1, "[]")
-      {:ok, replay} = Analytics.append_chunk(replay, 2, ~s([{"type":3,"timestamp":3}]))
-
-      assert replay.chunk_count == 3
-      assert replay.bytes > 0
-      assert replay.raw_bytes > 0
-
-      assert Jason.decode!(Analytics.replay_events_json(replay)) ==
-               [
-                 %{"type" => 4, "timestamp" => 1},
-                 %{"type" => 2, "timestamp" => 2},
-                 %{"type" => 3, "timestamp" => 3}
-               ]
+      assert log.bytes == 3 * (64 + byte_size(Jason.encode!(hd(@taps).data)))
+      assert Analytics.get_replay!(log.id).bytes == log.bytes
+      assert length(Analytics.list_clicks("G1")) == 3
+      # No film of the page is kept with them.
+      assert log.chunk_count == 0
+      assert Repo.aggregate(Website45sV3.Analytics.ReplayChunk, :count) == 0
     end
 
-    test "anything but an array of rrweb events is refused" do
-      replay = start_replay!()
+    test "a seat has one log at a table, however often its page comes back" do
+      log = open_tap_log!()
+      {:ok, log} = Analytics.append_taps(log, @taps)
 
-      for json <- [
-            "[1]",
-            "{}",
-            "not json",
-            ~s([{"type":3}]),
-            ~s([{"type":99,"timestamp":1}]),
-            ~s([{"type":3,"timestamp":1}]"<script>")
-          ] do
-        assert {:error, :invalid_events} = Analytics.append_chunk(replay, 0, json)
-      end
+      again = open_tap_log!(%{device: "mobile"})
+      assert again.id == log.id
+      assert again.bytes == log.bytes
 
-      assert Analytics.get_replay!(replay.id).chunk_count == 0
+      assert open_tap_log!(%{player_id: "p2"}).id != log.id
+      assert open_tap_log!(%{game_name: "G2"}).id != log.id
     end
 
-    test "decoded size is capped, however well the batches compress" do
-      replay = start_replay!()
-      # ~1 MB of padding that gzips to a few KB.
-      padding = String.duplicate(" ", 999_000)
-      batch = "[" <> padding <> ~s({"type":3,"timestamp":1}])
+    test "one log is capped in size" do
+      log = open_tap_log!()
+      batch = for i <- 1..500, do: %{at_ms: i, data: %{"el" => String.duplicate("x", 120)}}
 
-      replay =
-        Enum.reduce_while(0..60, replay, fn seq, replay ->
-          case Analytics.append_chunk(replay, seq, batch) do
-            {:ok, replay} -> {:cont, replay}
-            {:error, :replay_too_large} -> {:halt, replay}
+      log =
+        Enum.reduce_while(1..10, log, fn _, log ->
+          case Analytics.append_taps(log, batch) do
+            {:ok, log} -> {:cont, log}
+            {:error, :replay_too_large} -> {:halt, log}
           end
         end)
 
-      assert replay.raw_bytes <= 10_000_000
-      assert replay.chunk_count < 60
+      assert log.bytes <= 400_000
+      assert log.bytes > 300_000
+      assert Analytics.append_taps(log, batch) == {:error, :replay_too_large}
+      assert Analytics.get_replay!(log.id).bytes == log.bytes
     end
 
-    test "stored size is capped" do
-      replay = start_replay!()
-      # ~900 KB a batch that gzip cannot shrink much.
-      noise = Base.encode64(:crypto.strong_rand_bytes(675_000))
-      batch = ~s([{"type":3,"timestamp":1,"data":"#{noise}"}])
-
-      replay =
-        Enum.reduce_while(0..9, replay, fn seq, replay ->
-          case Analytics.append_chunk(replay, seq, batch) do
-            {:ok, replay} -> {:cont, replay}
-            {:error, :replay_too_large} -> {:halt, replay}
-          end
-        end)
-
-      assert replay.bytes <= 2_000_000
-      assert replay.chunk_count < 5
-    end
-
-    test "nothing more is recorded once the day's budget is spent" do
+    test "no more taps are logged once the day's budget is spent" do
       import ExUnit.CaptureLog
 
-      replay = start_replay!()
+      log = open_tap_log!()
       spent = Analytics.replay_intake_today()
-      {:ok, replay} = Analytics.append_chunk(replay, 0, @batch)
+      {:ok, log} = Analytics.append_taps(log, @taps)
       stored = Analytics.replay_intake_today() - spent
-      assert stored == replay.bytes
-      assert Analytics.record_replays?()
+      assert stored == log.bytes
+      assert Analytics.log_taps?()
 
       # Room for exactly one more batch of this size.
       Application.put_env(:website_45s_v3, Website45sV3.Analytics,
@@ -122,24 +94,24 @@ defmodule Website45sV3.AnalyticsTest do
 
       on_exit(fn -> Application.delete_env(:website_45s_v3, Website45sV3.Analytics) end)
 
-      {:ok, replay} = Analytics.append_chunk(replay, 1, @batch)
+      {:ok, log} = Analytics.append_taps(log, @taps)
 
-      log =
+      said =
         capture_log(fn ->
-          assert {:error, :replay_budget_spent} = Analytics.append_chunk(replay, 2, @batch)
+          assert {:error, :replay_budget_spent} = Analytics.append_taps(log, @taps)
 
           assert {:error, :replay_budget_spent} =
-                   Analytics.start_replay(%{game_name: "G2", player_id: "p9", device: "desktop"})
+                   Analytics.open_tap_log(%{game_name: "G2", player_id: "p9", device: "desktop"})
         end)
 
-      refute Analytics.record_replays?()
-      assert Analytics.get_replay!(replay.id).chunk_count == 2
+      refute Analytics.log_taps?()
+      assert length(Analytics.list_clicks("G1")) == 2
       # Said once, not for every seat that is refused. Another test may
       # already have said it today.
-      assert length(String.split(log, "Recording budget for")) <= 2
+      assert length(String.split(said, "Tap log budget for")) <= 2
     end
 
-    test "a filling server stops recording: new pages first, then the batches" do
+    test "a filling server drops batches, and takes them again when there is room" do
       dir = Path.join(System.tmp_dir!(), "shed_test_#{System.unique_integer([:positive])}")
       File.mkdir_p!(dir)
       stat = Path.join(dir, "stat")
@@ -161,24 +133,25 @@ defmodule Website45sV3.AnalyticsTest do
         ExUnit.CaptureLog.capture_log(fn -> Load.sample() end)
       end
 
-      replay = start_replay!()
-      busy.(30)
-      assert Analytics.record_replays?()
-      {:ok, replay} = Analytics.append_chunk(replay, 0, @batch)
+      log = open_tap_log!()
 
-      # Half full (35% of the machine is half of the 70% it fills to): a
-      # page that opens now does not record; one that is recording goes on.
+      # Half full (35% of the machine is half of the 70% it fills to):
+      # taps cost little enough to go on, and a page that opens now logs.
       busy.(45)
-      refute Analytics.record_replays?()
-      {:ok, replay} = Analytics.append_chunk(replay, 1, @batch)
+      assert Analytics.log_taps?()
+      {:ok, log} = Analytics.append_taps(log, @taps)
 
-      # Three quarters full: the recordings under way stop.
+      # Three quarters full: the batch is dropped.
       busy.(65)
-      assert Analytics.append_chunk(replay, 2, @batch) == {:error, :shed}
-      assert Analytics.get_replay!(replay.id).chunk_count == 2
+      assert Analytics.append_taps(log, @taps) == {:error, :shed}
+      assert Analytics.log_taps?()
+      assert length(Analytics.list_clicks("G1")) == 1
+
+      busy.(30)
+      assert {:ok, _} = Analytics.append_taps(log, @taps)
     end
 
-    test "one network's recording stops at its budget for the day, and another's goes on" do
+    test "one network's taps stop at its budget for the day, and another's go on" do
       alias Website45sV3.Security.RateLimiter
 
       limits = Application.get_env(:website_45s_v3, :security_rate_limits, [])
@@ -191,95 +164,69 @@ defmodule Website45sV3.AnalyticsTest do
       RateLimiter.reset()
       net = [network: "203.0.113.9"]
 
-      {:ok, replay} = Analytics.append_chunk(start_replay!(), 0, @batch, [], net)
+      {:ok, log} = Analytics.append_taps(open_tap_log!(), @taps, net)
 
       # Room for exactly one more batch of this size from that network.
       Application.put_env(
         :website_45s_v3,
         :security_rate_limits,
-        Keyword.put(limits, :recordings, max_network_bytes: 2 * replay.bytes)
+        Keyword.put(limits, :recordings, max_network_bytes: 2 * log.bytes)
       )
 
-      {:ok, replay} = Analytics.append_chunk(replay, 1, @batch, [], net)
-      assert {:error, :network_budget_spent} = Analytics.append_chunk(replay, 2, @batch, [], net)
-      assert Analytics.get_replay!(replay.id).chunk_count == 2
+      {:ok, log} = Analytics.append_taps(log, @taps, net)
+      assert {:error, :network_budget_spent} = Analytics.append_taps(log, @taps, net)
+      assert length(Analytics.list_clicks("G1")) == 2
 
       assert {:error, :network_budget_spent} =
-               Analytics.start_replay(%{game_name: "G2", player_id: "p9"}, net)
+               Analytics.open_tap_log(%{game_name: "G2", player_id: "p9"}, net)
 
       # Another network is not held to it.
       other = [network: "198.51.100.7"]
-      {:ok, theirs} = Analytics.start_replay(%{game_name: "G2", player_id: "p2"}, other)
-      assert {:ok, _} = Analytics.append_chunk(theirs, 0, @batch, [], other)
+      {:ok, theirs} = Analytics.open_tap_log(%{game_name: "G2", player_id: "p2"}, other)
+      assert {:ok, _} = Analytics.append_taps(theirs, @taps, other)
     end
 
-    test "click rows count toward the stored size" do
-      replay = start_replay!()
-      {:ok, without} = Analytics.append_chunk(replay, 0, @batch)
-
-      clicks = for i <- 1..100, do: %{at_ms: i, data: %{"el" => String.duplicate("x", 120)}}
-      {:ok, with_clicks} = Analytics.append_chunk(without, 1, @batch, clicks)
-
-      assert with_clicks.bytes - without.bytes > 100 * 120
-    end
-
-    test "a seat can only open so many recordings at one table" do
-      for _ <- 1..5, do: start_replay!()
-
-      assert {:error, :too_many_replays} =
-               Analytics.start_replay(%{game_name: "G1", player_id: "p1", device: "desktop"})
-
-      assert {:ok, _} =
-               Analytics.start_replay(%{game_name: "G1", player_id: "p2", device: "desktop"})
-    end
-
-    test "opening a recording while storage is over the cap deletes the oldest first" do
-      oldest = start_replay!(%{player_id: "old"})
-      {:ok, oldest} = Analytics.append_chunk(oldest, 0, @batch)
+    test "opening a log while storage is over the cap deletes the oldest first" do
+      oldest = open_tap_log!(%{player_id: "old"})
+      {:ok, oldest} = Analytics.append_taps(oldest, @taps)
       backdate(Replay, oldest.id, 1)
 
       Application.put_env(:website_45s_v3, Website45sV3.Analytics, replay_max_bytes: 1)
       on_exit(fn -> Application.delete_env(:website_45s_v3, Website45sV3.Analytics) end)
 
-      assert {:ok, _} = Analytics.start_replay(%{game_name: "G1", player_id: "new"})
+      assert {:ok, _} = Analytics.open_tap_log(%{game_name: "G1", player_id: "new"})
       assert Repo.get(Replay, oldest.id) == nil
     end
 
-    test "a duplicate sequence number is refused" do
-      replay = start_replay!()
-      {:ok, replay} = Analytics.append_chunk(replay, 0, @batch)
-      assert {:error, :duplicate_seq} = Analytics.append_chunk(replay, 0, @batch)
-      assert Analytics.get_replay!(replay.id).chunk_count == 1
-    end
-
-    test "oversized batches are refused" do
-      replay = start_replay!()
-      huge = "[" <> String.duplicate("1,", 600_000) <> "1]"
-      assert {:error, :chunk_too_large} = Analytics.append_chunk(replay, 0, huge)
-    end
-
-    test "recording metadata is validated" do
+    test "a log's metadata is validated" do
       assert {:error, changeset} =
-               Analytics.start_replay(%{game_name: "G", player_id: "p", device: "toaster"})
+               Analytics.open_tap_log(%{game_name: "G", player_id: "p", device: "toaster"})
 
       assert %{device: _} = errors_on(changeset)
     end
 
-    test "a batch for a replay the pruner removed is refused, not raised" do
-      replay = start_replay!()
-      Repo.delete!(replay)
+    test "a batch for a log the pruner removed is refused, not raised" do
+      log = open_tap_log!()
+      Repo.delete!(log)
 
-      assert {:error, :replay_gone} = Analytics.append_chunk(replay, 0, @batch)
+      assert {:error, :replay_gone} = Analytics.append_taps(log, @taps)
+      assert Repo.aggregate(Website45sV3.Analytics.ReplayClick, :count) == 0
     end
 
-    test "clicks are stored with the batch and listed per game, oldest first" do
-      ann = start_replay!(%{display_name: "Ann"})
-      bob = start_replay!(%{player_id: "p2", display_name: "Bob"})
-      other = start_replay!(%{game_name: "G2", player_id: "p3", display_name: "Zed"})
+    test "anything but a list of taps is refused" do
+      log = open_tap_log!()
+      assert Analytics.append_taps(log, "taps") == {:error, :invalid}
+      assert Analytics.append_taps(nil, @taps) == {:error, :invalid}
+    end
 
-      {:ok, _} = Analytics.append_chunk(ann, 0, @batch, [%{at_ms: 2_000, data: %{"el" => "a"}}])
-      {:ok, _} = Analytics.append_chunk(bob, 0, @batch, [%{at_ms: 1_000, data: %{"el" => "b"}}])
-      {:ok, _} = Analytics.append_chunk(other, 0, @batch, [%{at_ms: 500, data: %{"el" => "z"}}])
+    test "clicks are listed per game, oldest first" do
+      ann = open_tap_log!(%{display_name: "Ann"})
+      bob = open_tap_log!(%{player_id: "p2", display_name: "Bob"})
+      other = open_tap_log!(%{game_name: "G2", player_id: "p3", display_name: "Zed"})
+
+      {:ok, _} = Analytics.append_taps(ann, [%{at_ms: 2_000, data: %{"el" => "a"}}])
+      {:ok, _} = Analytics.append_taps(bob, [%{at_ms: 1_000, data: %{"el" => "b"}}])
+      {:ok, _} = Analytics.append_taps(other, [%{at_ms: 500, data: %{"el" => "z"}}])
 
       assert Analytics.list_clicks("G1") == [
                {"Bob", %{"el" => "b"}, 1_000},
@@ -288,14 +235,32 @@ defmodule Website45sV3.AnalyticsTest do
 
       assert Analytics.list_clicks(nil) == []
 
-      # A batch that is refused stores none of its clicks either.
-      assert {:error, :duplicate_seq} =
-               Analytics.append_chunk(ann, 0, @batch, [%{at_ms: 3_000, data: %{}}])
-
-      assert length(Analytics.list_clicks("G1")) == 2
-
       Repo.delete!(ann)
       assert [{"Bob", _, _}] = Analytics.list_clicks("G1")
+    end
+
+    test "a recording stored before the tap log replaced it still plays back" do
+      log = open_tap_log!()
+
+      for {json, seq} <-
+            Enum.with_index([
+              ~s([{"type":4,"timestamp":1},{"type":2,"timestamp":2}]),
+              "[]",
+              ~s([{"type":3,"timestamp":3}])
+            ]) do
+        Repo.insert!(%Website45sV3.Analytics.ReplayChunk{
+          replay_id: log.id,
+          seq: seq,
+          data: :zlib.gzip(json)
+        })
+      end
+
+      assert Jason.decode!(Analytics.replay_events_json(log)) ==
+               [
+                 %{"type" => 4, "timestamp" => 1},
+                 %{"type" => 2, "timestamp" => 2},
+                 %{"type" => 3, "timestamp" => 3}
+               ]
     end
   end
 
@@ -357,6 +322,8 @@ defmodule Website45sV3.AnalyticsTest do
               "paused" => true,
               "turn" => "yes",
               "phase" => 7,
+              "x" => 120,
+              "y" => -4,
               "evil" => "<script>"
             }
           ],
@@ -364,7 +331,8 @@ defmodule Website45sV3.AnalyticsTest do
           0
         )
 
-      assert Map.keys(data) == ["dead", "el", "paused", "phx"]
+      assert Map.keys(data) == ["dead", "el", "paused", "phx", "x"]
+      assert data["x"] == 120
       assert String.length(data["el"]) == 120
 
       many = for i <- 1..1_000, do: %{"ts" => i}
@@ -380,24 +348,32 @@ defmodule Website45sV3.AnalyticsTest do
   end
 
   describe "prune/1" do
-    test "deletes replays past their retention and their chunks" do
-      old = start_replay!()
-      {:ok, _} = Analytics.append_chunk(old, 0, @batch)
+    test "deletes tap logs past their retention, with their taps and any old recording" do
+      old = open_tap_log!()
+      {:ok, _} = Analytics.append_taps(old, @taps)
+
+      Repo.insert!(%Website45sV3.Analytics.ReplayChunk{
+        replay_id: old.id,
+        seq: 0,
+        data: :zlib.gzip("[]")
+      })
+
       backdate(Replay, old.id, Analytics.config(:replay_days) + 1)
-      fresh = start_replay!()
+      fresh = open_tap_log!(%{player_id: "p2"})
 
       assert %{replays_expired: 1} = Analytics.prune()
       assert Repo.get(Replay, old.id) == nil
       assert Repo.get(Replay, fresh.id)
       assert Repo.aggregate(Website45sV3.Analytics.ReplayChunk, :count) == 0
+      assert Repo.aggregate(Website45sV3.Analytics.ReplayClick, :count) == 0
     end
 
     test "deletes the oldest replays until storage is under the cap" do
-      oldest = start_replay!()
-      {:ok, _} = Analytics.append_chunk(oldest, 0, @batch)
+      oldest = open_tap_log!()
+      {:ok, _} = Analytics.append_taps(oldest, @taps)
       backdate(Replay, oldest.id, 2)
-      newer = start_replay!()
-      {:ok, newer} = Analytics.append_chunk(newer, 0, @batch)
+      newer = open_tap_log!(%{player_id: "p2"})
+      {:ok, newer} = Analytics.append_taps(newer, @taps)
       backdate(Replay, newer.id, 1)
 
       # A cap of exactly one replay: the oldest goes, the newer one fits.

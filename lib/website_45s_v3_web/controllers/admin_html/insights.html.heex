@@ -60,7 +60,7 @@
   </div>
 
   <h3>Players who left in the first hand</h3>
-  <p class="admin-muted">Watch these replays to see what stopped them.</p>
+  <p class="admin-muted">Read these timelines to see what stopped them.</p>
   <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
     <table class="admin-table">
       <thead>
@@ -79,7 +79,7 @@
           <td>{s.moves}</td>
           <td>{seconds(s.left_at_ms)}</td>
           <td>{s.left_before}</td>
-          <td><a href={~p"/admin/games/#{s.game_id}"}>log &amp; replays</a></td>
+          <td><a href={~p"/admin/games/#{s.game_id}"}>timeline</a></td>
         </tr>
       </tbody>
     </table>

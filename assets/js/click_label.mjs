@@ -1,6 +1,6 @@
 // What a click landed on, as the analytics describe it: the control it
 // belongs to (if any), a short selector-ish label, its phx-click and its
-// text. Shared by the table's recording (session_recorder.mjs) and the
+// text. Shared by the table's tap log (tap_log.mjs) and the
 // lobby's taps (page_signals.mjs).
 export const CONTROLS = "button, a, input, select, label, [phx-click], [phx-hook], [role=button]"
 

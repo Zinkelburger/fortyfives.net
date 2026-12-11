@@ -1,10 +1,12 @@
 defmodule Website45sV3.Analytics.Replay do
   @moduledoc """
-  One browser's rrweb recording of one game (see `Website45sV3.Analytics`).
+  One seat's tap log at one table (see `Website45sV3.Analytics`): who
+  played, on what screen, and the size of what is stored for them.
 
-  `bytes` (stored size: gzipped chunks plus click rows), `raw_bytes`
-  (decoded size) and `chunk_count` are maintained on append so the pruner and the
-  admin list never have to scan `replay_chunks`.
+  `bytes` is the stored size, kept up on append so the pruner and the admin
+  list never have to add it up. A row from before the tap log replaced the
+  film of the page also has `chunks`, counted in `chunk_count` and
+  `raw_bytes` (their decoded size); new rows leave both at 0.
   """
   use Ecto.Schema
   import Ecto.Changeset

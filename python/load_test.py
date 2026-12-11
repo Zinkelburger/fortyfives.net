@@ -3,8 +3,8 @@
 Each player loads /play, joins the public queue over the LiveView socket,
 adds three bots (--mode solo) or waits for three more players (--mode
 four), follows the redirect to the game and sits at the table: it reads
-every diff and sends a recording batch every 10 s, as the browser's session
-recorder does. It never plays a card, so after 30 s a bot plays its seat at
+every diff and sends a batch of taps every 30 s, as the table's tap log
+does. It never plays a card, so after 30 s a bot plays its seat at
 bot speed, which is more moves a second than people make. When its game
 ends it queues again.
 
@@ -20,8 +20,8 @@ Run the image under test with the production box's 4 CPUs and 8 GB:
 The script lifts the server's caps first (game, seated-player and bot caps,
 and the 5 minutes an all-bot table is allowed), gives every player its own
 address so the per-network limits do not apply, and prints one JSON line per
-step: CPU cores used by the container, memory, and how long recording
-batches and a no-op click took to be answered. `prod_cores` restates the
+step: CPU cores used by the container, memory, and how long tap batches
+(`chunk_ms`) and a no-op click took to be answered. `prod_cores` restates the
 CPU in production-core seconds, from a short benchmark run during the step
 (PROD_BENCH_MS is the same benchmark on the production box). Needs the
 `websockets` package. Never point it at production.
@@ -86,9 +86,10 @@ def fetch(path, ip, cookie):
     req.add_header("X-Forwarded-Proto", "https")
     req.add_header("X-Forwarded-For", ip)
     if ARGS.country:
-        # Production records only visitors Cloudflare places outside Europe;
-        # with no CF-IPCountry header a player is "untracked" and every
-        # recording batch is dropped unread (Website45sV3Web.TrackingRegion).
+        # Production logs the taps only of visitors Cloudflare places
+        # outside Europe; with no CF-IPCountry header a player is
+        # "untracked" and every batch is dropped unread
+        # (Website45sV3Web.TrackingRegion).
         req.add_header("CF-IPCountry", ARGS.country)
     if cookie:
         req.add_header("Cookie", cookie)
@@ -106,9 +107,23 @@ def cookie_pair(text):
     return name.strip(), value
 
 
-def chunk_payload(seq):
-    # About 28 KB of rrweb-shaped JSON that gzips roughly 6:1, the averages
-    # of the recordings in production.
+def taps_payload():
+    # What a table's page sends every 30 s in which its player tapped: here
+    # nine taps, about 2 KB, which is more taps than people make. (Until
+    # 2026-12-11 the page sent a film of itself, about 28 KB every 10 s;
+    # `--film` sends batches of that size to a server built before then.)
+    now = int(time.time() * 1000)
+    taps = [
+        {"ts": now - 3000 * i, "el": "button#card-button-5_hearts.card-button",
+         "phx": None, "card": "5_hearts", "text": "", "dead": False, "phase": "Playing",
+         "turn": True, "auto": False, "paused": False,
+         "x": random.randint(0, 1279), "y": random.randint(0, 799)}
+        for i in range(9)
+    ]
+    return {"taps": taps, "now": now, "device": "desktop", "w": 1280, "h": 800}
+
+
+def film_payload(seq):
     events = []
     now = int(time.time() * 1000)
     for i in range(60):
@@ -261,19 +276,22 @@ async def play(ip, cookie, path):
     stats["seated"] += 1
     sent = {}
     seq = 0
-    next_chunk = time.monotonic() + random.uniform(0, 10) if ARGS.chunks else float("inf")
+    next_chunk = time.monotonic() + random.uniform(0, 10 if ARGS.film else 30) if ARGS.chunks else float("inf")
     next_probe = time.monotonic() + random.uniform(5, 30)
     next_beat = time.monotonic() + 25
     try:
         while True:
             now = time.monotonic()
             if now >= next_chunk:
-                ref = await view.send(
-                    "event", {"type": "hook", "event": "replay_chunk", "value": chunk_payload(seq)}
+                batch = (
+                    {"type": "hook", "event": "replay_chunk", "value": film_payload(seq)}
+                    if ARGS.film
+                    else {"type": "hook", "event": "taps", "value": taps_payload()}
                 )
+                ref = await view.send("event", batch)
                 sent[ref] = ("chunk", now)
                 seq += 1
-                next_chunk = now + 10
+                next_chunk = now + (10 if ARGS.film else 30)
             if now >= next_probe:
                 ref = await view.send(
                     "event", {"type": "click", "event": "close_game_dialog", "value": {}}
@@ -362,7 +380,7 @@ Application.put_env(:website_45s_v3, Website45sV3.Analytics, Keyword.merge(analy
 :sys.replace_state(Website45sV3.Game.BotSupervisor, fn s -> %{s | max_children: :infinity} end)
 """
 
-# --limits lifted: nothing refuses a game or stops a recording, to find
+# --limits lifted: nothing refuses a game or stops a tap log, to find
 # where the machine gives way. Since 2026-12-11 the image limits itself by
 # the machine's CPU and memory (Website45sV3.Load); this puts it on a seat
 # count nobody reaches.
@@ -403,7 +421,11 @@ IO.puts(Jason.encode!(%{
   load: (if Code.ensure_loaded?(Website45sV3.Load) do
     Map.new(Website45sV3.Load.reading(), fn {k, v} -> {k, if(is_float(v), do: Float.round(v, 2), else: v)} end)
   end),
-  recording: (if function_exported?(Website45sV3.Analytics, :record_replays?, 0), do: Website45sV3.Analytics.record_replays?())
+  recording: (cond do
+    function_exported?(Website45sV3.Analytics, :log_taps?, 0) -> Website45sV3.Analytics.log_taps?()
+    function_exported?(Website45sV3.Analytics, :record_replays?, 0) -> Website45sV3.Analytics.record_replays?()
+    true -> nil
+  end)
 }))
 """
 
@@ -523,15 +545,18 @@ if __name__ == "__main__":
     parser.add_argument("--offset", type=int, default=1)
     parser.add_argument("--limits", choices=["lifted", "machine"], default="lifted",
                         help="machine: leave the image's own limits on (CPU and memory)")
-    parser.add_argument("--chunks", type=int, default=1, help="0: no recording batches")
+    parser.add_argument("--chunks", type=int, default=1, help="0: no tap batches")
+    parser.add_argument("--film", action="store_true",
+                        help="send the 28 KB recording batches of a server from before "
+                             "2026-12-11 instead of tap batches")
     parser.add_argument("--bench-container", default=None,
                         help="run the core-speed benchmark in this container (an idle copy "
                              "of the image) instead of the loaded one; 'none' skips it")
     parser.add_argument("--timed", action="store_true",
                         help="give every step exactly --ramp-timeout to seat its players")
     parser.add_argument("--country", default="US",
-                        help="CF-IPCountry sent with each page load; '' for a visitor the "
-                             "site does not record (as from Europe)")
+                        help="CF-IPCountry sent with each page load; '' for a visitor "
+                             "whose taps the site does not log (as from Europe)")
     parser.add_argument("--ssh", default=None,
                         help="the server's container runs under docker on this ssh host "
                              "(reach its port through an ssh tunnel given as --url)")

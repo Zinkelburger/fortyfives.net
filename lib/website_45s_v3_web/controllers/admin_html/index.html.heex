@@ -3,7 +3,7 @@
   <p><a href={~p"/admin/insights"}>Insights: funnel, drop-offs, devices, bots &rarr;</a></p>
   <p class="admin-muted">
     {length(@games)} most recent games shown.
-    Replays: {length(@replays)} listed, {human_bytes(@replay_bytes)} stored in total.
+    Tap logs: {length(@replays)} listed, {human_bytes(@replay_bytes)} stored in total.
   </p>
 
   <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
@@ -36,7 +36,7 @@
     </table>
   </div>
 
-  <h2>Recent replays</h2>
+  <h2>Recent tap logs</h2>
   <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Analytics table">
     <table class="admin-table">
       <thead>
@@ -56,7 +56,7 @@
           <td>{r.game_name}</td>
           <td>{r.device} {r.viewport_w}x{r.viewport_h}</td>
           <td>{human_bytes(r.bytes)}</td>
-          <td><a href={~p"/admin/replays/#{r.id}"}>watch</a></td>
+          <td><a :if={r.chunk_count > 0} href={~p"/admin/replays/#{r.id}"}>watch</a></td>
         </tr>
       </tbody>
     </table>

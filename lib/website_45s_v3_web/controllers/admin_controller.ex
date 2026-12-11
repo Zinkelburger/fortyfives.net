@@ -1,8 +1,10 @@
 defmodule Website45sV3Web.AdminController do
   @moduledoc """
   Read-only analytics pages for admins (see `UserAuth.require_admin/2`):
-  recent games with their event logs, the browser session replays recorded
-  at each table, and the insights report built from both plus site events.
+  recent games with their event logs, the taps logged at each table, and
+  the insights report built from both plus site events. The recordings of
+  the page stored before the tap log replaced them play at
+  `/admin/replays/:id` until they expire.
   """
   use Website45sV3Web, :controller
 
@@ -49,7 +51,7 @@ defmodule Website45sV3Web.AdminController do
 
           notes = Trail.game_notes(log.game_name, document["players"], started_at)
 
-          {document, Timeline.text(document, clicks, notes)}
+          {document, Timeline.text(document, clicks, notes, Enum.reverse(replays))}
 
         {:error, _} ->
           {nil, nil}

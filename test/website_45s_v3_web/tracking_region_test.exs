@@ -178,24 +178,24 @@ defmodule Website45sV3Web.TrackingRegionTest do
       |> put_req_header("cf-ipcountry", country)
     end
 
-    test "is not recorded for an untracked visitor", %{conn: conn} do
+    test "logs no taps for an untracked visitor", %{conn: conn} do
       user = "trt_user_#{System.unique_integer([:positive])}"
       game_name = start_game(user)
 
       {:ok, _view, html} =
         conn |> seated(user, "IE") |> live(~p"/game/#{game_name}")
 
-      assert html =~ ~s(data-record="false")
+      assert html =~ ~s(data-taps="false")
     end
 
-    test "is recorded for a tracked visitor", %{conn: conn} do
+    test "logs the taps of a tracked visitor", %{conn: conn} do
       user = "trt_user_#{System.unique_integer([:positive])}"
       game_name = start_game(user)
 
       {:ok, _view, html} =
         conn |> seated(user, "US") |> live(~p"/game/#{game_name}")
 
-      assert html =~ ~s(data-record="true")
+      assert html =~ ~s(data-taps="true")
     end
   end
 end

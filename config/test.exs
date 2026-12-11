@@ -17,6 +17,10 @@ config :website_45s_v3, Website45sV3.Repo,
   default_transaction_mode: :immediate,
   pool: Ecto.Adapters.SQL.Sandbox
 
+# Analytics rows are written in the process that asks, inside the test's
+# sandbox, not by the writer process later.
+config :website_45s_v3, Website45sV3.Analytics.Writer, inline: true
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :website_45s_v3, Website45sV3Web.Endpoint,

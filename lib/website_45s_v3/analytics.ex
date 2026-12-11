@@ -12,7 +12,9 @@ defmodule Website45sV3.Analytics do
 
   Retention is driven by the `Website45sV3.Analytics` application env:
 
-    * `:record_replays` - master switch for browser recording (default true)
+    * `:record_replays` - master switch for browser recording (default true).
+      Whatever it says, nothing is recorded while the server is filling
+      (see `record_replays?/0`).
     * `:replay_days` - delete replays older than this (default 60)
     * `:replay_max_bytes` - keep total compressed replay storage under this
       by deleting the oldest replays first (default 2 GB)
@@ -40,7 +42,9 @@ defmodule Website45sV3.Analytics do
   alias Website45sV3.Analytics.ReplayChunk
   alias Website45sV3.Analytics.ReplayClick
   alias Website45sV3.Analytics.SiteEvent
+  alias Website45sV3.Analytics.Writer
   alias Website45sV3.Game.GameLog
+  alias Website45sV3.Load
   alias Website45sV3.Repo
   alias Website45sV3.Security.RateLimiter
 
@@ -96,12 +100,25 @@ defmodule Website45sV3.Analytics do
     |> Keyword.get(key, Keyword.fetch!(@defaults, key))
   end
 
+  # Recording is the first thing a filling server gives up: a recorded seat
+  # costs up to half as much CPU again as one that is not, and a synced
+  # write every 10 s (docs/capacity.md). A page that opens with the server
+  # (`Website45sV3.Load.share/0`) half full or more does not record, and
+  # past three quarters the recordings under way stop at their next batch.
+  @record_start_below 0.5
+  @record_stop_at 0.75
+
   @doc """
   Whether game pages should record. Read once per mount, so flipping the
   config affects new games only. False for the rest of a day whose
-  recording budget is spent.
+  recording budget is spent, and while the server is half full or more.
   """
-  def record_replays?, do: config(:record_replays) == true and not replay_budget_spent?()
+  def record_replays?,
+    do:
+      config(:record_replays) == true and not replay_budget_spent?() and
+        Load.share() < @record_start_below
+
+  defp shedding?, do: Load.share() >= @record_stop_at
 
   ## The day's recording budget
   #
@@ -237,7 +254,8 @@ defmodule Website45sV3.Analytics do
   loop cannot mint fresh per-recording budgets, and with
   `{:error, :replay_budget_spent}` once the day's recording budget is spent,
   or `{:error, :network_budget_spent}` once the day's budget of the
-  `network:` option (the client's address; see `append_chunk/5`) is.
+  `network:` option (the client's address; see `append_chunk/5`) is, and
+  with `{:error, :busy}` when the writer cannot take it.
   When total replay storage is already over the cap, the oldest recordings
   are deleted first rather than waiting for the daily pruner.
   """
@@ -260,7 +278,7 @@ defmodule Website45sV3.Analytics do
 
       true ->
         prune_replays_over_cap()
-        Repo.insert(changeset)
+        Writer.run(fn -> Repo.insert(changeset) end)
     end
   end
 
@@ -331,8 +349,10 @@ defmodule Website45sV3.Analytics do
   rather than stored.
 
   Batches beyond the size caps, replayed sequence numbers, batches for a
-  replay that has since been pruned and batches after the day's recording
-  budget is spent are refused with `{:error, reason}`.
+  replay that has since been pruned, batches after the day's recording
+  budget is spent and batches the writer cannot take (`:busy`) are refused
+  with `{:error, reason}`, as is every batch while the server is three
+  quarters full (`:shed`).
 
   With `network:` (the client's address, or an opaque key for a client
   whose address is unknown), the stored bytes are also charged to that
@@ -344,25 +364,32 @@ defmodule Website45sV3.Analytics do
 
   def append_chunk(%Replay{} = replay, seq, json, clicks, opts)
       when is_integer(seq) and seq >= 0 and is_binary(json) and is_list(clicks) do
-    cond do
-      byte_size(json) > @max_chunk_bytes ->
-        {:error, :chunk_too_large}
-
-      replay.raw_bytes + byte_size(json) > @max_replay_raw_bytes ->
-        {:error, :replay_too_large}
-
-      replay_budget_spent?() ->
-        replay_budget_refusal()
-
-      not rrweb_events?(json) ->
-        {:error, :invalid_events}
-
-      true ->
-        store_chunk(replay, seq, json, clicks, opts[:network])
+    with :ok <- chunk_fits(replay, json),
+         :ok <- recording_open() do
+      if rrweb_events?(json),
+        do: store_chunk(replay, seq, json, clicks, opts[:network]),
+        else: {:error, :invalid_events}
     end
   end
 
   def append_chunk(_replay, _seq, _json, _clicks, _opts), do: {:error, :invalid}
+
+  defp chunk_fits(replay, json) do
+    cond do
+      byte_size(json) > @max_chunk_bytes -> {:error, :chunk_too_large}
+      replay.raw_bytes + byte_size(json) > @max_replay_raw_bytes -> {:error, :replay_too_large}
+      true -> :ok
+    end
+  end
+
+  # Whether the site is taking recording at all just now.
+  defp recording_open do
+    cond do
+      replay_budget_spent?() -> replay_budget_refusal()
+      shedding?() -> {:error, :shed}
+      true -> :ok
+    end
+  end
 
   defp store_chunk(replay, seq, json, clicks, network) do
     data = :zlib.gzip(json)
@@ -376,7 +403,8 @@ defmodule Website45sV3.Analytics do
         {:error, :network_budget_spent}
 
       true ->
-        Repo.transaction(fn -> insert_chunk(replay, seq, json, data, stored, clicks) end)
+        fn -> insert_chunk(replay, seq, json, data, stored, clicks) end
+        |> Writer.run()
         |> counted(stored)
     end
   end
@@ -409,33 +437,32 @@ defmodule Website45sV3.Analytics do
     end)
   end
 
+  # Runs in the writer's transaction with other seats' batches, so a batch
+  # that is refused returns the reason and must not roll back. The
+  # transaction holds the write lock, so the pruner cannot delete this
+  # replay between the check and the insert. (SQLite does not report
+  # foreign-key constraint names.)
   defp insert_chunk(replay, seq, json, data, stored, clicks) do
-    # SQLite does not report foreign-key constraint names. The immediate
-    # transaction holds the writer lock, so the pruner cannot delete this
-    # replay between this check and the chunk insert.
-    unless Repo.exists?(from(r in Replay, where: r.id == ^replay.id)),
-      do: Repo.rollback(:replay_gone)
+    with true <- Repo.exists?(from(r in Replay, where: r.id == ^replay.id)),
+         {:ok, _chunk} <-
+           %ReplayChunk{replay_id: replay.id, seq: seq, data: data}
+           |> Ecto.Changeset.change()
+           |> Ecto.Changeset.unique_constraint([:replay_id, :seq])
+           |> Ecto.Changeset.foreign_key_constraint(:replay_id)
+           |> Repo.insert() do
+      insert_clicks(replay, clicks)
 
-    %ReplayChunk{replay_id: replay.id, seq: seq, data: data}
-    |> Ecto.Changeset.change()
-    |> Ecto.Changeset.unique_constraint([:replay_id, :seq])
-    |> Ecto.Changeset.foreign_key_constraint(:replay_id)
-    |> Repo.insert()
-    |> case do
-      {:ok, _chunk} ->
-        insert_clicks(replay, clicks)
+      {1, [updated]} =
+        Repo.update_all(
+          from(r in Replay, where: r.id == ^replay.id, select: r),
+          inc: [bytes: stored, raw_bytes: byte_size(json), chunk_count: 1],
+          set: [updated_at: DateTime.utc_now(:second)]
+        )
 
-        {1, [updated]} =
-          Repo.update_all(
-            from(r in Replay, where: r.id == ^replay.id, select: r),
-            inc: [bytes: stored, raw_bytes: byte_size(json), chunk_count: 1],
-            set: [updated_at: DateTime.utc_now(:second)]
-          )
-
-        updated
-
-      {:error, changeset} ->
-        Repo.rollback(rejection(changeset))
+      {:ok, updated}
+    else
+      false -> {:error, :replay_gone}
+      {:error, changeset} -> {:error, rejection(changeset)}
     end
   end
 
@@ -654,12 +681,21 @@ defmodule Website45sV3.Analytics do
   `game_name`, as its site events have it. The table uses this to tell a
   newcomer, whose first hand shows every step, from a player whose browser
   has simply never been shown one.
+
+  A database that does not answer counts as "no": the page this is asked
+  for must load either way, and a first hand that shows its steps to
+  someone who has seen them costs less than one that hides them from
+  someone who has not.
   """
   def played_before?(visitor_id, game_name) when is_binary(visitor_id) do
     from(e in SiteEvent,
       where: e.visitor_id == ^visitor_id and e.name == "game_view" and e.game_name != ^game_name
     )
     |> Repo.exists?()
+  rescue
+    error in [DBConnection.ConnectionError, DBConnection.OwnershipError, Exqlite.Error] ->
+      Logger.warning("played_before? not answered: #{Exception.message(error)}")
+      false
   end
 
   def played_before?(_visitor_id, _game_name), do: false

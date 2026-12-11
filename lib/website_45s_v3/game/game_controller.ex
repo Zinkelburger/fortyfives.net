@@ -30,6 +30,7 @@ defmodule Website45sV3.Game.GameController do
   alias Website45sV3.Game.Phase
   alias Website45sV3.Game.Rules
   alias Website45sV3.Game.State
+  alias Website45sV3.Load
   alias Website45sV3.Repo
   alias Website45sV3.Slot
   alias Website45sV3Web.Presence
@@ -1257,8 +1258,7 @@ defmodule Website45sV3.Game.GameController do
           (ActiveGames.find_game(user_id) != nil and not abandoned?(state, user_id)) ->
         {:reply, {:error, :already_in_game}, state}
 
-      adds_a_person?(state, seat, user_id) and
-          ActiveGames.seated_count() >= GameSupervisor.max_players() ->
+      adds_a_person?(state, seat, user_id) and Load.full?(1) ->
         {:reply, {:error, :server_full}, state}
 
       # The seat record is claimed in one step with the check that the
@@ -1335,8 +1335,7 @@ defmodule Website45sV3.Game.GameController do
     do: user_id in human_seats(state) and not abandoned?(state, user_id)
 
   # Whether `user_id` taking `seat` puts one more person in a game, which
-  # the server's cap on seated people (`GameSupervisor.max_players/0`) has
-  # to have room for. Not when the seat is that of a player whose page is
+  # the server has to have room for (`Load.full?/1`). Not when the seat is that of a player whose page is
   # gone: they are counted until the newcomer takes their place.
   defp adds_a_person?(state, seat, user_id) do
     abandoned?(state, user_id) or
@@ -1491,13 +1490,32 @@ defmodule Website45sV3.Game.GameController do
         |> GameEvents.finalize(termination_reason)
         |> Map.put(:player_usernames, player_usernames)
 
-      %GameLog{}
-      |> GameLog.changeset(attrs)
-      |> Repo.insert()
+      save_game_log(GameLog.changeset(%GameLog{}, attrs), state.game_name)
     end
 
     log_game_end(state, termination_reason)
     :ok
+  end
+
+  # This runs as the game process stops, so a database that does not answer
+  # must not raise here: the log is tried again, twice, and a game whose log
+  # still cannot be saved ends like any other. The waits fit inside the 5 s
+  # a supervisor gives a stopping game.
+  @game_log_retry_ms [250, 1_000]
+
+  defp save_game_log(changeset, game_name, waits \\ @game_log_retry_ms) do
+    Repo.insert(changeset)
+  rescue
+    error in [DBConnection.ConnectionError, DBConnection.OwnershipError, Exqlite.Error] ->
+      case waits do
+        [wait | rest] ->
+          Process.sleep(wait)
+          save_game_log(changeset, game_name, rest)
+
+        [] ->
+          Logger.error("Game #{game_name}: log not saved: #{Exception.message(error)}")
+          :error
+      end
   end
 
   defp log_game_end(state, termination_reason) do

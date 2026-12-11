@@ -1410,6 +1410,20 @@ defmodule Website45sV3.Game.GameControllerTest do
                ~r/ended: abandoned after 0 hand\(s\), \d+s, 2 human\(s\), seat\(s\) 1 never connected/
     end
 
+    test "a database that does not answer loses the log, not the game's last step" do
+      pid = start_test_game(@humans)
+      ref = Process.monitor(pid)
+      # Nobody may check out a connection: the insert raises in the game
+      # process, as it would with the pool exhausted.
+      Sandbox.mode(Website45sV3.Repo, :manual)
+
+      log = capture_log(fn -> GenServer.stop(pid, :normal) end)
+
+      # It tried three times before giving up, and stopped as asked.
+      assert_received {:DOWN, ^ref, :process, ^pid, :normal}
+      assert log =~ ~r/Game \S+: log not saved/
+    end
+
     test "says nothing once every human has connected" do
       override_timings(no_show_check: 20)
 

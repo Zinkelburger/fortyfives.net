@@ -41,6 +41,7 @@ defmodule Website45sV3Web.SiteTracking do
   alias Website45sV3.Analytics
   alias Website45sV3.Analytics.SiteEvent
   alias Website45sV3.Analytics.UserAgent
+  alias Website45sV3.Analytics.Writer
   alias Website45sV3.Repo
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Turnstile
@@ -309,16 +310,19 @@ defmodule Website45sV3Web.SiteTracking do
   defp positive_int(n) when is_integer(n) and n > 0 and n < 20_000, do: n
   defp positive_int(_n), do: nil
 
-  # Analytics must never take a page down: a failed write is logged and
-  # dropped. A client whose address is unknown is limited by its visitor id.
+  # Analytics must never take a page down, or make it wait: the row is
+  # written by `Website45sV3.Analytics.Writer`, after this returns, and a
+  # write that fails is dropped. A client whose address is unknown is
+  # limited by its visitor id.
   defp insert(attrs) do
     {client, attrs} = Map.pop(attrs, :client)
     client = client || (is_binary(attrs[:visitor_id]) && "visitor:" <> attrs.visitor_id)
+    changeset = SiteEvent.changeset(%SiteEvent{}, attrs)
 
     with :ok <- RateLimiter.check_site_event(client),
          :ok <- Analytics.take_site_event_slot(),
-         {:ok, _event} <- %SiteEvent{} |> SiteEvent.changeset(attrs) |> Repo.insert() do
-      :ok
+         true <- changeset.valid? || {:error, changeset} do
+      Writer.cast(fn -> Repo.insert(changeset) end)
     else
       {:error, %Ecto.Changeset{} = changeset} ->
         Logger.debug("site event dropped: #{inspect(changeset.errors)}")

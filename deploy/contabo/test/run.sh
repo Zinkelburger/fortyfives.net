@@ -77,6 +77,7 @@ cp "$contabo/slots.sh" "$work/"
 mkdir -p "$work/nginx/conf.d" "$work/nginx/slot" "$work/scripts" "$work/certbot/www" \
   "$work/letsencrypt/live/fortyfives.net"
 cp "$contabo/nginx/conf.d/site.conf" "$work/nginx/conf.d/"
+cp "$contabo/nginx/nginx.conf" "$work/nginx/"
 cp "$repo/scripts/backup-sqlite.sh" "$work/scripts/"
 # Start as production does after a deploy to blue.
 sed -e 's/^# live=.*/# live=blue draining=-/' -e 's/default web-.*;/default web-blue;/' \

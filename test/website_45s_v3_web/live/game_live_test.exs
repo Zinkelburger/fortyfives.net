@@ -431,6 +431,25 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ ~s(data-record="false")
     end
 
+    test "a page sending events faster than anyone taps has the excess dropped",
+         %{conn: conn} do
+      user = unique("glt_user_")
+      {game_name, _pid} = start_game(user)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      # Forty at once are let through; the rest of the hundred are not
+      # handled, so the batch among them opens no recording.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          for _ <- 1..100, do: render_hook(view, "toggle_score_overlay", %{})
+          render_hook(view, "replay_chunk", replay_batch(0))
+        end)
+
+      assert log =~ "events over 20 a second dropped"
+      assert Analytics.list_replays(game_name: game_name) == []
+      assert Process.alive?(view.pid)
+    end
+
     test "a database failure ends the recording instead of crashing the table",
          %{conn: conn} do
       user = unique("glt_user_")

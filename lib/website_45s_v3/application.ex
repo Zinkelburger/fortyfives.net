@@ -20,6 +20,8 @@ defmodule Website45sV3.Application do
       # Deletes old session replays and game event logs (see Website45sV3.Analytics)
       {Website45sV3.Analytics.Pruner,
        Application.get_env(:website_45s_v3, Website45sV3.Analytics.Pruner, [])},
+      # Writes recording batches and site events in groups, on one connection
+      Website45sV3.Analytics.Writer,
       # Start the PubSub system
       {Phoenix.PubSub, name: Website45sV3.PubSub},
       Website45sV3Web.Presence,
@@ -33,6 +35,8 @@ defmodule Website45sV3.Application do
       # Game processes must be up before the Endpoint accepts requests: the
       # lobby and game LiveViews call into them on mount.
       Website45sV3.Game.ActiveGames,
+      # Reads how full the machine is; the limits below go by it
+      Website45sV3.Load,
       # Seats held per network, limited by how full the server is
       Website45sV3.Game.NetworkSeats,
       Website45sV3.Game.GameSupervisor,

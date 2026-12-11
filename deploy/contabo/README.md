@@ -24,6 +24,7 @@ After changing anything on the host, copy the file back here and commit it.
 | `docker-compose.yml` | `deploy/contabo/docker-compose.yml` | The only compose file in use. `slots.sh` writes the image digests and scales of `web-blue`, `web-green` and `db_backup`. |
 | `nginx/slot/live.conf` | `deploy/contabo/nginx/slot/live.conf` | Which slot is live, written by `slots.sh`. A directory mount, so it can be replaced. |
 | `nginx/conf.d/site.conf` | `deploy/contabo/nginx/conf.d/site.conf` | Single-file bind mount: edit in place (`cat new > site.conf`), not `sed -i` or `mv`, then `nginx -t` and `nginx -s reload`. |
+| `nginx/nginx.conf` | `deploy/contabo/nginx/nginx.conf` | The image's own file with `worker_connections 8192`. Also a single-file bind mount. Adding the mount to a running nginx (the first time, or after it is removed) means `docker compose up -d nginx`, which recreates the container: every open page loses its connection for a few seconds and reconnects. Do it when nobody is playing. |
 | `scripts/backup-sqlite.sh` | `scripts/backup-sqlite.sh` | Daily SQLite online backup, 14 days kept. |
 | `.env` | `deploy/contabo/env.keys` (key names only) | Secrets stay on the host. |
 | `/etc/letsencrypt/renewal/fortyfives.net.conf` | `deploy/contabo/letsencrypt/renewal/fortyfives.net.conf` | Written by certbot; the drift check compares only `[renewalparams]` and below. Keys and certificates stay on the host. |

@@ -25,30 +25,38 @@ update the numbers here.
 - On the box one seated person costs about **1.3 ms of vCPU time a second**
   when not recorded (1.2 vCPUs at 900), somewhat more when recorded, about
   **1.2 MB** of memory and **0.1 synced SQLite writes a second**.
-- **With recorded players the database's 3 connections give way before the
-  CPU**, somewhere between 400 and 800 players: recordings stop, and a game
-  page's first load can crash (`Analytics.played_before?/2` in
-  `GameLive.seat/4`), as can the game log's insert at game end. Not fixed
-  yet; see "Not done".
+- **With recorded players the database's 3 connections gave way before the
+  CPU**, somewhere between 400 and 800 players: recordings stopped, and a
+  game page's first load crashed. Fixed the same day (not released yet):
+  one process writes the recording batches and site events, in groups; 8
+  connections that wait half a second; the two crashing queries no longer
+  crash. The same load then seated all 800 with no crashed page and no
+  refused query ("After the database changes" below).
 - Memory and disk are not the limit: 1,200 connected is 1.4 GB, and the disk
   was never more than a few percent busy.
-- The cap is **500 seated people** (`:max_seated_players`). Peak so far is 8
-  people seated at once.
+- **The limit is the machine, not a count** (since 2026-12-11; before, 500
+  seated people): new games are refused while the box's CPU or memory is
+  four fifths used, with recording given up first and the per-network
+  limits tightening on the way ("The limit is the machine" below). Peak so
+  far is 8 people seated at once.
 
 ## What limits what
 
 | Limit | Value | Where | What happens at the limit |
 | --- | --- | --- | --- |
-| Seated people | 500 | `GameSupervisor`, `:max_seated_players` | A full table waits and retries every second; its players see "Server full. Waiting for a table." An open seat at a table that is playing is refused with "Server full" (`GameController.take_seat/3`), unless it is the seat of a player whose page is gone, who is counted already. |
-| Game processes | 500 | `GameSupervisor`, `:max_concurrent_games` | Same as a full table. Only a backstop: games nobody sits at. |
-| Seats one network holds at once | 100 while under half the seat cap is in use, then 40 (under 3/4), 12 (under 9/10), 4 | `NetworkSeats`, application env `:network_seats` (`max`, `enabled`) | The join, the new private table or the open seat is refused, with "Due to demand, your wifi is limited to N players." in a box under the lobby's buttons ("Your wifi is limited to 100 players." at the top figure). Nobody is put out of a game. A `refused` site event with reason `network_limit` records it. |
+| New games and open seats | the machine: refused while its CPU or memory is four fifths used and 50 or more people are seated (since 2026-12-11; before, 500 seated people) | `Website45sV3.Load` (`full?/1`), read by `GameSupervisor` and `GameController.take_seat/3`. See "The limit is the machine". | A full table waits and retries every second; its players see "Server full. Waiting for a table." An open seat at a table that is playing is refused with "Server full", unless it is the seat of a player whose page is gone, who is counted already. One warning in the log when it starts ("Server full: no new games (CPU ...)") and one when it ends. |
+| Game processes | 2,000 in production (`config/runtime.exs`), 500 elsewhere | `GameSupervisor`, `:max_concurrent_games` | Same as a full table. Only a backstop: games nobody sits at. |
+| Seats one network holds at once | 100 while the server is under half full (`Load.share/0`), then 40 (under 3/4), 12 (under 9/10), 4 | `NetworkSeats`, application env `:network_seats` (`max`, `enabled`) | The join, the new private table or the open seat is refused, with "Due to demand, your wifi is limited to N players." in a box under the lobby's buttons ("Your wifi is limited to 100 players." at the top figure). Nobody is put out of a game. A `refused` site event with reason `network_limit` records it. |
 | How long a game stays paused | 30 minutes (flat since 2026-12-07; before, 15 once half the seat cap was in use and 5 past three quarters) | `GameController`, the `:pause_timeout` timing | The paused game ends and its seats come back. Since 2026-12-05 the pause holds a game with nobody connected only at a private table: any other paused game ends 60 s (`:unattended_timeout`) after its player's page is gone, as a game that is not paused does. |
 | Bots | 3 × game cap + 100 | `BotSupervisor.max_bots/0` | "Too many bots are playing right now." |
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
 | Remembered table codes | 40,000 (a quarter of the 160,000 codes), each for 30 days from when its table was last made or opened again | `TableCodes`, `:max_table_codes` | Past 40,000 the codes unused longest are forgotten first, so a new table always gets a code; a forgotten code's link says "No table KWPX". A closed table's link opens it again as an empty lobby, counted against the network's 10 new tables an hour. Rows in SQLite (`table_codes`), about 20 bytes each. |
 | Open files in the app container | 65,536 (live since v2.0.1.44; Docker's default was 1,024) | `deploy/contabo/docker-compose.yml`, `ulimits` | Every open page of the site is a socket. At the limit the app cannot accept connections or open files at all, games or not. At 1,024 that was about 1,000 open pages. |
-| nginx connections | 4 workers × 1,024; a proxied socket uses two. Each worker's open files are also 1,024. | the nginx image's own `nginx.conf` | About 2,000 open pages. New connections fail; open pages and games carry on. |
+| nginx connections | 4 workers × 8,192 once `deploy/contabo/nginx/nginx.conf` is mounted on the host (4 × 1,024 with the image's own file, which is what runs until then); a proxied socket uses two | `deploy/contabo/nginx/nginx.conf` | About 16,000 open pages (2,000 before). New connections fail; open pages and games carry on. |
+| Pages and socket connections one address asks for | 20 a second, 100 at once; static files and the deploy's own checks not counted (in the repo since 2026-12-11, on the host once `site.conf` is copied there) | `deploy/contabo/nginx/conf.d/site.conf`, `limit_req` | 429. A page's socket tries again by itself. nginx logs a warning ("limiting requests"). |
+| Events one game page sends | 20 a second, 40 at once | `Website45sV3Web.EventRate`, attached in `GameLive.mount/3` | The rest are dropped unanswered; the first drop on a page is a warning in the log. The fastest run of taps in a game is six. |
 | Open connections from one address | 100 | `deploy/contabo/nginx/conf.d/site.conf`, `limit_conn per_addr` (since 2026-12-02) | The 101st gets 429 and nginx logs a warning ("limiting connections by zone \"per_addr\""). The address is the Cloudflare visitor (`real_ip_header`, trusted only from Cloudflare's ranges), or the connecting address for anyone reaching the origin directly. Without it one script could hold all ~2,000 nginx connections. Connections still sending their request headers are not counted (nginx's 60 s `client_header_timeout` bounds those). |
+| Recording on a filling server | pages opened with the server half full or more do not record; at three quarters the recordings under way stop | `Analytics.record_replays?/0`, `append_chunk/5` (`:shed`) | The seats keep playing. Nothing in the log: the "Server full" lines bracket it. |
 | Recording taken in a day | 150 MB stored, per UTC day | `Analytics`, `:replay_daily_bytes` | Nothing more is recorded until 00:00 UTC; games play on. One warning in the log ("Recording budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
 | Recording one network takes in a day | 30 MB stored, per UTC day | `RateLimiter`, `recordings: max_network_bytes` | That network's seats stop recording and keep playing; its new pages do not record. Counted in memory per node; a restart starts it again. |
 | One recording | 2 MB stored, 10 MB decoded, 1 MB a batch, 5 recordings a seat at a table | `Analytics` (`@max_replay_bytes` and the lines by it) | That seat stops recording and keeps playing. |
@@ -56,7 +64,8 @@ update the numbers here.
 | Site events in a day | 50,000, per UTC day | `Analytics`, `:site_event_daily_rows` | No more site events are kept until 00:00 UTC; pages and games carry on. One warning in the log ("Site event budget for ... spent"). Counted in memory per node, starting from what the database holds for the day. |
 | Site events one network sends in a day | 10,000, per UTC day | `RateLimiter`, `site_events: max_network` | That network's events are dropped until 00:00 UTC. In memory per node. |
 | One websocket frame | 10 MB | `WebSockAdapter`'s default; the endpoint sets none | The socket is closed (1009). |
-| SQLite writes | about 200 synced commits a second on the host's disk | WAL, `synchronous: :full`, pool of 3 | Recording batches queue; a seat whose batch fails stops recording and keeps playing (`GameLive.store_replay_chunk/4`). |
+| SQLite writes | about 200 synced commits a second on the host's disk | WAL, `synchronous: :full`; recording batches and site events are written by one process, `Analytics.Writer`, in groups | The writer holds up to 1,000 waiting writes; past that, or when one has waited 2 s, the write is refused: that seat's recording stops (`:busy`), a site event is dropped. One warning counts them once the queue is empty. |
+| SQLite connections | 8; a query waits half a second for one (a second once the pool has been busy for two) before it is refused | `config/runtime.exs`, `pool_size`, `queue_target`, `queue_interval` | A refused query raises in whatever asked. The first load of a game page (`Analytics.played_before?/2`) and the game log at game end (`GameController.save_game_log/3`, three tries) do not: both crashed in the 2026-12-11 test. |
 
 Before 2026-12-02 the game cap was 50 and the bot cap 300. The bot cap was
 the tighter one in practice: most games are one person and three bots, so it
@@ -66,6 +75,55 @@ A private table's next game (`replacing: true`) is not checked against the
 caps. A person taking an open seat at a table that is already playing is
 checked against the seat cap (since 2026-12-02; before, every running table
 could fill its bot seats, up to four people a game).
+
+### The limit is the machine (since 2026-12-11)
+
+Until 2026-12-11 the site stopped starting games at 500 seated people, a
+figure worked out from a load test. The owner asked for the limits to be
+tied to the machine's CPU instead of a fixed count. `Website45sV3.Load`
+does that, and everything that used "seated people out of 500" now asks
+it: new games and open seats (`full?/1`), the seats one network may hold,
+the room multiplier on the join budgets, and whether a page records
+(`share/0`).
+
+- **What is read.** `/proc/stat` and `/proc/meminfo`, every 2 s. Inside a
+  container without CPU or memory limits these are the whole machine's, so
+  the figure covers the other copy of the app during a deploy, the nginx
+  and backup containers and the other services on the box. CPU is the
+  vCPUs busy (time stolen by the host counts as busy; waiting on the disk
+  does not), smoothed over about 6 s. Memory is the share not available.
+  The fuller of the two is the machine's figure.
+- **Real cores.** The busy vCPUs are divided by the cores the machine
+  really has, not by the vCPUs it shows: 2 on the Contabo box (the
+  2026-12-11 measurement below), set as the default of `MACHINE_CORES` in
+  `config/runtime.exs`. On another machine run
+  `bin/website_45s_v3 rpc "IO.inspect(Website45sV3.Load.measure_cores())"`
+  while it is quiet (it takes one vCPU for 2 s, then all of them for 2 s) and set `MACHINE_CORES`
+  to the result. Too low a figure only makes the site full early.
+- **Full at four fifths.** `share/0` is the machine's figure over 0.8
+  (`:full_at`), so 1.0, "no new games", is 1.6 busy vCPUs on the box, 40%
+  on a CPU graph. The fifth left is for a reading that is a few seconds
+  old and for the cliff past two busy vCPUs. The 0.8 is the agent's
+  choice.
+- **Nothing is limited under 50 seated** (`:quiet_seats`): the share is
+  0.0 whatever the machine reads. Otherwise a backup or a deploy at a
+  quiet hour would tell the two people playing that the server is full.
+  The 50 is the agent's choice.
+- **By degrees.** At a share of 0.5 (0.8 busy vCPUs) new pages stop
+  recording, networks go from 100 seats to 40 and the join budgets from
+  ten times their figures to three; at 0.75 the recordings under way stop,
+  networks go to 12 seats and the budgets to their figures; at 0.9
+  networks go to 4 seats; at 1.0 no game starts.
+- **What it does not do.** It gates games, not page loads: a crowd
+  reloading a page costs CPU without asking for a seat. nginx's request
+  limit per address is what bounds that. And it reads the past: people
+  seated in a burst faster than the 6 s it smooths over are all let in.
+- **Turning it off.** `LOAD_SOURCE=seats` in the environment, or on a
+  running node `Website45sV3.Load.configure(source: :seats)`, puts every
+  limit back on `:max_seated_players` (500). Development and the tests
+  always go by seats, so a busy laptop refuses nobody. A machine whose
+  `/proc` cannot be read goes by seats by itself.
+- `Website45sV3.Load.reading/0` returns the figures in use.
 
 ### Per-network rate limits
 
@@ -94,13 +152,13 @@ restricting for no reason / legitimate users". The three budgets that guard
 the server's room (queue joins, tables created, bots added) are multiplied
 by `RateLimiter.room/0`:
 
-| Seated, of the seat cap | A budget is worth | Joins an hour | Tables an hour | Bots per 10 min |
+| How full the server is (`Load.share/0`) | A budget is worth | Joins an hour | Tables an hour | Bots per 10 min |
 | --- | --- | --- | --- | --- |
 | under 1/2 | 10 times its figure | 1,200 | 100 | 300 |
 | under 3/4 | 3 times | 360 | 30 | 90 |
 | 3/4 and over | its figure | 120 | 10 | 30 |
 
-The bot budget goes by the fuller of the seat cap and the bot pool
+The bot budget goes by the fuller of the server and the bot pool
 (`BotSupervisor.max_bots/0`), since bots can be added without a person
 sitting down. The steps are application env `:rate_limit_room` (default in
 `RateLimiter`; the test suite sets `[]`, which keeps the figures). The
@@ -144,6 +202,47 @@ keep in mind from it:
   nginx would, so the 900 leans low.
 - The live site answered every outside probe during the runs (`/play` in
   0.1 s typical, 0.35 s at worst) and no alert fired. Nobody was in a game.
+
+## After the database changes (2026-12-11, second run)
+
+The same afternoon, the same way (a copy on the box with its own database,
+five client processes on the laptop through twenty tunnels), the live image
+(v2.0.1.63) and an image with the changes were each given 400 and then 800
+recorded players arriving 12.5 a second, with every limit lifted.
+
+| | v2.0.1.63 | With the changes |
+| --- | --- | --- |
+| Seated, of 400 and of 800 | 393, 720 | 400, 800 |
+| Game pages that crashed on their first load | 80 (every one in `GameLive.seat/4`, the `played_before?` query) | 0 |
+| Queries refused for want of a connection | 160 | 0 |
+| Site events lost | 325 | 0 |
+| Recordings stopped while playing | 407 | 4, as the second 400 arrived |
+| App, vCPUs at 800 | 1.3, with half its recordings stopped | 1.8, all 800 recording |
+| Tap, typical / slowest 5% at 800 | 11 / 60 ms | 15 / 95 ms |
+
+- With the changes and nothing stopping the recordings, 800 recorded
+  players is more than the box's CPU: 2.0 to 2.5 busy vCPUs on a machine
+  that has 2 cores' worth. Taps were still answered. In production the
+  machine limit gives recording up long before that.
+- **The writer is not the bottleneck.** Every group commit was timed inside
+  the server for 50 s at 400 recorded players (`:erlang.trace` on
+  `Analytics.Writer.commit/1`): 40 writes a second, 5 ms a commit
+  typically, 51 ms the slowest, the writer busy a quarter of the time. One
+  batch alone on the idle box takes 6 ms, 1.5 ms of it gzip and JSON.
+- **The script's "recording batch" times are mostly the test rig.** It saw
+  0.8 s for the slowest 5% at 400 players while no commit took over 51 ms:
+  a batch is a 30 to 44 KB upload from the laptop through an SSH tunnel.
+  The 0.4 to 0.6 s in the first run's table are the same thing. Trust the
+  times measured inside the server.
+- When the script ended and closed all 800 pages in one second, 174 more
+  recordings stopped (`busy`) and the writer dropped 97 writes. Nothing a
+  crowd does looks like that, a deploy's switch included (pages reconnect,
+  they do not leave), but it is what the writer's 2 s wait and 1,000-write
+  queue look like when they are reached.
+- `Website45sV3.Load.measure_cores/0` on the box: 1.89.
+- The first run's "21 of the first 300 pages crashed at 23 arrivals a
+  second" did not happen again on v2.0.1.63 with 304 players (two tries,
+  no crash); the crashes came at the 400 step.
 
 ## Measurements on the laptop (2026-12-02)
 
@@ -212,7 +311,16 @@ line. It needs the `websockets` package.
   way. Production nginx overwrites that header, so this does not work there.
 - The script lifts the caps over `bin/website_45s_v3 rpc` before it starts
   (application env, and the bot supervisor's `max_children` through
-  `:sys.replace_state/2`), and sets `all_bot_timeout` to an hour.
+  `:sys.replace_state/2`), and sets `all_bot_timeout` to an hour. Since
+  2026-12-11 that includes putting `Load` on a seat count nobody reaches,
+  so nothing is refused and nothing stops recording: that is the run that
+  finds where the machine gives way. `--limits machine` leaves the site's
+  own limits on, to see them hold; the JSON rows then carry `load` (the
+  reading) and `recording` (whether a new page would record).
+- A copy of the production image on the laptop reads the laptop's whole
+  CPU against 2 cores. With `--limits machine` there, start it with
+  `-e MACHINE_CORES=<the container's --cpus>` and expect other work on the
+  laptop to count.
 - Players never play a card. After the 30 s turn clock a bot plays the seat
   at bot speed (one move a second). That is more updates a second than
   people produce, so the CPU figures lean high. Allow 40 s after seating
@@ -400,29 +508,24 @@ the limits above, not tested:
 
 ## Not done (in order of value)
 
-From the 2026-12-11 test, ahead of the older items:
+From the 2026-12-11 tests, ahead of the older items:
 
-- **Stop the two crashes when the database is busy**: treat a refused
-  `Analytics.played_before?/2` as "no", retry the `GameLog` insert in
-  `GameController.handle_game_end/2`, and set `queue_target` and
-  `queue_interval` on the Repo so a query waits instead of failing after
-  about 50 ms.
-- **More database connections** (`pool_size` 3 to 6 or 8), and recording
-  batches saved in groups (or recording off above a number of seated
-  players).
-- **nginx's own `nginx.conf`** with more `worker_connections` before the
-  seat cap passes about 700.
-- **Try `+sbwt none +sbwtdcpu none +sbwtdio none`** on a test copy: at 100
-  players the container used 0.2 vCPUs while `:scheduler.utilization/1`
-  counted 0.05.
-- Then rerun the test and consider a seat cap of 650 to 700. More than
-  about 900 needs a machine with dedicated cores.
+- **Release the changes.** Everything under "After the database changes"
+  and "The limit is the machine" is on main and not deployed.
+- **Put the nginx files on the host**: copy `site.conf` and reload (the
+  request limit), and mount `nginx.conf` (more connections), which
+  recreates the nginx container and drops every open page for a few
+  seconds. `check-drift.sh` reports both until then.
+- **More than about 900 at once needs a machine with dedicated cores.**
+  Nothing else moves the ceiling much.
 
 1. **Tell someone when the day's recording budget is spent.** It is one
    warning in the app's log; the daily health line and the host's alert
    email do not mention it.
 2. **A Cloudflare rate-limiting rule** on `/live/websocket` and `/play`, and
    closing the origin to everything but Cloudflare's ranges once the uptime
-   check has another way in.
+   check has another way in. Since 2026-12-11 nginx limits requests per
+   address itself (above), which covers the origin either way; the
+   Cloudflare rule would stop the same thing one step earlier.
 3. Turnstile is off (`TURNSTILE_ENABLED=false`); turning it on is the
    existing answer to a signup or login flood.

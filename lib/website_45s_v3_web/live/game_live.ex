@@ -20,6 +20,7 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3.Turnstile
+  alias Website45sV3Web.EventRate
   alias Website45sV3Web.Presence
   alias Website45sV3Web.SiteTracking
   alias Website45sV3Web.TableHelp
@@ -57,7 +58,7 @@ defmodule Website45sV3Web.GameLive do
     with [{game_pid, _}] <- Registry.lookup(Website45sV3.Registry, game_id),
          {:ok, game_state} <- fetch_view(game_pid, game_id, user_id, socket) do
       SiteTracking.track(socket, "game_view", %{game_name: game_id})
-      socket = assign(socket, tutorial_asked: params["tutorial"] == "1")
+      socket = socket |> EventRate.attach() |> assign(tutorial_asked: params["tutorial"] == "1")
       {:ok, seat(socket, game_id, user_id, game_state)}
     else
       # Not seated (or abandoned), or the game is gone: back to the lobby,
@@ -902,7 +903,11 @@ defmodule Website45sV3Web.GameLive do
     :invalid_events,
     :too_many_replays,
     :replay_budget_spent,
-    :network_budget_spent
+    :network_budget_spent,
+    # The writer could not take the batch, or the server is too full to
+    # record. A recording with a batch missing does not play back.
+    :busy,
+    :shed
   ]
 
   # Analytics must never take the table down: whatever goes wrong while
@@ -936,6 +941,9 @@ defmodule Website45sV3Web.GameLive do
   catch
     :exit, reason -> stop_replay(socket, "exit: #{inspect(reason)}")
   end
+
+  # A full server stops every recording at once; that is not a line each.
+  defp stop_replay(socket, :shed), do: assign(socket, record_replay: false)
 
   defp stop_replay(socket, why) do
     Logger.warning("Replay for game #{socket.assigns.game_id} stopped: #{why}")

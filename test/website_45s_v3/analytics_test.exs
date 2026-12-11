@@ -1,12 +1,14 @@
 defmodule Website45sV3.AnalyticsTest do
   use Website45sV3.DataCase, async: false
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias Website45sV3.Analytics
   alias Website45sV3.Analytics.Replay
   alias Website45sV3.Analytics.SiteEvent
   alias Website45sV3.Analytics.Timeline
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
+  alias Website45sV3.Load
 
   # A minimal valid rrweb batch.
   @batch ~s([{"type":3,"timestamp":1}])
@@ -135,6 +137,45 @@ defmodule Website45sV3.AnalyticsTest do
       # Said once, not for every seat that is refused. Another test may
       # already have said it today.
       assert length(String.split(log, "Recording budget for")) <= 2
+    end
+
+    test "a filling server stops recording: new pages first, then the batches" do
+      dir = Path.join(System.tmp_dir!(), "shed_test_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      stat = Path.join(dir, "stat")
+      meminfo = Path.join(dir, "meminfo")
+      File.write!(meminfo, "MemTotal: 1000 kB\nMemAvailable: 900 kB\n")
+      Application.put_env(:website_45s_v3, Load, quiet_seats: 0)
+
+      on_exit(fn ->
+        Load.configure(source: :seats, stat_path: "/proc/stat", meminfo_path: "/proc/meminfo")
+        Application.delete_env(:website_45s_v3, Load)
+        File.rm_rf!(dir)
+      end)
+
+      # The machine's one core `percent` busy since the last reading.
+      busy = fn percent ->
+        File.write!(stat, "cpu  0 0 0 1000 0 0 0 0 0 0\ncpu0 0\n")
+        Load.configure(source: :machine, cores: 1, stat_path: stat, meminfo_path: meminfo)
+        File.write!(stat, "cpu  #{percent * 10} 0 0 #{2000 - percent * 10} 0 0 0 0 0 0\ncpu0 0\n")
+        ExUnit.CaptureLog.capture_log(fn -> Load.sample() end)
+      end
+
+      replay = start_replay!()
+      busy.(30)
+      assert Analytics.record_replays?()
+      {:ok, replay} = Analytics.append_chunk(replay, 0, @batch)
+
+      # Half full (40% of the machine is half of the 80% it fills to): a
+      # page that opens now does not record; one that is recording goes on.
+      busy.(45)
+      refute Analytics.record_replays?()
+      {:ok, replay} = Analytics.append_chunk(replay, 1, @batch)
+
+      # Three quarters full: the recordings under way stop.
+      busy.(65)
+      assert Analytics.append_chunk(replay, 2, @batch) == {:error, :shed}
+      assert Analytics.get_replay!(replay.id).chunk_count == 2
     end
 
     test "one network's recording stops at its budget for the day, and another's goes on" do
@@ -273,6 +314,20 @@ defmodule Website45sV3.AnalyticsTest do
       refute Analytics.played_before?("v-new", "GAME2")
       refute Analytics.played_before?("v-none", "GAME2")
       refute Analytics.played_before?(nil, "GAME2")
+    end
+
+    test "is false, not a crash, when the database does not answer" do
+      import ExUnit.CaptureLog
+
+      # A process the sandbox gives no connection, as with the pool exhausted.
+      Sandbox.mode(Repo, :manual)
+
+      log =
+        capture_log(fn ->
+          refute Task.await(Task.async(fn -> Analytics.played_before?("v-old", "GAME2") end))
+        end)
+
+      assert log =~ "played_before? not answered"
     end
   end
 

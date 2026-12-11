@@ -352,14 +352,30 @@ def cpu_usec():
     return int(re.search(r"usage_usec (\d+)", out).group(1))
 
 
-LIFT_CAPS = """
+# What every run needs out of the way: the day's budgets, the bot pool and
+# the 5 minutes an all-bot table is allowed.
+LIFT_BUDGETS = """
 Application.put_env(:website_45s_v3, :max_concurrent_games, 100_000)
-Application.put_env(:website_45s_v3, :max_seated_players, 100_000)
 Application.put_env(:website_45s_v3, :game_timings, all_bot_timeout: 3_600_000)
 analytics = Application.get_env(:website_45s_v3, Website45sV3.Analytics, [])
 Application.put_env(:website_45s_v3, Website45sV3.Analytics, Keyword.merge(analytics, replay_daily_bytes: 1_000_000_000_000, site_event_daily_rows: 1_000_000_000))
 :sys.replace_state(Website45sV3.Game.BotSupervisor, fn s -> %{s | max_children: :infinity} end)
+"""
+
+# --limits lifted: nothing refuses a game or stops a recording, to find
+# where the machine gives way. Since 2026-12-11 the image limits itself by
+# the machine's CPU and memory (Website45sV3.Load); this puts it on a seat
+# count nobody reaches.
+LIFT_CAPS = LIFT_BUDGETS + """
+Application.put_env(:website_45s_v3, :max_seated_players, 100_000)
+if Code.ensure_loaded?(Website45sV3.Load), do: Website45sV3.Load.configure(source: :seats)
 IO.puts("caps lifted")
+"""
+
+# --limits machine: the image's own limits stay, to see them work. The
+# site limits nothing under 50 seated, so the figure is left alone.
+KEEP_LIMITS = LIFT_BUDGETS + """
+IO.puts("budgets lifted, limits by " <> inspect(Website45sV3.Load.reading()))
 """
 
 SNAPSHOT = """
@@ -379,7 +395,15 @@ IO.puts(Jason.encode!(%{
     {:total, u, _} = List.keyfind(:scheduler.utilization(2), :total, 0)
     Float.round(u * :erlang.system_info(:schedulers_online), 2)
   rescue _ -> nil catch _, _ -> nil end),
-  queue_starter_q: elem(Process.info(Process.whereis(Website45sV3.Game.QueueStarter), :message_queue_len), 1)
+  queue_starter_q: elem(Process.info(Process.whereis(Website45sV3.Game.QueueStarter), :message_queue_len), 1),
+  writer_q: (case Process.whereis(Website45sV3.Analytics.Writer) do
+    nil -> nil
+    pid -> elem(Process.info(pid, :message_queue_len), 1) + :sys.get_state(pid).count
+  end),
+  load: (if Code.ensure_loaded?(Website45sV3.Load) do
+    Map.new(Website45sV3.Load.reading(), fn {k, v} -> {k, if(is_float(v), do: Float.round(v, 2), else: v)} end)
+  end),
+  recording: (if function_exported?(Website45sV3.Analytics, :record_replays?, 0), do: Website45sV3.Analytics.record_replays?())
 }))
 """
 
@@ -465,7 +489,8 @@ async def main():
     steps = [int(s) for s in ARGS.steps.split(",")]
     tasks = []
     if not ARGS.secondary:
-        print("# " + await asyncio.to_thread(rpc, LIFT_CAPS), flush=True)
+        lift = LIFT_CAPS if ARGS.limits == "lifted" else KEEP_LIMITS
+        print("# " + await asyncio.to_thread(rpc, lift), flush=True)
     await measure("idle", 10)
     for games in steps:
         want = games * per_game
@@ -496,6 +521,8 @@ if __name__ == "__main__":
     parser.add_argument("--spawn-gap", type=float, default=0.01)
     parser.add_argument("--ramp-timeout", type=float, default=300)
     parser.add_argument("--offset", type=int, default=1)
+    parser.add_argument("--limits", choices=["lifted", "machine"], default="lifted",
+                        help="machine: leave the image's own limits on (CPU and memory)")
     parser.add_argument("--chunks", type=int, default=1, help="0: no recording batches")
     parser.add_argument("--bench-container", default=None,
                         help="run the core-speed benchmark in this container (an idle copy "

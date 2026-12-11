@@ -29,9 +29,8 @@ defmodule Website45sV3.Security.RateLimiter do
 
   use GenServer
 
-  alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.BotSupervisor
-  alias Website45sV3.Game.GameSupervisor
+  alias Website45sV3.Load
 
   @table __MODULE__
 
@@ -219,7 +218,7 @@ defmodule Website45sV3.Security.RateLimiter do
 
   @doc """
   How many times its figure a queue, table or bot budget is worth now: by
-  how much of the seat cap (`GameSupervisor.max_players/0`) is in use, the
+  how full the server is (`Website45sV3.Load.share/0`), the
   measure `Website45sV3.Game.NetworkSeats` goes by.
   """
   def room, do: room(seats_share())
@@ -233,7 +232,7 @@ defmodule Website45sV3.Security.RateLimiter do
 
   # A share that cannot be read counts as full: the figures apply.
   defp seats_share do
-    ActiveGames.seated_count() / max(GameSupervisor.max_players(), 1)
+    Load.share()
   rescue
     _error -> 1.0
   end

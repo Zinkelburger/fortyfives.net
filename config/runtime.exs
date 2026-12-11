@@ -92,9 +92,41 @@ if config_env() == :prod do
     config :website_45s_v3, :turnstile_site_key, nil
   end
 
+  # The limits go by the machine: new games are refused, networks held to
+  # fewer seats and recording dropped by how busy its CPU and memory are,
+  # not by a count of seated people (`Website45sV3.Load`).
+  #
+  # MACHINE_CORES is the cores the machine really has. The Contabo box
+  # shows 4 vCPUs and does the work of 2 (docs/capacity.md), which is the
+  # default here; on another machine, set it to what
+  # `Website45sV3.Load.measure_cores/0` returns there. Too low a figure
+  # only makes the site call itself full early. LOAD_SOURCE=seats puts the
+  # limits back on the seat count (`:max_seated_players`), for a copy of
+  # this image run on a machine that is busy with other things.
+  config :website_45s_v3, Website45sV3.Load,
+    source: if(System.get_env("LOAD_SOURCE") == "seats", do: :seats, else: :machine),
+    cores:
+      (case Float.parse(System.get_env("MACHINE_CORES", "")) do
+         {cores, _rest} when cores > 0 -> cores
+         _ -> 2.0
+       end)
+
+  # Game processes are close to free (docs/capacity.md); this only bounds
+  # them. Most games are one person and three bots, so it also has to be
+  # above the people the machine can carry, about 900.
+  config :website_45s_v3, max_concurrent_games: 2_000
+
+  # Eight connections: SQLite lets many read while one writes, and the
+  # steady writes (recording batches, site events) share one connection in
+  # `Website45sV3.Analytics.Writer`. A query waits up to half a second for
+  # a connection (a second once the pool has been busy for two) before it
+  # is refused; the library's 50 ms refused page loads in the load test of
+  # 2026-12-11 (docs/capacity.md).
   config :website_45s_v3, Website45sV3.Repo,
     database: System.fetch_env!("DATABASE_PATH"),
-    pool_size: 3,
+    pool_size: 8,
+    queue_target: 500,
+    queue_interval: 2000,
     cache_size: -8000,
     busy_timeout: 5000,
     synchronous: :full,

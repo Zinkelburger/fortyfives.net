@@ -7,23 +7,23 @@ defmodule Website45sV3.Game.GameSupervisor do
   """
   use DynamicSupervisor
 
-  alias Website45sV3.Game.ActiveGames
+  alias Website45sV3.Load
 
   # What a new game is refused over, so the games already running stay
   # smooth however many people (or scripts) ask for one. A seated person
   # is what costs: their page is redrawn on every move and their browser
-  # sends a recording batch every 10 s, which is a synced SQLite write. On
-  # the production box (4 vCPU, 8 GB; load test of 2026-12-02 against the
-  # deployed image) that came to about 4 ms of CPU a second and 0.1 writes
-  # a second per seated person, and 1.6 MB a game: 500 seated people is
-  # about half the CPU and a quarter of what the disk can sync.
+  # sends a recording batch every 10 s.
   #
-  # `:max_seated_players` is that limit: a new game is refused over it here,
-  # and a person taking an open seat at a table that is playing is refused
-  # over it by the game (`GameController.take_seat/3`).
-  # `:max_concurrent_games` only bounds the game processes themselves (a
-  # game nobody sits at any more). Both are application env. The
-  # measurements and how to repeat them: docs/capacity.md.
+  # In production the limit is the machine itself: a new game is refused
+  # here, and a person taking an open seat at a table that is playing is
+  # refused by the game (`GameController.take_seat/3`), while
+  # `Website45sV3.Load` reads the machine as full. No count of people is
+  # set. The measurements and how to repeat them: docs/capacity.md.
+  #
+  # `:max_seated_players` is the limit where the machine is not read
+  # (development, the tests, a machine with no /proc): that many seated
+  # people. `:max_concurrent_games` only bounds the game processes
+  # themselves (a game nobody sits at any more). Both are application env.
   @default_max_players 500
   @default_max_games 500
 
@@ -73,6 +73,6 @@ defmodule Website45sV3.Game.GameSupervisor do
   defp full?(player_tuples) do
     people = Enum.count(player_tuples, fn {_name, id} -> not String.starts_with?(id, "bot_") end)
 
-    game_count() >= max_games() or ActiveGames.seated_count() + people > max_players()
+    game_count() >= max_games() or Load.full?(people)
   end
 end

@@ -61,6 +61,7 @@ services:
     - 80:80
     - 443:443
     volumes:
+    - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     - ./nginx/conf.d/site.conf:/etc/nginx/conf.d/site.conf:ro
     - ./nginx/slot:/etc/nginx/slot:ro
     - /etc/letsencrypt:/etc/letsencrypt:ro

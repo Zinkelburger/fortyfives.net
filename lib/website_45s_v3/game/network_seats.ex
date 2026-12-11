@@ -3,14 +3,14 @@ defmodule Website45sV3.Game.NetworkSeats do
   Limits how many seats one network holds at once, by how full the server
   is.
 
-  The server stops starting games at `GameSupervisor.max_players/0` seated
-  people, and the hourly budgets (`Website45sV3.Security.RateLimiter`) only
+  The server stops starting games when it is full (`Website45sV3.Load`),
+  and the hourly budgets (`Website45sV3.Security.RateLimiter`) only
   bound how fast one network can ask: without this, two or three addresses
   could hold every seat and everyone else would wait. While the server is
   quiet a network may hold `:max` seats (100); the limit drops as the
   server fills, so what is left goes round:
 
-  | Seated, of the cap | One network may hold |
+  | How full (`Load.share/0`) | One network may hold |
   | --- | --- |
   | under 1/2 | 100 |
   | under 3/4 | 40 |
@@ -37,7 +37,7 @@ defmodule Website45sV3.Game.NetworkSeats do
   use GenServer
 
   alias Website45sV3.Game.ActiveGames
-  alias Website45sV3.Game.GameSupervisor
+  alias Website45sV3.Load
   alias Website45sV3.Security.RateLimiter
 
   @table __MODULE__
@@ -105,9 +105,9 @@ defmodule Website45sV3.Game.NetworkSeats do
   def max_seats, do: config(:max, @default_max)
 
   @doc "How many seats one network may hold now."
-  def limit, do: limit(ActiveGames.seated_count(), GameSupervisor.max_players(), max_seats())
+  def limit, do: limit(Load.share(), 1, max_seats())
 
-  @doc "The limit with `seated` people in games on a server capped at `cap`."
+  @doc "The limit on a server `seated / cap` full."
   def limit(seated, cap, max) do
     @steps
     |> Enum.find_value(@floor, fn {share, seats} -> if seated < cap * share, do: seats end)

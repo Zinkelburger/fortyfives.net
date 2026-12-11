@@ -233,6 +233,18 @@ error-watch email would fire on the `[error]` lines among them.
 
 ## What to change, in order
 
+**Later the same day** items 1 to 3 were done, the nginx settings were
+written, and the 500-seat cap was replaced by a limit that reads the
+machine's CPU and memory; none of it is released. The same 400 and 800
+recorded players were run against the result: no crashed page, no refused
+query, all 800 seated. The figures and what the limit does are in
+[capacity.md](capacity.md) ("After the database changes", "The limit is
+the machine"). One correction to the tables above came out of it: the
+"recording batch" times are mostly the test rig's upload path, not the
+database, whose commits never took over 51 ms at 400 recorded players.
+The list below is as it was written.
+
+
 1. **Stop the two crashes when the database is busy** (`played_before?`
    at page load, the game log at game end), and let queries wait
    (`queue_target`, `queue_interval`). Small, and it removes the only

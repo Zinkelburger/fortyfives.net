@@ -3,7 +3,9 @@ import Config
 # Configure your database
 config :website_45s_v3, Website45sV3.Repo,
   database: System.get_env("DATABASE_PATH", Path.expand("../priv/dev.db", __DIR__)),
-  pool_size: 3,
+  pool_size: 8,
+  queue_target: 500,
+  queue_interval: 2000,
   cache_size: -8000,
   busy_timeout: 5000,
   synchronous: :full,

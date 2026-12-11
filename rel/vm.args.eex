@@ -6,3 +6,13 @@
 
 ## Tweak GC to run more often
 ##-env ERL_FULLSWEEP_AFTER 10
+
+## Idle schedulers sleep at once. By default a scheduler with nothing to do
+## spins for a while first, so that the next message finds it awake. At 600
+## scripted players that spinning was more CPU than the work (0.37 cores
+## against 0.20 without it, same response times), on a box whose 4 vCPUs
+## are 2 cores, where it runs on the cores the work needs
+## (docs/table-redraw.md, "Where the CPU goes instead").
++sbwt none
++sbwtdcpu none
++sbwtdio none

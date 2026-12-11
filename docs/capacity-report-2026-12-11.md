@@ -256,7 +256,9 @@ The list below is as it was written.
    script as it is now (method in capacity.md).
 5. **Then raise the seat cap to 650 or 700**, with the nginx connection
    settings.
-6. **Try the VM flags** on a test copy the same day.
+6. **Try the VM flags** on a test copy the same day. (Tried on the laptop
+   the same afternoon and put in the release: half the CPU at 400 and 600
+   players, [table-redraw.md](table-redraw.md). Not yet run on the box.)
 7. **More than about 900 at once needs more CPU**: a plan with dedicated
    cores. Nothing else on this list moves the ceiling much.
 

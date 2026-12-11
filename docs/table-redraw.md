@@ -27,7 +27,8 @@ measured, what was changed, and what was left alone and why.
 - **About half of the CPU the load test measured is the Erlang VM
   spinning while it waits for work.** With three VM flags the same 600
   players cost 0.20 cores instead of 0.37, with the same response times.
-  Not switched on yet: see "Where the CPU goes instead".
+  The flags are in the release since 2026-12-11 (`rel/vm.args.eex`); see
+  "Where the CPU goes instead".
 
 ## Recordings
 
@@ -219,17 +220,22 @@ Reading it:
   `Website45sV3.Load` (capacity.md, "The limit is the machine") wants of
   it. Today part of what it reads is spinning.
 
-**Not switched on.** The line would go in `rel/vm.args.eex`. It was left
-out on 2026-12-11 because another session was load-testing images built
-from this tree that day, and a flag changing under it would spoil its
-comparisons. It wants one run on the production box at the ceiling, with
-and without, before the capacity figures are redone on it.
+**Switched on** in `rel/vm.args.eex` on 2026-12-11, at the owner's word,
+so from the first release after v2.0.1.63. Two things follow:
+
+- The capacity figures of 2026-12-11 were measured with the spinning.
+  The same players will show less CPU on the box, so `Website45sV3.Load`
+  calls the site full later than those figures say. One run on the
+  production box at the ceiling, with the flags, is still owed.
+- To run an image without them for a comparison, give the container
+  `ERL_ZFLAGS="+sbwt medium +sbwtdcpu short +sbwtdio short"` (the VM's
+  defaults; flags given last win).
 
 The run, for next time (rootless podman cannot pin a container, so the
 threads are pinned from outside once it is up):
 
     podman run -d --name ff-sbwt --cpus 4 --memory 8g -p 127.0.0.1:4030:4000 \
-      -e ERL_AFLAGS="+sbwt none +sbwtdcpu none +sbwtdio none" ... <image>
+      -e ERL_AFLAGS="+sbwt none +sbwtdcpu none +sbwtdio none" ... <image>   # v2.0.1.63 and before
     for p in $(podman top ff-sbwt hpid | tail -n +2); do
       podman unshare taskset -a -cp 1-4 $p; done
     python python/load_test.py --url http://127.0.0.1:4030 --container ff-sbwt \

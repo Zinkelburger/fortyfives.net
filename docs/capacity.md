@@ -2,24 +2,38 @@
 
 How many players the production box can carry, what stops it first, and how
 that was measured. Written 2026-12-02 from a load test of the deployed image
-(v2.0.1.42, digest `sha256:ab5b10e0…`). Rerun the test (below) after anything
-that changes what a move or a page costs, and update the numbers here.
+(v2.0.1.42, digest `sha256:ab5b10e0…`) on the laptop, and corrected
+2026-12-11 from a test of v2.0.1.63 on the production box itself
+([capacity-report-2026-12-11.md](capacity-report-2026-12-11.md) has that
+test's tables, every limit by service and what could be changed). Rerun the
+test (below) after anything that changes what a move or a page costs, and
+update the numbers here.
 
 ## The short version
 
 - What costs is a **seated person**, not a game. Their page is redrawn on
   every move and their browser sends a session-recording batch every 10 s.
   Bots and the game process itself are close to free.
-- In production-core terms one seated person costs about **4 ms of CPU a
-  second** (2 ms without recording), **1.6 MB** of memory (0.8 MB without
-  recording) and **0.1 synced SQLite writes a second**.
-- The box (4 vCPU, 8 GB) is therefore full on CPU at roughly **1,000 seated
-  people**. 50% is about 500, 75% about 750. Memory and disk are not the
-  limit at those numbers: 500 people is about 1.3 GB and about a quarter
-  of what the disk can sync.
-- The cap is **500 seated people** (`:max_seated_players`). Peak so far is 4
-  games.
-- These figures are good to about ±30% (see "How far to trust this").
+- **Measured on the box (2026-12-11): about 900 people playing at once**,
+  taps answered in under 0.1 s. At about 1,000 playing (1,640 connections)
+  it was overloaded. The cap of 500 is about 55% of that.
+- **The box's 4 vCPUs do the work of 2 cores.** Two busy vCPUs run at full
+  speed, a third and fourth add nothing (`openssl speed -multi 1..4`: 1.0,
+  1.9, 1.9, 2.0). So 50% on the CPU graph is a full box, and CPU time per
+  player doubles past it. The 2026-12-02 figures below assumed four real
+  cores.
+- On the box one seated person costs about **1.3 ms of vCPU time a second**
+  when not recorded (1.2 vCPUs at 900), somewhat more when recorded, about
+  **1.2 MB** of memory and **0.1 synced SQLite writes a second**.
+- **With recorded players the database's 3 connections give way before the
+  CPU**, somewhere between 400 and 800 players: recordings stop, and a game
+  page's first load can crash (`Analytics.played_before?/2` in
+  `GameLive.seat/4`), as can the game log's insert at game end. Not fixed
+  yet; see "Not done".
+- Memory and disk are not the limit: 1,200 connected is 1.4 GB, and the disk
+  was never more than a few percent busy.
+- The cap is **500 seated people** (`:max_seated_players`). Peak so far is 8
+  people seated at once.
 
 ## What limits what
 
@@ -107,7 +121,31 @@ app; the lobby seat goes with the page) is not charged as a join since
 2026-12-07 (`PrivateQueueManager.admit_player`): only the first time a
 player sits at a table is, and again after Leave Game.
 
-## Measurements
+## Measurements on the production box (2026-12-11)
+
+The owner asked for the box itself to be loaded. A second copy of the live
+image ran on the host with its own database (`docker run --name ff-loadtest
+--memory 5g --cpu-shares 512 -p 127.0.0.1:4021:4000 ...`), and the laptop's
+scripted players reached it through SSH tunnels. The tables are in
+[capacity-report-2026-12-11.md](capacity-report-2026-12-11.md). What to
+keep in mind from it:
+
+- Unrecorded players, 100 to 900 in steps: the CPU graph read 10%, 26%,
+  34%, 44%, 49%; no errors; taps 30 ms typical, under 100 ms for the
+  slowest 5%.
+- Recorded players, arriving 12 a second: 400 clean; from 800, first page
+  loads crashing and recordings stopping (database connections); 1,640
+  connections took the box to 97% and taps to 0.15 s typical, 0.6 s for the
+  slowest 5%.
+- The scripted tables made 0.6 to 0.7 moves a second each. Real tables in
+  the 30 days before made 0.37 (two or more people) to 0.53 (one person),
+  from `game_logs.event_count / duration_ms`.
+- The tunnel itself used 0.4 to 0.5 vCPUs at 900 players, far more than
+  nginx would, so the 900 leans low.
+- The live site answered every outside probe during the runs (`/play` in
+  0.1 s typical, 0.35 s at worst) and no alert fired. Nobody was in a game.
+
+## Measurements on the laptop (2026-12-02)
 
 Load: scripted players over real websockets against the deployed image in a
 container held to 4 CPUs and 8 GB. Solo means one person and three bots.
@@ -192,7 +230,46 @@ line. It needs the `websockets` package.
 - CPU is the container's cgroup `usage_usec` over the window, not wall time,
   so other work on the laptop does not count.
 
+To load the production box instead (only when the owner asks; it shares
+the box with the live site):
+
+- Start the copy on the host with its own volume, a memory limit and
+  `--cpu-shares 512` so the live containers win any contest for CPU, and
+  remove the container and its volume afterwards.
+- Open several tunnels straight to the container's bridge address
+  (`ssh -f -N -c aes128-gcm@openssh.com -L 127.0.0.1:4041:172.17.0.2:4000
+  twic-vps`, twenty of them), and give each client process four with
+  `--url a,b,c,d`. One tunnel carrying hundreds of sockets costs sshd much
+  more per message, and `ssh -C` and Docker's port proxy add to it.
+- Run five client processes with different `--offset`, the first as it is
+  and the rest with `--secondary`, all with `--ssh twic-vps --container
+  ff-loadtest --bench-container none --timed --ramp-timeout 50
+  --spawn-gap 0.4`. `--timed` keeps their measuring windows together.
+- Watch the host, not only the container: `/proc/stat`, each container's
+  `cpu.stat`, sshd's CPU time and `ss` for the connection count, every
+  10 s. Probe the live site from outside while it runs.
+- `--country US` (the default) makes the players recorded ones. In
+  production a request with no `CF-IPCountry` header is an untracked
+  visitor, whose recording batches are dropped unread, so two runs here
+  measured unrecorded players before that was noticed. Use `--country ''`
+  for those on purpose.
+- The script lifts the day's recording budget too; at 800 recorded players
+  150 MB lasts about 20 minutes.
+- A scripted player whose game page crashes goes back to `/play` and waits
+  there, since the script does not press Rejoin. "seated" then falls short
+  of the connections; the tables keep moving on bots.
+
 Things that went wrong and how to avoid them:
+
+- **`pkill -f load_test.py` kills the shell that runs it** when the same
+  command line mentions the script anywhere else. Give the kill a command
+  of its own and bracket a letter (`pkill -f "python3 python/load_tes[t]"`).
+- **A busy laptop gives a container about half the cores it is allowed.**
+  On 2026-12-11 the laptop was running other jobs (load average 45, clock
+  held at 1.4 GHz); a 4-CPU container got 2.2 cores until
+  `systemctl --user set-property --runtime user.slice CPUWeight=10000`
+  (undo with `CPUWeight=`). Check with a 4-process burn before trusting a
+  laptop run.
 
 - **The laptop's clock speed changes with load** (powersave governor, hybrid
   cores). CPU seconds at 1,000 games were cheaper than at 500. The script
@@ -322,6 +399,24 @@ the limits above, not tested:
   0.2 s.
 
 ## Not done (in order of value)
+
+From the 2026-12-11 test, ahead of the older items:
+
+- **Stop the two crashes when the database is busy**: treat a refused
+  `Analytics.played_before?/2` as "no", retry the `GameLog` insert in
+  `GameController.handle_game_end/2`, and set `queue_target` and
+  `queue_interval` on the Repo so a query waits instead of failing after
+  about 50 ms.
+- **More database connections** (`pool_size` 3 to 6 or 8), and recording
+  batches saved in groups (or recording off above a number of seated
+  players).
+- **nginx's own `nginx.conf`** with more `worker_connections` before the
+  seat cap passes about 700.
+- **Try `+sbwt none +sbwtdcpu none +sbwtdio none`** on a test copy: at 100
+  players the container used 0.2 vCPUs while `:scheduler.utilization/1`
+  counted 0.05.
+- Then rerun the test and consider a seat cap of 650 to 700. More than
+  about 900 needs a machine with dedicated cores.
 
 1. **Tell someone when the day's recording budget is spent.** It is one
    warning in the app's log; the daily health line and the host's alert

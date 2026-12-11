@@ -29,12 +29,21 @@ CPU in production-core seconds, from a short benchmark run during the step
 Since commit 4a4c81d a person alone with three bots is paused after 2
 minutes instead of a bot playing their seat, so on images after v2.0.1.42
 use --mode four. Results and how to read them: docs/capacity.md.
+
+Past about 600 players one process cannot keep up: run several with
+different --offset, the first as above and the rest with --secondary, and
+--timed so their measuring windows stay together. --ssh HOST reads the
+container through `ssh HOST docker exec` when the copy under test runs on
+another machine and --url names ssh tunnels to it (several, comma
+separated). docs/capacity.md has the whole recipe and what it costs the
+machine.
 """
 import argparse
 import asyncio
 import json
 import random
 import re
+import shlex
 import string
 import subprocess
 import time
@@ -64,11 +73,23 @@ join_lock = None
 ARGS = None
 
 
+def base_url(ip):
+    """--url may name several ways in (ssh tunnels to one server); a player
+    keeps to one of them."""
+    urls = ARGS.url.split(",")
+    return urls[sum(int(part) for part in ip.split(".")) % len(urls)]
+
+
 def fetch(path, ip, cookie):
-    req = urllib.request.Request(ARGS.url + path)
+    req = urllib.request.Request(base_url(ip) + path)
     req.add_header("Host", HOST)
     req.add_header("X-Forwarded-Proto", "https")
     req.add_header("X-Forwarded-For", ip)
+    if ARGS.country:
+        # Production records only visitors Cloudflare places outside Europe;
+        # with no CF-IPCountry header a player is "untracked" and every
+        # recording batch is dropped unread (Website45sV3Web.TrackingRegion).
+        req.add_header("CF-IPCountry", ARGS.country)
     if cookie:
         req.add_header("Cookie", cookie)
     with urllib.request.urlopen(req, timeout=60) as res:
@@ -131,7 +152,7 @@ class View:
         view_id, session, static = main.groups()
         csrf = CSRF.search(body).group(1)
         ws_url = f"ws://{HOST}/live/websocket?_csrf_token={csrf}&vsn=2.0.0"
-        target = ARGS.url.split("//")[1]
+        target = base_url(self.ip).split("//")[1]
         self.ws = await websockets.connect(
             ws_url,
             host=target.split(":")[0],
@@ -310,19 +331,24 @@ async def player(n):
             await asyncio.sleep(random.uniform(2, 6))
 
 
-def rpc(code):
-    out = subprocess.run(
-        ["podman", "exec", ARGS.container, "bin/website_45s_v3", "rpc", code],
-        capture_output=True, text=True, timeout=120,
-    )
+def in_container(args, container=None, timeout=120):
+    """Runs a command in the server's container: podman here, or docker on
+    the host named by --ssh."""
+    command = ["exec", container or ARGS.container, *args]
+    if ARGS.ssh:
+        command = ["ssh", ARGS.ssh, " ".join(shlex.quote(a) for a in ["docker", *command])]
+    else:
+        command = ["podman", *command]
+    out = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     return (out.stdout + out.stderr).strip()
 
 
+def rpc(code, container=None):
+    return in_container(["bin/website_45s_v3", "rpc", code], container)
+
+
 def cpu_usec():
-    out = subprocess.run(
-        ["podman", "exec", ARGS.container, "cat", "/sys/fs/cgroup/cpu.stat"],
-        capture_output=True, text=True, timeout=30,
-    ).stdout
+    out = in_container(["cat", "/sys/fs/cgroup/cpu.stat"], timeout=30)
     return int(re.search(r"usage_usec (\d+)", out).group(1))
 
 
@@ -330,6 +356,8 @@ LIFT_CAPS = """
 Application.put_env(:website_45s_v3, :max_concurrent_games, 100_000)
 Application.put_env(:website_45s_v3, :max_seated_players, 100_000)
 Application.put_env(:website_45s_v3, :game_timings, all_bot_timeout: 3_600_000)
+analytics = Application.get_env(:website_45s_v3, Website45sV3.Analytics, [])
+Application.put_env(:website_45s_v3, Website45sV3.Analytics, Keyword.merge(analytics, replay_daily_bytes: 1_000_000_000_000, site_event_daily_rows: 1_000_000_000))
 :sys.replace_state(Website45sV3.Game.BotSupervisor, fn s -> %{s | max_children: :infinity} end)
 IO.puts("caps lifted")
 """
@@ -347,6 +375,10 @@ IO.puts(Jason.encode!(%{
   bin_mb: div(m[:binary], 1048576),
   ets_mb: div(m[:ets], 1048576),
   runq: :erlang.statistics(:total_run_queue_lengths_all),
+  sched_util: (try do
+    {:total, u, _} = List.keyfind(:scheduler.utilization(2), :total, 0)
+    Float.round(u * :erlang.system_info(:schedulers_online), 2)
+  rescue _ -> nil catch _, _ -> nil end),
   queue_starter_q: elem(Process.info(Process.whereis(Website45sV3.Game.QueueStarter), :message_queue_len), 1)
 }))
 """
@@ -364,7 +396,7 @@ PROD_BENCH_MS = 383
 
 def bench():
     try:
-        return sorted(json.loads(rpc(BENCH).splitlines()[-1]))
+        return sorted(json.loads(rpc(BENCH, ARGS.bench_container).splitlines()[-1]))
     except Exception:
         return []
 
@@ -387,17 +419,21 @@ async def measure(label, seconds):
     client_cores = (time.process_time() - p0) / dt
     # Core speed while loaded (the laptop's clock rises with load), so CPU
     # time can be restated in production-core seconds.
-    times = await asyncio.to_thread(bench)
+    # A secondary process (one of several clients on one server) only
+    # reports what its own players saw: every `rpc` starts a node in the
+    # container, which would land in another client's CPU window.
+    skip_bench = ARGS.secondary or ARGS.bench_container == "none"
+    times = [] if skip_bench else await asyncio.to_thread(bench)
     bench_ms = times[len(times) // 2] if times else 0
-    snap = await asyncio.to_thread(rpc, SNAPSHOT)
-    try:
-        snap = json.loads(snap.splitlines()[-1])
-    except Exception:
-        snap = {"raw": snap[:300]}
-    mem = subprocess.run(
-        ["podman", "stats", "--no-stream", "--format", "{{.MemUsage}}", ARGS.container],
-        capture_output=True, text=True,
-    ).stdout.strip()
+    snap, mem = {}, ""
+    if not ARGS.secondary:
+        snap = await asyncio.to_thread(rpc, SNAPSHOT)
+        try:
+            snap = json.loads(snap.splitlines()[-1])
+        except Exception:
+            snap = {"raw": snap[:300]}
+        mem = await asyncio.to_thread(in_container, ["cat", "/sys/fs/cgroup/memory.current"])
+        mem = f"{int(mem) // 1048576} MB" if mem.isdigit() else mem[:80]
     row = {
         "step": label,
         "seated": stats["seated"],
@@ -428,7 +464,8 @@ async def main():
     per_game = 1 if ARGS.mode == "solo" else 4
     steps = [int(s) for s in ARGS.steps.split(",")]
     tasks = []
-    print("# " + await asyncio.to_thread(rpc, LIFT_CAPS), flush=True)
+    if not ARGS.secondary:
+        print("# " + await asyncio.to_thread(rpc, LIFT_CAPS), flush=True)
     await measure("idle", 10)
     for games in steps:
         want = games * per_game
@@ -436,7 +473,9 @@ async def main():
         while len(tasks) < want:
             tasks.append(asyncio.create_task(player(len(tasks) + ARGS.offset)))
             await asyncio.sleep(ARGS.spawn_gap)
-        while stats["seated"] < want * 0.97 and time.monotonic() - t0 < ARGS.ramp_timeout:
+        # --timed: every client process waits the same time, so their
+        # measuring windows stay together whatever each one's players met.
+        while (ARGS.timed or stats["seated"] < want * 0.97) and time.monotonic() - t0 < ARGS.ramp_timeout:
             await asyncio.sleep(1)
         print(f"# {games} games asked, {stats['seated']} seated after {time.monotonic() - t0:.0f}s", flush=True)
         await asyncio.sleep(ARGS.settle)
@@ -458,5 +497,18 @@ if __name__ == "__main__":
     parser.add_argument("--ramp-timeout", type=float, default=300)
     parser.add_argument("--offset", type=int, default=1)
     parser.add_argument("--chunks", type=int, default=1, help="0: no recording batches")
+    parser.add_argument("--bench-container", default=None,
+                        help="run the core-speed benchmark in this container (an idle copy "
+                             "of the image) instead of the loaded one; 'none' skips it")
+    parser.add_argument("--timed", action="store_true",
+                        help="give every step exactly --ramp-timeout to seat its players")
+    parser.add_argument("--country", default="US",
+                        help="CF-IPCountry sent with each page load; '' for a visitor the "
+                             "site does not record (as from Europe)")
+    parser.add_argument("--ssh", default=None,
+                        help="the server's container runs under docker on this ssh host "
+                             "(reach its port through an ssh tunnel given as --url)")
+    parser.add_argument("--secondary", action="store_true",
+                        help="one of several client processes: no caps, benchmark or snapshot")
     ARGS = parser.parse_args()
     asyncio.run(main())

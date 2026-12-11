@@ -5663,6 +5663,11 @@ button.seat-chip:focus-visible { outline: 3px solid var(--accent); outline-offse
    cards in flight. */
 .phase-ghosts { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; }
 .phase-ghosts * { pointer-events: none !important; }
+/* The layer the cards in flight are drawn in (assets/js/card_motion.mjs)
+   sets this itself. It is here for a recording, which keeps the layer as
+   an empty box with its class only: without the rule the box would sit
+   under the table on playback. */
+.card-motion-layer { position: fixed; inset: 0; z-index: 40; pointer-events: none; overflow: hidden; }
 /* The hand's figures keep their width as they change. A total counting up
    is drawn over its cell, whose own text stays the total. */
 .game-live .score-history td { font-variant-numeric: tabular-nums; }

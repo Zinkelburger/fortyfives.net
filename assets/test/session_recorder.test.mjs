@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import {createSessionRecorder} from "../js/session_recorder.mjs"
+import {readFileSync} from "node:fs"
+import {createSessionRecorder, UNRECORDED} from "../js/session_recorder.mjs"
 
 function setup(t, enabled = true) {
   const document = new EventTarget()
@@ -209,4 +210,19 @@ test("a failed load leaves the table unrecorded and retries on reconnect", async
   assert.equal(loads(), 2)
   assert.equal(starts.length, 1)
   hook.destroyed()
+})
+
+// The glide and fade copies are named by the modules that make them: a
+// renamed layer would be back in every recording without this failing.
+test("the copies made for glides and fades are left out of the recording", t => {
+  const {hook, starts} = setup(t)
+  hook.mounted()
+  assert.equal(starts[0].options.blockSelector, UNRECORDED)
+  const classes = UNRECORDED.split(",").map(selector => selector.trim().replace(/^\./, ""))
+  assert.deepEqual(classes, ["card-motion-layer", "phase-ghosts"])
+  const source = file => readFileSync(new URL(`../js/${file}`, import.meta.url), "utf8")
+  assert.match(source("card_motion.mjs"), /className = 'card-motion-layer'/)
+  assert.match(source("phase_motion.mjs"), /className = 'phase-ghosts'/)
+  const css = readFileSync(new URL("../css/app.css", import.meta.url), "utf8")
+  for (const name of classes) assert.match(css, new RegExp(`\\.${name} \\{ position: fixed;`))
 })

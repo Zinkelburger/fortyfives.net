@@ -11,6 +11,8 @@ import {describeClick} from "./click_label.mjs"
 // `loadRecord(el)` gives rrweb's `record`, or a promise of it: app.js loads
 // rrweb as its own script the first time a table records, so no other page
 // downloads it.
+export const UNRECORDED = ".card-motion-layer, .phase-ghosts"
+
 export function createSessionRecorder(loadRecord) {
   // rrweb records one page at a time. After Next game the new table's hook
   // can mount before the old one is destroyed: the old recording ends when
@@ -69,6 +71,12 @@ export function createSessionRecorder(loadRecord) {
         },
         maskAllInputs: true,
         slimDOMOptions: "all",
+        // The copies made for a card's glide and a phase's fade
+        // (card_motion.mjs, phase_motion.mjs) are a third of everything a
+        // table adds to its page, and a recording does not carry their
+        // motion: on playback they only sat still. Left out, the table
+        // under them plays back as it was.
+        blockSelector: UNRECORDED,
         sampling: {mousemove: 50, mouseInteraction: true, scroll: 150, input: "last"},
       })
       this.onClick = (event) => this.logClick(event)

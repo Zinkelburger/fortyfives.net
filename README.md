@@ -148,6 +148,9 @@ is documented in [docs/deploy.md](docs/deploy.md).
 
 How many players the production box carries, the caps that follow from it
 and the load test behind them are in [docs/capacity.md](docs/capacity.md).
+What one seated player costs the server (the table's redraw, a session
+recording, the VM's idle spinning) and the benchmark for it are in
+[docs/table-redraw.md](docs/table-redraw.md).
 
 For local app-only access, `docker-compose.yml` binds the Phoenix port to
 `127.0.0.1`; place a TLS reverse proxy in front before exposing it publicly.

@@ -204,9 +204,31 @@ defmodule Website45sV3Web.GameLive do
       idle_paused: game_state[:idle_paused] == true,
       pause_ms_left: pause_ms_left(game_state)
     )
+    |> assign_table()
     |> forget_stale_bid()
     |> end_tutorial()
     |> sync_coach()
+  end
+
+  # What the top of the table shows, worked out from the game's view and
+  # whether a bot has the seat. These are kept on the socket, not worked
+  # out in `render/1`: an assign made there is new to every render, so
+  # whatever reads it (the top bar's score, the turn line) was sent to the
+  # browser again with every update, changed or not
+  # (docs/table-redraw.md).
+  defp assign_table(socket) do
+    assigns = socket.assigns
+    state = assigns.game_state
+    teams = team_summary(assigns)
+
+    assign(socket,
+      teams: teams,
+      score: header_score(%{game_state: state, teams: teams}),
+      in_hand: state.phase in [:bidding, :discard, :playing],
+      turn_message: turn_message(assigns),
+      your_turn: your_turn?(assigns),
+      turn_ms_total: turn_ms_total(state)
+    )
   end
 
   # Whether this view was at the table when the scores came up. A win is
@@ -477,11 +499,11 @@ defmodule Website45sV3Web.GameLive do
   # without this player, that has given their seat to a bot.
   def handle_info(:auto_playing, socket) do
     playing = socket.assigns.game_state.phase != :final_scoring
-    {:noreply, socket |> assign(:auto_playing, playing) |> sync_coach()}
+    {:noreply, socket |> assign(:auto_playing, playing) |> assign_table() |> sync_coach()}
   end
 
   def handle_info(:auto_play_disabled, socket),
-    do: {:noreply, socket |> assign(:auto_playing, false) |> sync_coach()}
+    do: {:noreply, socket |> assign(:auto_playing, false) |> assign_table() |> sync_coach()}
 
   # The player has sat on this move long enough (see "Steps").
   def handle_info({:coach, act}, %{assigns: %{act: act}} = socket) do
@@ -974,12 +996,7 @@ defmodule Website45sV3Web.GameLive do
 
   @impl true
   def render(assigns) do
-    assigns =
-      assigns
-      |> assign(:teams, team_summary(assigns))
-      |> then(&assign(&1, :score, header_score(&1)))
-      |> assign(:in_hand, assigns.game_state.phase in [:bidding, :discard, :playing])
-      |> assign(:review, review_kind(assigns))
+    assigns = assign(assigns, :review, review_kind(assigns))
 
     ~H"""
     <div
@@ -1047,14 +1064,14 @@ defmodule Website45sV3Web.GameLive do
         {render_facts(assigns)}
         <div
           id="turn-line"
-          class={["turn-line", turn_message(assigns) == "" && "turn-line-empty"]}
+          class={["turn-line", @turn_message == "" && "turn-line-empty"]}
           phx-hook="TurnAttention"
-          data-your-turn={to_string(your_turn?(assigns))}
+          data-your-turn={to_string(@your_turn)}
         >
           <%!-- As wide as the held clock pill, so the words stay centred. --%>
           <span class="turn-clock-mirror" aria-hidden="true"></span>
-          <p class="turn-text" aria-live="polite" title={turn_message(assigns)}>
-            <.turn_words message={turn_message(assigns)} />
+          <p class="turn-text" aria-live="polite" title={@turn_message}>
+            <.turn_words message={@turn_message} />
           </p>
           <span
             :if={@pause_ms_left}
@@ -1078,7 +1095,7 @@ defmodule Website45sV3Web.GameLive do
             class="turn-edge"
             phx-hook="TurnClock"
             data-ms-left={@turn_ms_left}
-            data-ms-total={turn_ms_total(@game_state)}
+            data-ms-total={@turn_ms_total}
             aria-hidden="true"
           ></span>
         </div>

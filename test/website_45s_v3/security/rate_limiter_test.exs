@@ -224,6 +224,15 @@ defmodule Website45sV3.Security.RateLimiterTest do
       assert :ok = RateLimiter.check_email_change("203.0.113.3", 8, "c@example.com")
     end
 
+    test "username lookups are capped per network" do
+      put_limits(username_lookups: [window_ms: 60_000, max_network: 2])
+
+      assert :ok = RateLimiter.check_username_lookup("203.0.113.20")
+      assert :ok = RateLimiter.check_username_lookup("203.0.113.20")
+      assert {:error, :rate_limited} = RateLimiter.check_username_lookup("203.0.113.20")
+      assert :ok = RateLimiter.check_username_lookup("203.0.113.21")
+    end
+
     test "username changes are capped per account" do
       put_limits(username: [window_ms: 60_000, max_account: 1])
 

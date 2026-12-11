@@ -177,7 +177,16 @@ defmodule Website45sV3Web.SiteTrackingTest do
   end
 
   test "paths are stored as route patterns, without ids or tokens", %{conn: conn} do
-    {:ok, _view, _html} = live(conn, ~p"/users/confirm/secret-token")
+    # A link that can still confirm: any other is redirected before the page
+    # (and so its view) exists.
+    user = Website45sV3.AccountsFixtures.user_fixture()
+
+    token =
+      Website45sV3.AccountsFixtures.extract_user_token(fn url ->
+        Website45sV3.Accounts.deliver_user_confirmation_instructions(user, url)
+      end)
+
+    {:ok, _view, _html} = live(conn, ~p"/users/confirm/#{token}")
 
     assert [%SiteEvent{path: "/users/confirm/:token"}] = events()
   end

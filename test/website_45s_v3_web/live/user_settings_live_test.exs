@@ -26,6 +26,46 @@ defmodule Website45sV3Web.UserSettingsLiveTest do
     end
   end
 
+  describe "unconfirmed email" do
+    setup do
+      RateLimiter.reset()
+      :ok
+    end
+
+    test "shows the address and sends the link again", %{conn: conn} do
+      user = user_fixture()
+      {:ok, lv, html} = conn |> log_in_user(user) |> live(~p"/users/settings")
+
+      assert html =~ "#{user.email} is not confirmed."
+
+      html = lv |> element("#resend-confirmation") |> render_click()
+
+      assert html =~ "Link sent to #{user.email}."
+      refute has_element?(lv, "#resend-confirmation")
+      assert Website45sV3.Repo.get_by(Accounts.UserToken, user_id: user.id, context: "confirm")
+    end
+
+    test "is not shown to a confirmed account", %{conn: conn} do
+      {:ok, lv, _html} =
+        conn |> log_in_user(confirmed_user_fixture()) |> live(~p"/users/settings")
+
+      refute has_element?(lv, "#unconfirmed-email")
+    end
+
+    test "sends no more than the address's hourly allowance", %{conn: conn} do
+      previous = Application.get_env(:website_45s_v3, :security_rate_limits)
+      Application.put_env(:website_45s_v3, :security_rate_limits, email: [max_address: 1])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, previous) end)
+
+      user = user_fixture()
+      :ok = RateLimiter.check_email_send("203.0.113.30", user.email)
+      {:ok, lv, _html} = conn |> log_in_user(user) |> live(~p"/users/settings")
+
+      assert lv |> element("#resend-confirmation") |> render_click() =~ "Too many requests"
+      refute Website45sV3.Repo.get_by(Accounts.UserToken, user_id: user.id, context: "confirm")
+    end
+  end
+
   describe "update username form" do
     setup %{conn: conn} do
       RateLimiter.reset()

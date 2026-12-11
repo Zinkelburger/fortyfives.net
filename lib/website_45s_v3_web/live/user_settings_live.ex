@@ -1,7 +1,8 @@
 defmodule Website45sV3Web.UserSettingsLive do
   use Website45sV3Web, :live_view
 
-  import Website45sV3Web.AuthLiveHelpers, only: [client_ip: 1, password_field: 1]
+  import Website45sV3Web.AuthLiveHelpers,
+    only: [client_ip: 1, flag_taken_username: 2, password_field: 1]
 
   require Logger
 
@@ -32,6 +33,7 @@ defmodule Website45sV3Web.UserSettingsLive do
             type="text"
             label="Username"
             required
+            phx-debounce="400"
             background_color="071f31"
           />
           <:actions>
@@ -48,6 +50,26 @@ defmodule Website45sV3Web.UserSettingsLive do
       <div style="border-bottom; 0px;">
         <p style="color: #d2e8f9">
           Change your email
+        </p>
+        <p
+          :if={is_nil(@current_user.confirmed_at)}
+          id="unconfirmed-email"
+          style="color: #a9c4dc; font-size: 0.95rem;"
+        >
+          <%= if @confirmation_sent do %>
+            Link sent to {@current_email}.
+          <% else %>
+            {@current_email} is not confirmed.
+            <button
+              type="button"
+              id="resend-confirmation"
+              phx-click="resend_confirmation"
+              phx-disable-with="Sending..."
+              style="color: #d2e8f9; text-decoration: underline; background: none; border: 0; padding: 0; font: inherit; cursor: pointer;"
+            >
+              Send the link again
+            </button>
+          <% end %>
         </p>
         <.simple_form
           for={@email_form}
@@ -229,25 +251,23 @@ defmodule Website45sV3Web.UserSettingsLive do
       |> assign(:has_password, not Accounts.google_account?(user))
       |> assign(:delete_form, to_form(%{"confirmation" => ""}, as: :delete))
       |> assign(:delete_error, nil)
+      |> assign(:confirmation_sent, false)
 
     {:ok, socket}
   end
 
   def handle_event("validate_username", %{"user" => user_params}, socket) do
-    username_form =
-      socket.assigns.current_user
-      |> Accounts.change_user_username(user_params)
-      |> Map.put(:action, :validate)
-      |> to_form()
+    {socket, changeset} = username_changeset(socket, user_params)
 
-    {:noreply, assign(socket, username_form: username_form)}
+    {:noreply, assign(socket, username_form: to_form(Map.put(changeset, :action, :validate)))}
   end
 
   def handle_event("update_username", %{"user" => user_params}, socket) do
     user = socket.assigns.current_user
-    changeset = Accounts.change_user_username(user, user_params)
+    {socket, changeset} = username_changeset(socket, user_params)
 
-    # Local checks first, so a typo does not spend the daily budget.
+    # Local checks first, so a typo or a taken name does not spend the daily
+    # budget.
     with true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
          :ok <- RateLimiter.check_username_change(user.id),
          {:ok, user} <- Accounts.update_user_username(user, user_params) do
@@ -316,6 +336,33 @@ defmodule Website45sV3Web.UserSettingsLive do
     end
   end
 
+  # The address is on the page beside the button and again in the answer:
+  # an unconfirmed account's commonest fault is a mistyped address, and this
+  # is where its owner can see it.
+  def handle_event("resend_confirmation", _params, socket) do
+    user = socket.assigns.current_user
+
+    with :ok <- RateLimiter.check_email_send(socket.assigns.client_ip, user.email),
+         {:ok, _email} <-
+           Accounts.deliver_user_confirmation_instructions(user, &url(~p"/users/confirm/#{&1}")) do
+      {:noreply, assign(socket, :confirmation_sent, true)}
+    else
+      # Confirmed in another tab since this page loaded.
+      {:error, :already_confirmed} ->
+        {:noreply, push_navigate(socket, to: ~p"/users/settings")}
+
+      {:error, :rate_limited} ->
+        {:noreply,
+         put_flash(socket, :error, "Too many requests. Please wait a while and try again.")}
+
+      {:error, reason} ->
+        Logger.error("Could not send confirmation email to user #{user.id}: #{inspect(reason)}")
+
+        {:noreply,
+         put_flash(socket, :error, "We could not send the link. Please try again later.")}
+    end
+  end
+
   def handle_event("delete_account", params, socket) do
     user = socket.assigns.current_user
     confirmation = get_in(params, ["delete", "confirmation"])
@@ -374,5 +421,12 @@ defmodule Website45sV3Web.UserSettingsLive do
       {:error, changeset} ->
         {:noreply, assign(socket, password_form: to_form(changeset))}
     end
+  end
+
+  defp username_changeset(socket, user_params) do
+    flag_taken_username(
+      socket,
+      Accounts.change_user_username(socket.assigns.current_user, user_params)
+    )
   end
 end

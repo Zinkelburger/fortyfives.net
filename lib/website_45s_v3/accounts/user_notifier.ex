@@ -64,13 +64,23 @@ defmodule Website45sV3.Accounts.UserNotifier do
   defp greeting(email), do: "<p>Hi #{Plug.HTML.html_escape(email)},</p>"
 
   @doc """
-  Deliver instructions to confirm account.
+  Deliver the email sent at sign-up: the link that confirms the address, and
+  a link to the lobby. The account can play before it is confirmed, so the
+  email must not say otherwise. What confirming does is prove the address is
+  right, which a password reset and Google sign-in with it both depend on
+  (see `Accounts.get_or_create_google_user/1`).
   """
   def deliver_confirmation_instructions(user, url) do
+    play_url = Website45sV3Web.Endpoint.url() <> "/play"
+
     text = """
     Hi #{user.email},
 
-    You can confirm your account by visiting the URL below:
+    Welcome to FortyFives! Your account is ready. Play 45s here:
+
+    #{play_url}
+
+    Confirm your email address so a password reset can reach you. It also lets you sign in with Google using this address:
 
     #{url}
 
@@ -79,11 +89,14 @@ defmodule Website45sV3.Accounts.UserNotifier do
 
     html =
       greeting(user.email) <>
-        "<p>Welcome to FortyFives! Confirm your account to start playing 45s.</p>" <>
-        button("Confirm my account", url) <>
+        "<p>Welcome to FortyFives! Your account is ready: " <>
+        ~s(<a href="#{play_url}" style="color:#{@brand_red};font-weight:bold;">play 45s</a>.</p>) <>
+        "<p>Confirm your email address so a password reset can reach you. " <>
+        "It also lets you sign in with Google using this address.</p>" <>
+        button("Confirm my email", url) <>
         "<p style=\"color:#6b7280;font-size:13px;\">If you didn't create an account with us, please ignore this email.</p>"
 
-    deliver(user.email, "Confirmation instructions", text, html)
+    deliver(user.email, "Confirm your FortyFives email", text, html)
   end
 
   @doc """

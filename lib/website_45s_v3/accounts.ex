@@ -112,7 +112,10 @@ defmodule Website45sV3.Accounts do
   this changeset runs on every keystroke of the registration form, unprotected
   by Turnstile or a rate limit, and an unthrottled "has already been taken"
   would let anyone enumerate accounts. Uniqueness is reported on submit by
-  `register_user/1`.
+  `register_user/1`. The forms tell the typist a *username* is taken on
+  their own, through `username_taken?/2` behind a budget (see
+  `Website45sV3Web.AuthLiveHelpers.flag_taken_username/2`); an email is
+  only ever checked on submit.
 
   ## Examples
 
@@ -131,11 +134,22 @@ defmodule Website45sV3.Accounts do
   ## Settings
 
   @doc """
-  Returns a changeset for the username form. Uniqueness is only checked on
-  submit, for the same reason as `change_user_registration/2`.
+  Returns a changeset for the username form. Uniqueness is not checked here,
+  for the same reason as `change_user_registration/2`.
   """
   def change_user_username(user, attrs \\ %{}) do
     User.username_changeset(user, attrs, validate_username: false)
+  end
+
+  @doc """
+  True when an account other than `user` has `username`. The column compares
+  without case, so "debbie" finds "Debbie". Names are shown at every table,
+  so the answer is not a secret, but callers still budget it.
+  """
+  def username_taken?(username, %User{id: id}) when is_binary(username) do
+    query = from u in User, where: u.username == ^username
+    query = if id, do: from(u in query, where: u.id != ^id), else: query
+    Repo.exists?(query)
   end
 
   @doc """
@@ -246,9 +260,14 @@ defmodule Website45sV3.Accounts do
       |> User.email_changeset(%{email: email})
       |> User.confirm_changeset()
 
+    # The confirmation tokens go too: they were sent to the address the
+    # account is leaving, and nothing should keep it on file.
     Ecto.Multi.new()
     |> Ecto.Multi.update(:user, changeset)
-    |> Ecto.Multi.delete_all(:tokens, UserToken.user_and_contexts_query(user, [context]))
+    |> Ecto.Multi.delete_all(
+      :tokens,
+      UserToken.user_and_contexts_query(user, [context, "confirm"])
+    )
   end
 
   @doc ~S"""
@@ -551,24 +570,54 @@ defmodule Website45sV3.Accounts do
   @doc """
   Confirms a user by the given token.
 
-  If the token matches, the user account is marked as confirmed
-  and the token is deleted.
+  If the token matches, the user account is marked as confirmed. The token
+  is kept: people open the link in their confirmation email again, some as
+  their way back to the site, and `confirmation_link/1` has to go on
+  recognising it. Confirming an account that is already confirmed changes
+  nothing and returns it.
   """
   def confirm_user(token) do
     with {:ok, query} <- UserToken.verify_email_token_query(token, "confirm"),
-         %User{} = user <- Repo.one(query),
-         {:ok, %{user: user}} <- Repo.transaction(confirm_user_multi(user)) do
-      log_change({:ok, user}, "Email confirmed")
+         %User{} = user <- Repo.one(query) do
+      confirm_once(user)
     else
       _ -> :error
     end
   end
 
-  defp confirm_user_multi(user) do
-    Ecto.Multi.new()
-    |> Ecto.Multi.update(:user, User.confirm_changeset(user))
-    |> Ecto.Multi.delete_all(:tokens, UserToken.user_and_contexts_query(user, ["confirm"]))
+  defp confirm_once(%User{confirmed_at: nil} = user) do
+    case Repo.update(User.confirm_changeset(user)) do
+      {:ok, user} -> log_change({:ok, user}, "Email confirmed")
+      {:error, _changeset} -> :error
+    end
   end
+
+  defp confirm_once(%User{} = user), do: {:ok, user}
+
+  @doc """
+  What the link in a confirmation email is good for, without using it:
+
+    * `:pending` - it can confirm its account
+    * `:confirmed` - its account is confirmed already (by this link or any
+      other way), however old the link is
+    * `:unknown` - anything else: never issued, expired on an account that
+      is still unconfirmed, or sent to an address the account has left
+  """
+  def confirmation_link(token) when is_binary(token) do
+    with {:ok, query} <- UserToken.confirm_link_query(token),
+         {confirmed_at, usable?} <- Repo.one(query) do
+      cond do
+        confirmed_at -> :confirmed
+        # SQLite answers the comparison with 1 or 0.
+        usable? in [true, 1] -> :pending
+        true -> :unknown
+      end
+    else
+      _ -> :unknown
+    end
+  end
+
+  def confirmation_link(_token), do: :unknown
 
   ## Reset password
 

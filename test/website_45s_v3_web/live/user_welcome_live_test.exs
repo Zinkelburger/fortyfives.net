@@ -82,6 +82,32 @@ defmodule Website45sV3Web.UserWelcomeLiveTest do
       refute Accounts.get_user!(user.id).username_pending
     end
 
+    test "says a name is taken while it is typed", %{conn: conn} do
+      other = user_fixture()
+      {:ok, lv, _html} = live(conn, ~p"/users/welcome")
+
+      assert lv
+             |> form("#welcome_form", %{"user" => %{"username" => other.username}})
+             |> render_change() =~ "has already been taken"
+    end
+
+    test "a taken name does not spend the rename budget", %{conn: conn, user: user} do
+      previous = Application.get_env(:website_45s_v3, :security_rate_limits)
+      Application.put_env(:website_45s_v3, :security_rate_limits, username: [max_account: 1])
+      on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, previous) end)
+
+      other = user_fixture()
+      {:ok, lv, _html} = live(conn, ~p"/users/welcome")
+      submit = fn name -> form(lv, "#welcome_form", %{"user" => %{"username" => name}}) end
+
+      assert render_submit(submit.(other.username)) =~ "has already been taken"
+      assert render_submit(submit.(other.username)) =~ "has already been taken"
+
+      new_name = unique_username()
+      render_submit(submit.(new_name))
+      assert Accounts.get_user!(user.id).username == new_name
+    end
+
     test "refuses a name that is taken or banned", %{conn: conn, user: user} do
       other = user_fixture()
       {:ok, lv, _html} = live(conn, ~p"/users/welcome")

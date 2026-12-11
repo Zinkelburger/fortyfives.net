@@ -61,6 +61,60 @@ defmodule Website45sV3Web.AuthLiveHelpers do
   end
 
   @doc """
+  Adds "has already been taken" to a username form's changeset when another
+  account has the name, so the typist learns it before submitting (a submit
+  refused for a taken name spends the registration or rename budget).
+
+  The name is looked up only when it has changed and passes every local
+  check. The last answer is kept on the socket (`:username_lookup`), because
+  the form validates on every keystroke in any field; each new name costs
+  one of the network's lookups (`RateLimiter.check_username_lookup/1`), and
+  with none left the changeset comes back as it was. The socket needs
+  `:client_ip`.
+  """
+  def flag_taken_username(socket, %Ecto.Changeset{} = changeset) do
+    name = changeset.changes[:username]
+
+    if is_binary(name) and not Keyword.has_key?(changeset.errors, :username) do
+      {socket, taken?} = username_taken?(socket, name, changeset.data)
+      {socket, taken_error(changeset, taken?)}
+    else
+      {socket, changeset}
+    end
+  end
+
+  # The remembered answer for this name, or a fresh one if the budget allows;
+  # with no budget the name counts as free until submit says otherwise.
+  defp username_taken?(socket, name, user) do
+    key = String.downcase(name)
+
+    with :miss <- remembered_lookup(socket, key),
+         :ok <- RateLimiter.check_username_lookup(socket.assigns.client_ip) do
+      taken? = Website45sV3.Accounts.username_taken?(name, user)
+      {assign(socket, :username_lookup, {key, taken?}), taken?}
+    else
+      {:hit, taken?} -> {socket, taken?}
+      {:error, :rate_limited} -> {socket, false}
+    end
+  end
+
+  defp remembered_lookup(socket, key) do
+    case socket.assigns[:username_lookup] do
+      {^key, taken?} -> {:hit, taken?}
+      _other -> :miss
+    end
+  end
+
+  defp taken_error(changeset, false), do: changeset
+
+  defp taken_error(changeset, true) do
+    Ecto.Changeset.add_error(changeset, :username, "has already been taken",
+      validation: :unsafe_unique,
+      fields: [:username]
+    )
+  end
+
+  @doc """
   A password field with a show/hide toggle.
 
   The input (and its toggle) sit in a `phx-update="ignore"` container: the

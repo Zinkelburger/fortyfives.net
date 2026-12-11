@@ -41,6 +41,9 @@ defmodule Website45sV3.Security.RateLimiter do
   @default_email [window_ms: 60 * 60 * 1000, max_ip: 20, max_address: 5, max_account: 5]
   @default_bots [window_ms: 10 * 60 * 1000, max_ip: 30]
   @default_username [window_ms: 24 * 60 * 60 * 1000, max_account: 5]
+  # "Is this name taken?" answers a network gets while typing a username
+  # (`check_username_lookup/1`). Picking a name takes a handful.
+  @default_username_lookups [window_ms: 60 * 60 * 1000, max_network: 100]
   @default_seats [window_ms: 10 * 60 * 1000, max_player: 100]
   # Wrong private-table codes a network may try (`check_table_code_miss/2`):
   # each different code counts once, so a typo retyped costs nothing.
@@ -67,6 +70,7 @@ defmodule Website45sV3.Security.RateLimiter do
     email: @default_email,
     bots: @default_bots,
     username: @default_username,
+    username_lookups: @default_username_lookups,
     seats: @default_seats,
     table_codes: @default_table_codes,
     signals: @default_signals,
@@ -193,6 +197,22 @@ defmodule Website45sV3.Security.RateLimiter do
   def check_username_change(user_id) do
     config = limits(:username)
     hit([{{:username_account, account_key(user_id)}, config[:max_account]}], config[:window_ms])
+  end
+
+  @doc """
+  Records one "is this name taken?" lookup made for a username form as it is
+  typed, and refuses once the network's budget is spent. A refusal is not
+  shown to anyone: the form just stops answering early and the name is
+  checked on submit, as it always is. The budget keeps the answer from being
+  a free way to test names in bulk.
+  """
+  def check_username_lookup(remote_ip) do
+    config = limits(:username_lookups)
+
+    hit(
+      [{{:username_lookup, network_key(remote_ip)}, config[:max_network]}],
+      config[:window_ms]
+    )
   end
 
   ## Queues

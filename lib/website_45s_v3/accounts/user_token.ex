@@ -130,6 +130,33 @@ defmodule Website45sV3.Accounts.UserToken do
     end
   end
 
+  @doc """
+  Query for what a confirmation link's token says, whatever its age: one
+  `{confirmed_at, usable?}` row for the account it was sent to, where
+  `usable?` means the token can still confirm (inside its validity, and the
+  account's email is still the one it was sent to). No row for a token that
+  was never issued or has been purged.
+  """
+  def confirm_link_query(token) do
+    case Base.url_decode64(token, padding: false) do
+      {:ok, decoded_token} ->
+        hashed_token = :crypto.hash(@hash_algorithm, decoded_token)
+
+        query =
+          from token in token_and_context_query(hashed_token, "confirm"),
+            join: user in assoc(token, :user),
+            select:
+              {user.confirmed_at,
+               token.inserted_at > ago(@confirm_validity_in_days, "day") and
+                 token.sent_to == user.email}
+
+        {:ok, query}
+
+      :error ->
+        :error
+    end
+  end
+
   defp days_for_context("confirm"), do: @confirm_validity_in_days
   defp days_for_context("reset_password"), do: @reset_password_validity_in_days
 
@@ -167,12 +194,20 @@ defmodule Website45sV3.Accounts.UserToken do
   Query for every token that has outlived the validity of its context. Rows
   matched here can never verify again, so deleting them changes nothing except
   table size.
+
+  A confirmed account's confirmation tokens are the exception: they are kept,
+  so the link in its confirmation email goes on being recognised as already
+  used (see `confirm_link_query/1`) instead of turning into an error.
   """
   def expired_query do
+    unconfirmed =
+      from u in Website45sV3.Accounts.User, where: is_nil(u.confirmed_at), select: u.id
+
     from t in UserToken,
       where:
         (t.context == "session" and t.inserted_at < ago(@session_validity_in_days, "day")) or
-          (t.context == "confirm" and t.inserted_at < ago(@confirm_validity_in_days, "day")) or
+          (t.context == "confirm" and t.inserted_at < ago(@confirm_validity_in_days, "day") and
+             t.user_id in subquery(unconfirmed)) or
           (t.context == "reset_password" and
              t.inserted_at < ago(@reset_password_validity_in_days, "day")) or
           (like(t.context, "change:%") and

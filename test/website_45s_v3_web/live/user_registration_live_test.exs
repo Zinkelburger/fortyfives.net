@@ -4,7 +4,20 @@ defmodule Website45sV3Web.UserRegistrationLiveTest do
   import Phoenix.LiveViewTest
   import Website45sV3.AccountsFixtures
 
+  alias Website45sV3.Analytics.SiteEvent
+  alias Website45sV3.Repo
   alias Website45sV3.Security.RateLimiter
+
+  defp put_limits(limits) do
+    previous = Application.get_env(:website_45s_v3, :security_rate_limits)
+    Application.put_env(:website_45s_v3, :security_rate_limits, limits)
+    on_exit(fn -> Application.put_env(:website_45s_v3, :security_rate_limits, previous) end)
+  end
+
+  defp signup_errors do
+    import Ecto.Query
+    Repo.all(from e in SiteEvent, where: e.name == "signup_error", order_by: e.id, select: e.data)
+  end
 
   # Every submit that reaches the database is charged to loopback's budget.
   setup do
@@ -141,10 +154,9 @@ defmodule Website45sV3Web.UserRegistrationLiveTest do
       assert result =~ "has already been taken"
     end
 
-    test "live validation does not reveal whether an email or username is taken",
-         %{conn: conn} do
-      # The validate event is unthrottled; reporting uniqueness there would be
-      # an account-enumeration oracle. Format checks still run live.
+    test "live validation never reveals whether an email is taken", %{conn: conn} do
+      # The validate event is unthrottled; reporting an email's uniqueness
+      # there would be an account-enumeration oracle. Format checks still run.
       user = user_fixture()
       {:ok, lv, _html} = live(conn, ~p"/users/register")
 
@@ -152,11 +164,88 @@ defmodule Website45sV3Web.UserRegistrationLiveTest do
         lv
         |> element("#registration_form")
         |> render_change(
-          user: %{"username" => user.username, "email" => user.email, "password" => "short"}
+          user: %{"username" => unique_username(), "email" => user.email, "password" => "short"}
         )
 
       refute result =~ "has already been taken"
       assert result =~ "should be at least 8 character"
+    end
+
+    test "live validation says a username is taken, whatever its case", %{conn: conn} do
+      user = user_fixture()
+      {:ok, lv, _html} = live(conn, ~p"/users/register")
+      change = fn name -> lv |> element("#registration_form") |> render_change(user: name) end
+
+      assert change.(%{"username" => String.upcase(user.username)}) =~ "has already been taken"
+      refute change.(%{"username" => unique_username()}) =~ "has already been taken"
+    end
+
+    test "typing in the other fields does not look the same name up again", %{conn: conn} do
+      put_limits(username_lookups: [max_network: 1])
+      user = user_fixture()
+      {:ok, lv, _html} = live(conn, ~p"/users/register")
+      change = fn attrs -> lv |> element("#registration_form") |> render_change(user: attrs) end
+
+      assert change.(%{"username" => user.username}) =~ "has already been taken"
+
+      assert change.(%{"username" => user.username, "email" => "a@b.c"}) =~
+               "has already been taken"
+
+      # The budget is spent: a second name gets no answer while typing.
+      other = user_fixture()
+      refute change.(%{"username" => other.username}) =~ "has already been taken"
+    end
+
+    test "a taken username on submit does not spend the registration budget", %{conn: conn} do
+      put_limits(registration: [max_ip: 1])
+      user = user_fixture()
+      {:ok, lv, _html} = live(conn, ~p"/users/register")
+
+      submit = fn name ->
+        lv
+        |> form("#registration_form",
+          user: %{
+            "username" => name,
+            "email" => unique_user_email(),
+            "password" => "valid_password"
+          }
+        )
+        |> render_submit()
+      end
+
+      assert submit.(user.username) =~ "has already been taken"
+      assert submit.(user.username) =~ "has already been taken"
+      refute submit.(unique_username()) =~ "Too many accounts"
+    end
+
+    test "records what the form refused, once each, without what was typed", %{conn: conn} do
+      user = user_fixture()
+      {:ok, lv, _html} = live(conn, ~p"/users/register")
+      change = fn attrs -> lv |> element("#registration_form") |> render_change(user: attrs) end
+
+      # Errors that come and go while typing are not recorded.
+      change.(%{"username" => "ab", "email" => "nope", "password" => "short"})
+      assert signup_errors() == []
+
+      change.(%{"username" => user.username})
+      change.(%{"username" => user.username, "password" => "short"})
+
+      lv
+      |> form("#registration_form",
+        user: %{
+          "username" => unique_username(),
+          "email" => unique_user_email(),
+          "password" => "short"
+        }
+      )
+      |> render_submit()
+
+      assert [
+               %{"field" => "username", "error" => "has already been taken", "at" => "typing"},
+               %{"field" => "password", "error" => "should be at least 8" <> _, "at" => "submit"}
+             ] = signup_errors()
+
+      refute inspect(signup_errors()) =~ user.username
     end
 
     test "still signs the user in when the confirmation email cannot be sent",

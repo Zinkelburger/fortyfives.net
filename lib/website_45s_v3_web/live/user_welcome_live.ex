@@ -8,6 +8,8 @@ defmodule Website45sV3Web.UserWelcomeLive do
   """
   use Website45sV3Web, :live_view
 
+  import Website45sV3Web.AuthLiveHelpers, only: [client_ip: 1, flag_taken_username: 2]
+
   alias Website45sV3.Accounts
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3Web.UserAuth
@@ -59,6 +61,7 @@ defmodule Website45sV3Web.UserWelcomeLive do
     if user.username_pending do
       {:ok,
        assign(socket,
+         client_ip: client_ip(socket),
          return_to: return_to,
          page_title: "Pick your name",
          form: to_form(Accounts.change_user_username(user, %{"username" => ""}))
@@ -69,13 +72,8 @@ defmodule Website45sV3Web.UserWelcomeLive do
   end
 
   def handle_event("validate", %{"user" => user_params}, socket) do
-    form =
-      socket.assigns.current_user
-      |> Accounts.change_user_username(user_params)
-      |> Map.put(:action, :validate)
-      |> to_form()
-
-    {:noreply, assign(socket, form: form)}
+    {socket, changeset} = username_changeset(socket, user_params)
+    {:noreply, assign(socket, form: to_form(Map.put(changeset, :action, :validate)))}
   end
 
   def handle_event("save", %{"user" => %{"username" => username}}, socket)
@@ -85,9 +83,10 @@ defmodule Website45sV3Web.UserWelcomeLive do
 
   def handle_event("save", %{"user" => user_params}, socket) do
     user = socket.assigns.current_user
-    changeset = Accounts.change_user_username(user, user_params)
+    {socket, changeset} = username_changeset(socket, user_params)
 
-    # Same order as the settings form: a typo does not spend the budget.
+    # Same order as the settings form: a typo or a taken name does not spend
+    # the budget.
     with true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
          :ok <- RateLimiter.check_username_change(user.id),
          {:ok, _user} <- Accounts.update_user_username(user, user_params) do
@@ -109,6 +108,13 @@ defmodule Website45sV3Web.UserWelcomeLive do
   def handle_event("keep", _params, socket) do
     {:ok, _user} = Accounts.keep_username(socket.assigns.current_user)
     {:noreply, redirect(socket, to: socket.assigns.return_to)}
+  end
+
+  defp username_changeset(socket, user_params) do
+    flag_taken_username(
+      socket,
+      Accounts.change_user_username(socket.assigns.current_user, user_params)
+    )
   end
 
   # Only the lobby pages send people here, so only they are accepted back.

@@ -2,7 +2,7 @@ defmodule Website45sV3Web.UserRegistrationLive do
   use Website45sV3Web, :live_view
 
   import Website45sV3Web.AuthLiveHelpers,
-    only: [client_ip: 1, password_field: 1, refuse_submit: 3]
+    only: [client_ip: 1, flag_taken_username: 2, password_field: 1, refuse_submit: 3]
 
   require Logger
 
@@ -10,6 +10,16 @@ defmodule Website45sV3Web.UserRegistrationLive do
   alias Website45sV3.Accounts.User
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Turnstile
+  alias Website45sV3Web.SiteTracking
+
+  # Username errors recorded while the form is still being typed (see
+  # `note_errors/3`): the ones a finished name can fail. "Too short" and
+  # "can't be blank" show at every pause and say nothing.
+  @typing_errors [
+    "has already been taken",
+    "Contains a banned word",
+    "May only contain letters, numbers, periods, underscores, and hyphens"
+  ]
 
   def render(assigns) do
     ~H"""
@@ -114,6 +124,7 @@ defmodule Website45sV3Web.UserRegistrationLive do
       socket
       |> assign(trigger_submit: false, check_errors: false, post_auth_token: nil)
       |> assign(:client_ip, client_ip(socket))
+      |> assign(:errors_seen, MapSet.new())
       |> assign_form(changeset)
 
     {:ok, socket, temporary_assigns: [form: nil]}
@@ -121,15 +132,17 @@ defmodule Website45sV3Web.UserRegistrationLive do
 
   def handle_event("save", %{"user" => user_params} = params, socket) do
     client_ip = socket.assigns.client_ip
+    {socket, local} = form_changeset(socket, user_params)
 
     # Turnstile gates the attempt, then a per-network budget caps how many
     # signups (and therefore confirmation emails) one source can attempt. A
     # form that fails its local checks is answered before the budget is
-    # touched, so a mistyped password costs nothing; everything that reaches
-    # the database is charged, including "email has already been taken",
-    # which would otherwise be a free account-existence oracle.
+    # touched, so a mistyped password or a taken username costs nothing;
+    # everything that reaches the database is charged, including "email has
+    # already been taken", which would otherwise be a free account-existence
+    # oracle.
     with :ok <- Turnstile.verify(params["cf-turnstile-response"], client_ip),
-         :ok <- locally_valid(user_params),
+         :ok <- locally_valid(local),
          :ok <- RateLimiter.check_registration(client_ip),
          {:ok, user} <- Accounts.register_user(user_params) do
       # The account exists either way; a mail failure must not crash the
@@ -150,6 +163,10 @@ defmodule Website45sV3Web.UserRegistrationLive do
        |> assign_form(changeset)}
     else
       {:error, reason} when reason in [:turnstile_failed, :rate_limited] ->
+        SiteTracking.track(socket, "signup_error", %{
+          data: %{error: to_string(reason), at: "submit"}
+        })
+
         {:noreply,
          refuse_submit(
            socket,
@@ -162,6 +179,7 @@ defmodule Website45sV3Web.UserRegistrationLive do
         # widget so the retry submits a fresh one.
         {:noreply,
          socket
+         |> note_errors(changeset, "submit")
          |> assign(check_errors: true)
          |> assign_form(changeset)
          |> push_event("turnstile:reset", %{})}
@@ -169,8 +187,42 @@ defmodule Website45sV3Web.UserRegistrationLive do
   end
 
   def handle_event("validate", %{"user" => user_params}, socket) do
-    changeset = Accounts.change_user_registration(%User{}, user_params)
-    {:noreply, assign_form(socket, Map.put(changeset, :action, :validate))}
+    {socket, changeset} = form_changeset(socket, user_params)
+
+    {:noreply,
+     socket
+     |> note_errors(changeset, "typing")
+     |> assign_form(Map.put(changeset, :action, :validate))}
+  end
+
+  # The form's own checks, plus whether the username is taken.
+  defp form_changeset(socket, user_params) do
+    flag_taken_username(socket, Accounts.change_user_registration(%User{}, user_params))
+  end
+
+  # Records what the form told the visitor was wrong, as `signup_error` site
+  # events: the field and the message, never what was typed. Each one is
+  # recorded once per page for `at` ("typing" or "submit"), so the events
+  # count distinct stumbles, not keystrokes.
+  defp note_errors(socket, changeset, at) do
+    seen = socket.assigns.errors_seen
+
+    new =
+      for {field, error} <- changeset.errors,
+          message = translate_error(error),
+          at == "submit" or (field == :username and message in @typing_errors),
+          key = {field, message, at},
+          not MapSet.member?(seen, key),
+          uniq: true,
+          do: key
+
+    for {field, message, ^at} <- new do
+      SiteTracking.track(socket, "signup_error", %{
+        data: %{field: to_string(field), error: message, at: at}
+      })
+    end
+
+    assign(socket, :errors_seen, Enum.into(new, seen))
   end
 
   defp deliver_confirmation(user) do
@@ -184,9 +236,7 @@ defmodule Website45sV3Web.UserRegistrationLive do
     end
   end
 
-  defp locally_valid(user_params) do
-    changeset = Accounts.change_user_registration(%User{}, user_params)
-
+  defp locally_valid(changeset) do
     if changeset.valid?,
       do: :ok,
       else: {:error, Map.put(changeset, :action, :insert)}

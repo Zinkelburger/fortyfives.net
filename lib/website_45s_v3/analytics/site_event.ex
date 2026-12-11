@@ -27,6 +27,9 @@ defmodule Website45sV3.Analytics.SiteEvent do
   `"rules_print"`, plus `"rules_replay"` (replay `stage` `"started"` or `"done"`);
   from any page `"client_error"` (see
   `Website45sV3Web.ClientEvents`).
+  On `/users/register`: `"signup_error"`, something the form told the
+  visitor was wrong (`field`, the `error` message, and `at` `"typing"` or
+  `"submit"`; never what was typed), once per page for each.
   From the browser itself (see `Website45sV3Web.PageSignals`):
   `"page_hidden"` and `"page_shown"` (the lobby or the table went to the
   background and came back), `"tap"` (a tap in the lobby), `"page_exit"`
@@ -39,7 +42,7 @@ defmodule Website45sV3.Analytics.SiteEvent do
   @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused
              partners_opened partners_changed next_game start_now link_copied
              play_along rules_read rules_jump rules_print rules_replay client_error page_leave
-             page_hidden page_shown tap page_exit no_connect)
+             page_hidden page_shown tap page_exit no_connect signup_error)
 
   schema "site_events" do
     field :visitor_id, :string

@@ -318,6 +318,12 @@ defmodule Website45sV3.AccountsTest do
       refute Repo.get_by(UserToken, user_id: user.id)
     end
 
+    test "drops the confirmation tokens sent to the old address", %{user: user, token: token} do
+      {:ok, _} = Accounts.deliver_user_confirmation_instructions(user, & &1)
+      assert Accounts.update_user_email(user, token) == :ok
+      refute Repo.get_by(UserToken, user_id: user.id)
+    end
+
     test "does not update email with invalid token", %{user: user} do
       assert Accounts.update_user_email(user, "oops") == :error
       assert Repo.get!(User, user.id).email == user.email
@@ -481,6 +487,19 @@ defmodule Website45sV3.AccountsTest do
       assert user_token.sent_to == user.email
       assert user_token.context == "confirm"
     end
+
+    test "says the account can play already and links to the lobby", %{user: user} do
+      {:ok, email} = Accounts.deliver_user_confirmation_instructions(user, &"https://x/c/#{&1}")
+
+      assert email.subject == "Confirm your FortyFives email"
+
+      for body <- [email.text_body, email.html_body] do
+        assert body =~ "Your account is ready"
+        assert body =~ Website45sV3Web.Endpoint.url() <> "/play"
+        assert body =~ "https://x/c/"
+        refute body =~ "to start playing"
+      end
+    end
   end
 
   describe "confirm_user/1" do
@@ -500,7 +519,16 @@ defmodule Website45sV3.AccountsTest do
       assert confirmed_user.confirmed_at
       assert confirmed_user.confirmed_at != user.confirmed_at
       assert Repo.get!(User, user.id).confirmed_at
-      refute Repo.get_by(UserToken, user_id: user.id)
+    end
+
+    test "keeps the token, and confirming again changes nothing", %{user: user, token: token} do
+      assert {:ok, first} = Accounts.confirm_user(token)
+      assert Repo.get_by(UserToken, user_id: user.id, context: "confirm")
+
+      Repo.update_all(User, set: [confirmed_at: ~N[2021-01-01 00:00:00]])
+      assert {:ok, again} = Accounts.confirm_user(token)
+      assert again.id == first.id
+      assert Repo.get!(User, user.id).confirmed_at == ~N[2021-01-01 00:00:00]
     end
 
     test "does not confirm with invalid token", %{user: user} do
@@ -514,6 +542,63 @@ defmodule Website45sV3.AccountsTest do
       assert Accounts.confirm_user(token) == :error
       refute Repo.get!(User, user.id).confirmed_at
       assert Repo.get_by(UserToken, user_id: user.id)
+    end
+  end
+
+  describe "confirmation_link/1" do
+    setup do
+      user = user_fixture()
+
+      token =
+        extract_user_token(fn url ->
+          Accounts.deliver_user_confirmation_instructions(user, url)
+        end)
+
+      %{user: user, token: token}
+    end
+
+    test "a fresh link is pending, and looking does not use it", %{user: user, token: token} do
+      assert Accounts.confirmation_link(token) == :pending
+      assert Accounts.confirmation_link(token) == :pending
+      refute Repo.get!(User, user.id).confirmed_at
+    end
+
+    test "a used link is confirmed, at any age and after the purge", %{token: token} do
+      {:ok, _user} = Accounts.confirm_user(token)
+      assert Accounts.confirmation_link(token) == :confirmed
+
+      Repo.update_all(UserToken, set: [inserted_at: ~N[2020-01-01 00:00:00]])
+      assert Accounts.purge_expired_tokens() == 0
+      assert Accounts.confirmation_link(token) == :confirmed
+    end
+
+    test "an expired link on an unconfirmed account is unknown", %{token: token} do
+      Repo.update_all(UserToken, set: [inserted_at: ~N[2020-01-01 00:00:00]])
+      assert Accounts.confirmation_link(token) == :unknown
+    end
+
+    test "a link sent to an address the account has left is unknown", %{user: user, token: token} do
+      Repo.update_all(User, set: [email: "moved-#{user.id}@example.com"])
+      assert Accounts.confirmation_link(token) == :unknown
+    end
+
+    test "anything else is unknown" do
+      assert Accounts.confirmation_link("oops") == :unknown
+      assert Accounts.confirmation_link("not base64 !") == :unknown
+      assert Accounts.confirmation_link(nil) == :unknown
+    end
+  end
+
+  describe "username_taken?/2" do
+    test "finds another account's name whatever the case, never the account's own" do
+      user = user_fixture()
+      other = user_fixture()
+
+      assert Accounts.username_taken?(other.username, user)
+      assert Accounts.username_taken?(String.upcase(other.username), user)
+      assert Accounts.username_taken?(other.username, %User{})
+      refute Accounts.username_taken?(String.upcase(user.username), user)
+      refute Accounts.username_taken?("nobody_has_it", user)
     end
   end
 
@@ -887,6 +972,18 @@ defmodule Website45sV3.AccountsTest do
       refute Repo.get_by(UserToken, context: "reset_password")
       assert Repo.get_by(UserToken, context: "session")
       assert Repo.get_by(UserToken, context: "confirm")
+    end
+
+    test "keeps a confirmed account's confirmation tokens", %{user: user} do
+      other = user_fixture()
+      {:ok, _} = Accounts.deliver_user_confirmation_instructions(user, & &1)
+      {:ok, _} = Accounts.deliver_user_confirmation_instructions(other, & &1)
+      {:ok, _} = Repo.update(User.confirm_changeset(user))
+      age_tokens(61)
+
+      assert Accounts.purge_expired_tokens() == 1
+      assert Repo.get_by(UserToken, user_id: user.id, context: "confirm")
+      refute Repo.get_by(UserToken, user_id: other.id)
     end
 
     test "is a no-op with nothing expired", %{user: user} do

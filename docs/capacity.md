@@ -46,11 +46,16 @@ update the numbers here.
   per-network limits tightening on the way ("The limit is the machine"
   below). With the test's own clients on the box that was at about 1,200
   scripted players.
-- **What gives way first now is the public queue, once the site is full.**
-  The people held out wait in one line, and every change to the line is
-  sent whole to every page waiting in it. 600 waiting cost the box more
-  than 1,200 playing; past about 1,000 waiting the queue stops answering
-  and pages crash ("With the site's own limits on" below). Not fixed.
+- **On v2.0.1.64 what gives way first is the public queue, once the site
+  is full.** The people held out wait in one line, and every change to the
+  line is sent whole to every page waiting in it. 600 waiting cost the box
+  more than 1,200 playing; past about 1,000 waiting the queue stops
+  answering and pages crash ("With the site's own limits on" below).
+  Changed on main the same night, not released: a page in the line is sent
+  its own place and nothing else ("The line behind a full queue" below).
+  Measured on the laptop only: 1,500 people joining the line are done in
+  1 second with 7,500 small messages, against 45 seconds and 2.3 million
+  messages that each carried the line.
 - Memory and disk are not the limit: 1,200 seated is 1.2 GB, and the disk
   was never more than a few percent busy.
 - Peak so far is 8 people seated at once.
@@ -416,10 +421,65 @@ vCPUs, is in what the machine reads, as the tunnels' was.
   ended. Games in progress carried on. A game that ends while the site is
   full sends its four players into that same line, which is why "seated"
   falls in the last two rows.
-- A refused table still logs a line each try: 2,281 "not started: the
-  server is full" warnings in 13 minutes.
+- A refused table logged a line at each change to the line behind it:
+  2,281 "not started: the server is full" warnings in 13 minutes.
 - The live site was probed from outside every 10 s through the evening's
   tunnel runs: 122 answers, all 200, none over 0.5 s.
+
+### The line behind a full queue (after v2.0.1.64, not released)
+
+What changed, 2026-12-11 night:
+
+- **The four seated see the usual page** with "Server full. Waiting for a
+  table." under the seats, as before.
+- **Everyone behind them sees their place in the line** where the seats
+  would be ("Place in line", the number, the same sentence) and a Leave
+  button. No seats, no "Add a bot": there is no room for the game a bot
+  would start.
+- **A page is sent only what it shows.** A change to the four seats goes
+  to every page that has the queue open, as `{:queue_seats, version,
+  seats}`. A player in the line is sent their own place,
+  `{:queue_place, version, place}`, when it changes, at most once every 2
+  seconds however fast the line moves, and at once when they leave it (so
+  their other tabs follow). Someone joining at the back sends one message.
+- **The four whose game was refused are tried again once a second, not at
+  every change behind them**, so the log has one "not started: the server
+  is full" warning for each four, not one for each join (2,281 in 13
+  minutes on the box).
+- The line only forms while the server refuses a table, so a site with
+  room behaves as it did.
+
+`scripts/queue_line_profile.exs` puts 1,500 people into the queue of a
+full server twenty at a time, then has every other one in the line leave,
+and counts what the queue's process does and what the waiting pages are
+sent. On the laptop, in test mode, the same script on both builds:
+
+| | v2.0.1.64 | After |
+| --- | --- | --- |
+| 1,500 join: until the queue is done | 45 s | 1.1 s |
+| A join waits for its answer, typical / slowest 5% | 242 / 843 ms | 5 / 18 ms |
+| Messages to the waiting pages | 2,255,988 | 7,500 |
+| Size of those messages, all together | 174 GB | 1.8 MB |
+| 748 leave the line: until the queue is done | 33 s | 0.7 s |
+| A leave waits for its answer, typical / slowest 5% | 442 / 940 ms | 8 / 18 ms |
+| Messages to the waiting pages | 1,124,992 | 1,911 |
+| 500 join: until the queue is done | 2.3 s | 0.2 s |
+| Messages to the waiting pages | 251,988 | 2,500 |
+
+- The old queue took a quarter of a second to answer a join with nothing
+  else running. A page's call to it times out at 5 s, which is what the
+  box showed past 1,000 waiting, with the site's other work on top and
+  half the cores.
+- The pages in the script draw nothing. On the site each message of the
+  old kind also had a page look for its player among the names; the new
+  ones change one number.
+- What is left inside the queue's process goes with the length of the
+  line once for each change (it walks the line to see who moved): 0.7 ms
+  a join on the laptop with 1,500 waiting, 0.4 ms with 500.
+- **Not measured on the box.** The 1,600 and 2,000 steps of "With the
+  site's own limits on" are the ones to run again.
+- The line has no longest length: nobody is turned away. Each person
+  waiting is one connection and one small page.
 
 ## Measurements on the laptop (2026-12-02)
 
@@ -708,14 +768,11 @@ From the 2026-12-11 tests, ahead of the older items. (Released that
 evening as v2.0.1.64: the changes, the nginx files on the host, and the
 1,200 step with the limits as committed.)
 
-- **The public queue when the site is full.** Every change to the line
-  sends the whole line to every waiting page, and a full site holds
-  everyone it refuses in that line: 600 waiting cost more CPU than 1,200
-  playing, and past about 1,000 `QueueStarter` stops answering ("With the
-  site's own limits on"). Two ways, not exclusive: send a page the four
-  seats, its own place and a count instead of the line; and past some
-  length of line refuse the join with "Server full" instead of queueing
-  it. Until then the limit protects the people playing, not the box.
+- **The line behind a full queue, on the box.** The change ("The line
+  behind a full queue") is on main, not released, and measured on the
+  laptop only. Released, the 1,600 and 2,000 steps with the limits on say
+  whether the people held out still cost more than the people playing.
+  Until then the limit protects the people playing, not the box.
 - **Where the box gives way with the limits lifted.** 1,600 seated was
   fine; 2,000 and 2,400 were started twice on the evening of 2026-12-11
   and stopped both times within two minutes because a player sat down on
@@ -724,9 +781,8 @@ evening as v2.0.1.64: the changes, the nginx files on the host, and the
 - **The 0.7.** With the clients' CPU out of the reading (a real crowd
   brings none), full would come at about 1,700 scripted players by the
   1,200 figure (0.98 vCPUs for 1,200, full at 1.4). Not measured, and not
-  worth raising before the queue is fixed.
-- **One log line a refused table**: 2,281 "not started: the server is
-  full" warnings in 13 minutes on a full server.
+  worth raising before the line behind a full queue is measured on the
+  box.
 - **A fifth of a table update repeats what the browser has**
   ([table-redraw.md](table-redraw.md), "What is still sent for nothing").
   Worth a few percent of a seated player.

@@ -4020,6 +4020,34 @@ input[type='checkbox'], input[type='radio'] {
         white-space: nowrap;
 }
 
+/* A place in the line behind the four seats, in their spot and as tall as
+   they are (two 3rem seats, their gap, the pair's padding and border), so
+   the buttons under it stay put when the player is seated. */
+.queue-line {
+        display: grid;
+        align-content: center;
+        box-sizing: border-box;
+        max-width: 26rem;
+        height: calc(6rem + 26px);
+        margin: 0 auto 16px;
+        border: 1px solid #1d4562;
+        border-radius: 14px;
+        background: #0a2234;
+        font-size: 0.875rem;
+        line-height: 1.4;
+        color: #9fc3dc;
+}
+
+.queue-line p { margin: 0; }
+
+.queue-line .queue-line-place {
+        font-size: 2.5rem;
+        font-weight: 700;
+        line-height: 1.15;
+        font-variant-numeric: tabular-nums;
+        color: #fff;
+}
+
 /* An empty queue seat: room for a player, dimmed so a name stands out. */
 .seat-empty {
         border: 1px solid #2a4a60;

@@ -5,6 +5,7 @@ defmodule Website45sV3Web.QueueLiveTest do
 
   import Phoenix.LiveViewTest
   import Ecto.Query
+  import ExUnit.CaptureLog
 
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.BotSupervisor
@@ -1724,6 +1725,82 @@ defmodule Website45sV3Web.QueueLiveTest do
       render_click(view, "join")
       refute has_element?(view, "#server-full")
       render_click(view, "leave")
+    end
+
+    test "behind the four seats a player sees their place in the line, then their seat",
+         %{conn: conn} do
+      [first | _] = seated = for n <- 1..4, do: {"P#{n}", unique("qlt_user_")}
+      ahead = {"P5", unique("qlt_user_")}
+      me = unique("qlt_user_")
+      on_exit(fn -> for player <- [ahead | seated], do: QueueStarter.remove_player(player) end)
+
+      capture_log(fn ->
+        for player <- seated ++ [ahead], do: :ok = QueueStarter.add_player(player)
+
+        # A visitor sees the four seats; a page opened before the join
+        # follows the one that joins.
+        {:ok, view, html} = conn |> anon_conn(me) |> live(~p"/play")
+        {:ok, other_tab, _html} = conn |> anon_conn(me) |> live(~p"/play")
+        assert seat_names(html) == ~w(P1 P2 P3 P4)
+        refute has_element?(view, "#queue-line")
+
+        render_click(view, "join")
+        assert has_element?(view, "#queue-place", "2")
+        assert has_element?(view, "#server-full", "Server full. Waiting for a table.")
+        assert has_element?(view, "#leave-queue-button")
+        refute has_element?(view, "#queue-seats")
+        refute has_element?(view, "#add-bot-button")
+        assert [%{data: %{"waiting" => 5}}] = site_events(me, "queue_join")
+        wait_until(fn -> has_element?(other_tab, "#queue-place", "2") end)
+
+        # The first, static draw of a page has the place too.
+        assert conn |> anon_conn(me) |> get(~p"/play") |> html_response(200) =~
+                 ~s(id="queue-place")
+
+        # No bot joins the line for them.
+        render_click(view, "request_bot")
+        assert QueueStarter.player_count() == 6
+
+        # The one ahead leaves: next in line.
+        :ok = QueueStarter.remove_player(ahead)
+        wait_until(fn -> has_element?(view, "#queue-place", "1") end)
+
+        # A seat opens: the page is the queue's usual one again.
+        :ok = QueueStarter.remove_player(first)
+        wait_until(fn -> has_element?(view, "#queue-seats") end)
+        assert seat_names(render(view)) == ~w(You P2 P3 P4)
+        assert has_element?(view, "#server-full")
+        assert has_element?(view, "#add-bot-button")
+        refute has_element?(view, "#queue-line")
+        wait_until(fn -> has_element?(other_tab, "#queue-seats .seat-mine") end)
+
+        # Still at the cap as everyone goes, so no game starts.
+        render_click(view, "leave")
+        wait_until(fn -> has_element?(other_tab, "#join-queue-button") end)
+        for player <- seated, do: QueueStarter.remove_player(player)
+      end)
+    end
+
+    test "Leave in the line takes the player's other page out of it too", %{conn: conn} do
+      seated = for n <- 1..4, do: {"P#{n}", unique("qlt_user_")}
+      me = unique("qlt_user_")
+      on_exit(fn -> for player <- seated, do: QueueStarter.remove_player(player) end)
+
+      capture_log(fn ->
+        for player <- seated, do: :ok = QueueStarter.add_player(player)
+        {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play")
+        render_click(view, "join")
+        {:ok, other_tab, _html} = conn |> anon_conn(me) |> live(~p"/play")
+        assert has_element?(other_tab, "#queue-place", "1")
+
+        render_click(other_tab, "leave")
+        assert QueueStarter.player_count() == 4
+        assert seat_names(render(other_tab)) == ~w(P1 P2 P3 P4)
+        wait_until(fn -> has_element?(view, "#join-queue-button") end)
+        refute has_element?(view, "#queue-line")
+
+        for player <- seated, do: QueueStarter.remove_player(player)
+      end)
     end
 
     test "a private lobby says the server is full", %{conn: conn} do

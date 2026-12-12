@@ -86,8 +86,8 @@ defmodule Website45sV3Web.QueueLive do
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
         returning: returning?(socket),
-        players: [],
         queue_seats: [nil, nil, nil, nil],
+        queue_place: nil,
         queue_version: 0,
         queue_joined_at: nil,
         bot_hint: false,
@@ -143,16 +143,8 @@ defmodule Website45sV3Web.QueueLive do
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, QueueStarter.topic())
       {:ok, catch_up(socket)}
     else
-      {version, players, seats} = QueueStarter.lineup()
-      in_queue = queued_in?(players, socket.assigns.user_id)
-
-      {:ok,
-       assign(socket,
-         players: players,
-         queue_seats: seats,
-         queue_version: version,
-         in_queue: in_queue
-       )}
+      {version, seats, place} = QueueStarter.lineup(socket.assigns.user_id)
+      {:ok, socket |> put_lineup(version, seats, place) |> assign(in_queue: place != nil)}
     end
   end
 
@@ -162,11 +154,11 @@ defmodule Website45sV3Web.QueueLive do
     %{user_id: user_id} = socket.assigns
 
     case QueueStarter.hold_if_queued(user_id, on_drop: departure_recorder(socket)) do
-      {:queued, version, players, seats} ->
-        socket |> put_lineup(version, players, seats) |> now_queued()
+      {:queued, version, seats, place} ->
+        socket |> put_lineup(version, seats, place) |> now_queued()
 
-      {:not_queued, version, players, seats} ->
-        socket |> put_lineup(version, players, seats) |> now_out()
+      {:not_queued, version, seats} ->
+        socket |> put_lineup(version, seats, nil) |> now_out()
     end
   end
 
@@ -192,17 +184,20 @@ defmodule Website45sV3Web.QueueLive do
     socket |> cancel_bot_hint() |> assign(in_queue: false)
   end
 
-  defp queued_in?(players, user_id), do: Enum.any?(players, fn {_name, id} -> id == user_id end)
-
   defp read_players(%{assigns: %{live_action: :private_game}} = socket), do: socket
 
   defp read_players(socket) do
-    {version, players, seats} = QueueStarter.lineup()
-    put_lineup(socket, version, players, seats)
+    {version, seats, place} = QueueStarter.lineup(socket.assigns.user_id)
+    put_lineup(socket, version, seats, place)
   end
 
-  defp put_lineup(socket, version, players, seats),
-    do: assign(socket, players: players, queue_seats: seats, queue_version: version)
+  # `queue_place` is the player's place in the line behind the four seats,
+  # which only forms while the server is full: `nil` for a player with a
+  # seat and for one who is not waiting.
+  defp put_lineup(socket, version, seats, place) do
+    place = if is_integer(place), do: place
+    assign(socket, queue_seats: seats, queue_place: place, queue_version: version)
+  end
 
   # A code written another way (`/play/kwpx`) goes to its proper address.
   defp mount_private(socket, private_id, handoff, rematch) do
@@ -1012,17 +1007,21 @@ defmodule Website45sV3Web.QueueLive do
   # A bot is added to the table of whoever asks for it, so asking takes a
   # seat first. Bots added from outside the table used to fill it and start
   # the game without the player who added them.
+  #
+  # In the line behind a full queue there is no table to fill yet, and no
+  # button: the server has no room for the game a bot would start.
+  defp add_bot(%{assigns: %{queue_place: place}} = socket) when is_integer(place), do: socket
   defp add_bot(%{assigns: %{in_queue: true}} = socket), do: spawn_bots(socket, 1)
 
   defp add_bot(socket) do
     socket = join_queue(socket)
+    %{in_queue: in_queue, queue_place: place, user_id: user_id} = socket.assigns
 
-    # Refused, or theirs was the last seat and the game is starting.
-    if socket.assigns.in_queue and ActiveGames.find_game(socket.assigns.user_id) == nil do
-      spawn_bots(socket, 1)
-    else
-      socket
-    end
+    # Refused, or in the line, or theirs was the last seat and the game is
+    # starting.
+    if in_queue and place == nil and ActiveGames.find_game(user_id) == nil,
+      do: spawn_bots(socket, 1),
+      else: socket
   end
 
   # A game against three bots at once, from the rules page's Play vs bots,
@@ -1288,22 +1287,43 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_info(:lobby_changed, socket), do: {:noreply, socket}
 
-  # The public queue's line-up changed. One this page has already read past
-  # is skipped. If it disagrees with what this page holds (the player joined
-  # or left from another page, or was matched), the queue settles it.
-  def handle_info(
-        {:queue_players, version, _players, _seats},
-        %{assigns: %{queue_version: seen}} = socket
-      )
+  # The public queue's seats changed. A message this page has already read
+  # past is skipped. If the seats disagree with what this page holds (the
+  # player joined or left from another page, or was matched), the queue
+  # settles it.
+  def handle_info({:queue_seats, version, _seats}, %{assigns: %{queue_version: seen}} = socket)
       when version <= seen,
       do: {:noreply, socket}
 
-  def handle_info({:queue_players, version, players, seats}, socket) do
-    socket = put_lineup(socket, version, players, seats)
+  def handle_info({:queue_seats, version, seats}, socket) do
+    socket = assign(socket, queue_seats: seats, queue_version: version)
 
-    if queued_in?(players, socket.assigns.user_id) == socket.assigns.in_queue,
-      do: {:noreply, socket},
-      else: {:noreply, catch_up(socket)}
+    case {seated?(socket), socket.assigns.in_queue} do
+      {true, true} -> {:noreply, assign(socket, queue_place: nil)}
+      {false, true} -> {:noreply, if(in_line?(socket), do: socket, else: catch_up(socket))}
+      {true, false} -> {:noreply, catch_up(socket)}
+      {false, false} -> {:noreply, socket}
+    end
+  end
+
+  # The player's place in the line behind the seats, from the queue (see
+  # `QueueStarter`), or `nil` once they have left it. Sent to every page of
+  # theirs: one at a private table has no part in it, one that did not know
+  # they were waiting (they joined from another page) holds the place too.
+  # A message from the same change as the page's last read says nothing new
+  # and is harmless; an older one is skipped.
+  def handle_info({:queue_place, version, _place}, %{assigns: assigns} = socket)
+      when version < assigns.queue_version or assigns.live_action == :private_game,
+      do: {:noreply, socket}
+
+  def handle_info({:queue_place, version, place}, socket) do
+    socket = assign(socket, queue_version: version)
+
+    case {place, socket.assigns.in_queue} do
+      {nil, false} -> {:noreply, socket}
+      {place, true} when is_integer(place) -> {:noreply, assign(socket, queue_place: place)}
+      _joined_or_left_elsewhere -> {:noreply, catch_up(socket)}
+    end
   end
 
   # Anything else a game tells its player (`{:next_game_failed, _}`, say)
@@ -1311,6 +1331,14 @@ defmodule Website45sV3Web.QueueLive do
   def handle_info(_message, socket), do: {:noreply, socket}
 
   ## Queue helpers
+
+  defp seated?(%{assigns: %{queue_seats: seats, user_id: user_id}}),
+    do: Enum.any?(seats, &match?({_name, ^user_id}, &1))
+
+  # The line stands behind four taken seats: a page that holds a place in
+  # it and sees an open seat is behind (the queue started again, say).
+  defp in_line?(%{assigns: %{queue_seats: seats, queue_place: place}}),
+    do: is_integer(place) and not Enum.member?(seats, nil)
 
   # Leave means out, whichever other pages of the player hold the place.
   defp leave(socket) do
@@ -1490,10 +1518,12 @@ defmodule Website45sV3Web.QueueLive do
       :ok ->
         # Already tracked when the page held the place before this join.
         Presence.track(self(), queue_topic(socket), user_id, %{display_name: display_name})
+        waiting = waiting(socket)
+        socket = read_players(socket)
 
         if Keyword.get(join_opts, :track, true) do
           SiteTracking.track(socket, "queue_join", %{
-            data: %{queue: queue_kind(socket), waiting: waiting(socket)}
+            data: %{queue: queue_kind(socket), waiting: ahead(socket) || waiting}
           })
         end
 
@@ -1504,7 +1534,6 @@ defmodule Website45sV3Web.QueueLive do
           network_limit: nil,
           queue_joined_at: System.monotonic_time(:millisecond)
         )
-        |> read_players()
         |> read_seating()
         |> schedule_bot_hint()
 
@@ -1590,7 +1619,13 @@ defmodule Website45sV3Web.QueueLive do
 
   # How many are waiting, before this player.
   defp waiting(%{assigns: %{live_action: :private_game, queue: queue}}), do: map_size(queue)
-  defp waiting(%{assigns: %{players: players}}), do: length(players)
+  defp waiting(%{assigns: %{queue_seats: seats}}), do: Enum.count(seats, & &1)
+
+  # How many joined the public queue before this player, once the queue has
+  # them: the four seated and those ahead in the line, or the others seated.
+  defp ahead(%{assigns: %{live_action: :private_game}}), do: nil
+  defp ahead(%{assigns: %{queue_place: place}}) when is_integer(place), do: place + 3
+  defp ahead(socket), do: if(seated?(socket), do: waiting(socket) - 1)
 
   defp queue_waited_ms(%{assigns: %{queue_joined_at: joined_at}}) when is_integer(joined_at),
     do: System.monotonic_time(:millisecond) - joined_at
@@ -2034,6 +2069,22 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
+  # Where the four seats would be, for a player in the line behind them:
+  # their place, 1 for the next to be seated, and why there is a line. As
+  # tall as the seats and with the reason inside it, so the button a
+  # player tapped to join has Leave exactly where it was.
+  attr :place, :integer, required: true
+
+  defp queue_line(assigns) do
+    ~H"""
+    <div id="queue-line" class="queue-line">
+      <p>Place in line</p>
+      <p id="queue-place" class="queue-line-place">{@place}</p>
+      <p id="server-full">Server full. Waiting for a table.</p>
+    </div>
+    """
+  end
+
   # Shown when the visitor's network holds every seat it may (`NetworkSeats`).
   # "Due to demand" only when the server's filling is what set the figure.
   attr :limit, :integer, required: true
@@ -2053,6 +2104,7 @@ defmodule Website45sV3Web.QueueLive do
   attr :leave_label, :string, required: true
   attr :seats, :integer, required: true
   attr :bot_hint, :boolean, default: false
+  attr :bots, :boolean, default: true
 
   defp queue_actions(%{active_game: %{}} = assigns) do
     ~H"""
@@ -2087,7 +2139,7 @@ defmodule Website45sV3Web.QueueLive do
       >
         {@leave_label}
       </button>
-      <.add_bot_button seats={@seats} hint={@in_queue and @bot_hint} />
+      <.add_bot_button :if={@bots} seats={@seats} hint={@in_queue and @bot_hint} />
     </div>
     """
   end
@@ -2375,21 +2427,24 @@ defmodule Website45sV3Web.QueueLive do
       <div :if={@tab == "public"} id="queue-root" class="queue-page">
         <.lobby_head title="Queue" hide_title info="4 players, 2 teams" {name_assigns(assigns)} />
 
+        <.queue_line :if={@queue_place} place={@queue_place} />
         <.queue_seats
+          :if={!@queue_place}
           seats={@queue_seats}
           user_id={@user_id}
           in_queue={@in_queue}
           locked={@active_game != nil}
         />
 
-        <.server_full :if={@in_queue and @server_full} />
+        <.server_full :if={@in_queue and @server_full and !@queue_place} />
         <.queue_actions
           in_queue={@in_queue}
           active_game={@active_game}
           join_label="Join Queue"
           leave_label="Leave Queue"
-          seats={min(length(@players), 4)}
+          seats={Enum.count(@queue_seats, & &1)}
           bot_hint={@bot_hint}
+          bots={@queue_place == nil}
         />
         <.network_limit :if={@network_limit} limit={@network_limit} />
       </div>

@@ -14,12 +14,23 @@ defmodule Website45sV3.Game.QueueStarter do
   (a tap on Leave) takes the player out whoever holds it. The bots a player
   added leave with them.
 
-  Every change to who is waiting is broadcast on `topic/0` as
-  `{:queue_players, version, players, seats}`: `players` in join order,
-  `seats` the four seats in order, each a player or `nil`. `version` rises
-  with each change, so a page can tell a broadcast it has already read past
-  from a new one. It starts from the clock, so it also rises across a
-  restart of this process.
+  While the server has no room for another table, the game cannot start
+  and those who join behind the four seats stand in a line, in join order.
+  A seat that opens, or a table that starts, seats the front of the line.
+
+  The pages are told only what they show. A change to the seats is
+  broadcast on `topic/0` as `{:queue_seats, version, seats}`: the four
+  seats in order, each a player or `nil`. A player in the line is told
+  their own place on their `user:<id>` topic as `{:queue_place, version,
+  place}`, 1 for the next to be seated: at most once every two seconds
+  (`@line_tick_ms`) however fast the line moves, and with `nil` for the
+  place, at once, when they leave the queue from the line. Sending the
+  whole line to every page waiting in it at every change stopped the queue
+  answering with a thousand in it (see `docs/capacity.md`).
+
+  `version` rises with each change, so a page can tell a message it has
+  already read past from a new one. It starts from the clock, so it also
+  rises across a restart of this process.
   """
   use GenServer
   require Logger
@@ -34,6 +45,10 @@ defmodule Website45sV3.Game.QueueStarter do
   # game cap) tries again.
   @retry_start_ms 1_000
 
+  # The places in the line are sent no more often than this
+  # (`:queue_line_tick_ms` in the app's environment, for the tests).
+  @line_tick_ms 2_000
+
   # API
   def start_link(_args) do
     GenServer.start_link(
@@ -44,7 +59,11 @@ defmodule Website45sV3.Game.QueueStarter do
         version: System.system_time(:millisecond),
         holders: QueueHolders.new(),
         requesters: %{},
-        retry: nil
+        retry: nil,
+        refused: nil,
+        told: %{},
+        tick: nil,
+        dirty: false
       },
       name: __MODULE__
     )
@@ -65,17 +84,22 @@ defmodule Website45sV3.Game.QueueStarter do
     GenServer.call(__MODULE__, {:add_player, {player_name, player_id}, remote_ip, opts})
   end
 
-  @doc "The PubSub topic the queue's line-up is broadcast on."
-  def topic, do: "queue_players"
+  @doc "The PubSub topic the queue's seats are broadcast on."
+  def topic, do: "queue_seats"
 
   @doc """
-  Who is waiting, in join order, as `{version, [{name, player_id}]}`. Holds
-  nothing, so a page that is only being drawn can read it.
+  Everyone waiting, in join order, as `{version, [{name, player_id}]}`: the
+  whole line, so not for a page to read.
   """
   def players, do: GenServer.call(__MODULE__, :players)
 
-  @doc "Like `players/0`, with the seats: `{version, players, seats}`."
-  def lineup, do: GenServer.call(__MODULE__, :lineup)
+  @doc """
+  What a page shows of the queue, as `{version, seats, place}`: the four
+  seats, and where the player stands: `:seated`, their place in the line
+  (1 is next), or `nil` when they are not waiting. Holds nothing, so a page
+  that is only being drawn can read it.
+  """
+  def lineup(player_id \\ nil), do: GenServer.call(__MODULE__, {:lineup, player_id})
 
   @doc """
   Changes the pairing of the seated players (`Partners.next/1`). Only a
@@ -89,10 +113,10 @@ defmodule Website45sV3.Game.QueueStarter do
 
   @doc """
   If the player is waiting, the calling process holds their place too and
-  `{:queued, version, players, seats}` is returned; otherwise
-  `{:not_queued, version, players, seats}` and nothing changes. Never adds anyone,
-  so a page catching up with the queue cannot put back a player who has
-  just left. Takes `on_drop:` like `add_player/3`.
+  `{:queued, version, seats, place}` is returned, `place` as in `lineup/1`;
+  otherwise `{:not_queued, version, seats}` and nothing changes. Never adds
+  anyone, so a page catching up with the queue cannot put back a player who
+  has just left. Takes `on_drop:` like `add_player/3`.
   """
   def hold_if_queued(player_id, opts \\ []) do
     GenServer.call(__MODULE__, {:hold_if_queued, player_id, opts})
@@ -101,8 +125,8 @@ defmodule Website45sV3.Game.QueueStarter do
   @doc """
   Removes a player outright, whoever holds them: every page and process
   holding the place lets go of it, and the player's other pages hear it
-  from `topic/0`. Returns `:not_queued` after a match or an earlier
-  removal.
+  (from `topic/0` if they had a seat, on their own topic if they stood in
+  the line). Returns `:not_queued` after a match or an earlier removal.
   """
   def remove_player({_player_name, player_id}) do
     GenServer.call(__MODULE__, {:remove_player, player_id})
@@ -131,12 +155,7 @@ defmodule Website45sV3.Game.QueueStarter do
   def init(state) do
     # After a restart the queue is empty: pages still showing a place in
     # the old one hear so at once.
-    Phoenix.PubSub.broadcast(
-      Website45sV3.PubSub,
-      topic(),
-      {:queue_players, state.version, [], seat_list(state)}
-    )
-
+    broadcast(topic(), {:queue_seats, state.version, seat_list(state)})
     {:ok, state}
   end
 
@@ -189,14 +208,14 @@ defmodule Website45sV3.Game.QueueStarter do
 
   def handle_call(:players, _from, state), do: {:reply, {state.version, state.players}, state}
 
-  def handle_call(:lineup, _from, state),
-    do: {:reply, {state.version, state.players, seat_list(state)}, state}
+  def handle_call({:lineup, player_id}, _from, state),
+    do: {:reply, {state.version, seat_list(state), place(state, player_id)}, state}
 
   def handle_call({:swap_partners, player_id}, _from, state) do
     seats = Partners.next(state.seats)
 
     if Map.has_key?(state.seats, player_id) and seats != state.seats,
-      do: {:reply, :ok, announce(%{state | seats: seats})},
+      do: {:reply, :ok, announce(state, %{state | seats: seats})},
       else: {:reply, {:error, :not_swapped}, state}
   end
 
@@ -208,10 +227,10 @@ defmodule Website45sV3.Game.QueueStarter do
   def handle_call({:hold_if_queued, player_id, opts}, {caller, _tag}, state) do
     if queued?(state.players, player_id) do
       holders = QueueHolders.hold(state.holders, caller, player_id, opts[:on_drop])
-      reply = {:queued, state.version, state.players, seat_list(state)}
+      reply = {:queued, state.version, seat_list(state), place(state, player_id)}
       {:reply, reply, %{state | holders: holders}}
     else
-      {:reply, {:not_queued, state.version, state.players, seat_list(state)}, state}
+      {:reply, {:not_queued, state.version, seat_list(state)}, state}
     end
   end
 
@@ -256,6 +275,12 @@ defmodule Website45sV3.Game.QueueStarter do
   def handle_info({:retry_start, ref}, %{retry: ref} = state),
     do: {:noreply, maybe_start_game(%{state | retry: nil}, retry: true)}
 
+  # The line moved since the places were last sent.
+  def handle_info({:line_tick, ref}, %{tick: ref} = state) do
+    state = %{state | tick: nil}
+    {:noreply, if(state.dirty, do: line_moved(state), else: state)}
+  end
+
   def handle_info(_msg, state), do: {:noreply, state}
 
   defp remove(state, player_id, how) do
@@ -291,7 +316,8 @@ defmodule Website45sV3.Game.QueueStarter do
 
   # Stores the queue, forgets the holders and bot requesters of anyone no
   # longer in it, and tells the lobby pages. Everyone seated keeps their
-  # seat; the earliest joined without one take the open seats.
+  # seat; the earliest joined without one take the open seats, so nobody
+  # stands in the line while a seat is open.
   defp settle(%{players: players} = state, players), do: state
 
   defp settle(state, players) do
@@ -299,16 +325,19 @@ defmodule Website45sV3.Game.QueueStarter do
 
     kept = Map.filter(state.seats, fn {id, _seat} -> id in ids end)
 
-    announce(%{
+    announce(state, %{
       state
       | players: players,
-        seats: Enum.reduce(players, kept, &take_open_seat/2),
+        seats: fill_seats(kept, players),
         holders: QueueHolders.prune(state.holders, &(&1 in ids)),
         requesters: Map.filter(state.requesters, fn {bot_id, _} -> bot_id in ids end)
     })
   end
 
   defp full?(state), do: map_size(state.seats) == 4
+
+  defp fill_seats(seats, _players) when map_size(seats) == 4, do: seats
+  defp fill_seats(seats, players), do: Enum.reduce(players, seats, &take_open_seat/2)
 
   defp take_open_seat({_name, id}, seats) do
     case [0, 1, 2, 3] -- Map.values(seats) do
@@ -325,21 +354,71 @@ defmodule Website45sV3.Game.QueueStarter do
 
   defp move(state, player_id, seat) do
     if Map.has_key?(state.seats, player_id) and open_seat?(state.seats, seat),
-      do: {:ok, announce(%{state | seats: Map.put(state.seats, player_id, seat)})},
+      do: {:ok, announce(state, %{state | seats: Map.put(state.seats, player_id, seat)})},
       else: {{:error, :not_moved}, state}
   end
 
   defp open_seat?(seats, seat), do: seat in [0, 1, 2, 3] and seat not in Map.values(seats)
 
-  defp announce(state) do
-    version = state.version + 1
-    message = {:queue_players, version, state.players, seat_list(state)}
-    Phoenix.PubSub.broadcast(Website45sV3.PubSub, topic(), message)
-    %{state | version: version}
+  # The queue went from `old` to `new`: the seats are sent to every page if
+  # they changed, and those who left the line are told at once (their other
+  # pages show them out). The places of those still in it follow, at the
+  # line's own pace.
+  defp announce(old, new) do
+    new = %{new | version: old.version + 1}
+    seats = seat_list(new)
+    if seats != seat_list(old), do: broadcast(topic(), {:queue_seats, new.version, seats})
+
+    case {line(old), line(new)} do
+      {line, line} -> new
+      {was, _now} -> new |> tell_gone(was) |> line_moved()
+    end
   end
 
+  defp tell_gone(state, was) do
+    gone = was -- Enum.map(state.players, fn {_name, id} -> id end)
+    for id <- gone, do: broadcast("user:#{id}", {:queue_place, state.version, nil})
+    %{state | told: Map.drop(state.told, gone)}
+  end
+
+  # Places are sent at once when the line has been still, and otherwise
+  # when the tick comes round: a line of a thousand that moves ten times a
+  # second is sent every `@line_tick_ms`, not ten times a second.
+  defp line_moved(%{tick: nil} = state) do
+    places = state |> line() |> Enum.with_index(1) |> Map.new()
+
+    for {id, place} <- places,
+        state.told[id] != place,
+        do: broadcast("user:#{id}", {:queue_place, state.version, place})
+
+    ref = make_ref()
+    Process.send_after(self(), {:line_tick, ref}, line_tick_ms())
+    %{state | told: places, tick: ref, dirty: false}
+  end
+
+  defp line_moved(state), do: %{state | dirty: true}
+
+  defp line_tick_ms, do: Application.get_env(:website_45s_v3, :queue_line_tick_ms, @line_tick_ms)
+
+  # Those waiting behind the four seats, in join order.
+  defp line(%{players: players, seats: seats}),
+    do: for({_name, id} <- players, not is_map_key(seats, id), do: id)
+
+  defp place(_state, nil), do: nil
+
+  defp place(state, player_id) do
+    cond do
+      is_map_key(state.seats, player_id) -> :seated
+      index = Enum.find_index(line(state), &(&1 == player_id)) -> index + 1
+      true -> nil
+    end
+  end
+
+  defp broadcast(topic, message),
+    do: Phoenix.PubSub.broadcast(Website45sV3.PubSub, topic, message)
+
   defp seat_list(%{players: players, seats: seats}) do
-    by_seat = Map.new(players, fn {_name, id} = player -> {seats[id], player} end)
+    by_seat = for {_name, id} = player <- players, seat = seats[id], into: %{}, do: {seat, player}
     Enum.map(0..3, &by_seat[&1])
   end
 
@@ -347,11 +426,17 @@ defmodule Website45sV3.Game.QueueStarter do
 
   # Starts the game as soon as all four seats are taken. If the game could
   # not start everyone stays queued and the start is retried shortly; a
-  # timer whose ref is no longer the state's is ignored.
+  # timer whose ref is no longer the state's is ignored. Until that retry,
+  # the same four in the same seats are not tried again: someone joining or
+  # leaving the line behind them changes nothing for their game.
   defp maybe_start_game(state, opts \\ [])
 
   defp maybe_start_game(state, opts) do
-    if full?(state), do: start_game(state, opts), else: state
+    cond do
+      not full?(state) -> state
+      state.retry != nil and state.refused == state.seats -> state
+      true -> start_game(state, opts)
+    end
   end
 
   # A waiting player can sit down in another game meanwhile (a friend's
@@ -386,7 +471,7 @@ defmodule Website45sV3.Game.QueueStarter do
       {:error, _reason} ->
         ref = make_ref()
         Process.send_after(self(), {:retry_start, ref}, @retry_start_ms)
-        %{state | retry: ref}
+        %{state | retry: ref, refused: state.seats}
     end
   end
 

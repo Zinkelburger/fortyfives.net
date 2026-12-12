@@ -98,6 +98,15 @@ defmodule Website45sV3.Game.QueueTest do
 
   defp capacity_back, do: Application.delete_env(:website_45s_v3, :max_concurrent_games)
 
+  # How often the public queue sends the places in its line, once the tick
+  # of an earlier test has passed.
+  defp line_tick(ms) do
+    previous = Application.fetch_env!(:website_45s_v3, :queue_line_tick_ms)
+    wait_until(fn -> :sys.get_state(QueueStarter).tick == nil end)
+    Application.put_env(:website_45s_v3, :queue_line_tick_ms, ms)
+    on_exit(fn -> Application.put_env(:website_45s_v3, :queue_line_tick_ms, previous) end)
+  end
+
   defp kill_game_on_exit(game_name) do
     [{game_pid, _}] = Registry.lookup(Website45sV3.Registry, game_name)
     on_exit(fn -> Process.exit(game_pid, :kill) end)
@@ -199,40 +208,100 @@ defmodule Website45sV3.Game.QueueTest do
       assert :ok = in_tab(tab_b, fn -> QueueStarter.remove_player({"Alice", user_id}) end)
       assert holders.() == []
       assert QueueStarter.player_count() == 0
-      assert_receive {:queue_players, new_version, [], [nil, nil, nil, nil]}
+      assert_receive {:queue_seats, new_version, [nil, nil, nil, nil]}
       assert new_version > version
     end
 
-    test "the line-up is announced in join order" do
+    test "the seats are announced as they are taken, in join order" do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, QueueStarter.topic())
       [first, second] = for _ <- 1..2, do: unique("queue_user_")
 
       {_tab, :ok} = tab(fn -> QueueStarter.add_player({"Anonymous", first}) end)
-      assert_receive {:queue_players, v1, [{"Anonymous1", ^first}], _seats}
+      assert_receive {:queue_seats, v1, [{"Anonymous1", ^first}, nil, nil, nil]}
       {_tab, :ok} = tab(fn -> QueueStarter.add_player({"Anonymous", second}) end)
 
-      assert_receive {:queue_players, v2, [{"Anonymous1", ^first}, {"Anonymous2", ^second}],
-                      [{_, ^first}, {_, ^second}, nil, nil]}
+      assert_receive {:queue_seats, v2,
+                      [{"Anonymous1", ^first}, {"Anonymous2", ^second}, nil, nil]}
 
       assert v2 == v1 + 1
       assert {^v2, [{_, ^first}, {_, ^second}]} = QueueStarter.players()
+      assert {^v2, [{_, ^first}, {_, ^second}, nil, nil], :seated} = QueueStarter.lineup(second)
+      assert {^v2, _seats, nil} = QueueStarter.lineup(unique("queue_user_"))
 
       for id <- [first, second], do: QueueStarter.remove_player({"", id})
+    end
+
+    test "behind a full server's four seats the rest stand in a line and hear only their place" do
+      wait_until(fn -> QueueStarter.player_count() == 0 end)
+      [a, b, c, d, e, f, g] = players = for n <- 1..7, do: {"P#{n}", unique("queue_user_")}
+      {e_id, f_id, g_id} = {elem(e, 1), elem(f, 1), elem(g, 1)}
+      on_exit(fn -> for player <- players, do: QueueStarter.remove_player(player) end)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, QueueStarter.topic())
+
+      for id <- [e_id, f_id, g_id],
+          do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{id}")
+
+      line_tick(300)
+      at_game_cap()
+
+      # One warning for the four whose game cannot start, however many
+      # join behind them before the next try.
+      log =
+        capture_log(fn -> for player <- players, do: :ok = QueueStarter.add_player(player) end)
+
+      assert length(String.split(log, "the server is full")) == 2
+
+      # Every page hears of the four seats being taken, and nothing of a
+      # join behind them.
+      for _seat <- 1..3, do: assert_received({:queue_seats, _version, [^a, _, _, nil]})
+      assert_received {:queue_seats, full, [^a, ^b, ^c, ^d]}
+      refute_received {:queue_seats, _version, _seats}
+      assert {_version, [^a, ^b, ^c, ^d], 1} = QueueStarter.lineup(e_id)
+      assert {_version, [^a, ^b, ^c, ^d], 3} = QueueStarter.lineup(g_id)
+      assert {:queued, _version, [^a, ^b, ^c, ^d], 2} = QueueStarter.hold_if_queued(f_id)
+
+      # Each hears their own place: the first at once, the two who joined
+      # right behind when the line's tick comes round.
+      assert_received {:queue_place, version, 1} when version > full
+      refute_received {:queue_place, _version, _place}
+      assert_receive {:queue_place, _version, 2}
+      assert_receive {:queue_place, _version, 3}
+
+      # One leaves the line: their pages hear it at once, and those behind
+      # move up.
+      :ok = QueueStarter.remove_player(e)
+      assert_received {:queue_place, _version, nil}
+      assert {_version, _seats, nil} = QueueStarter.lineup(e_id)
+      assert_receive {:queue_place, _version, 1}
+      assert_receive {:queue_place, _version, 2}
+      refute_received {:queue_seats, _version, _seats}
+
+      # A seat opens: the front of the line takes it, and the seats are sent.
+      capture_log(fn ->
+        :ok = QueueStarter.remove_player(b)
+        assert_receive {:queue_seats, _version, [^a, ^f, ^c, ^d]}
+        assert {_version, _seats, :seated} = QueueStarter.lineup(f_id)
+        assert_receive {:queue_place, _version, 1}
+        assert {_version, _seats, 1} = QueueStarter.lineup(g_id)
+
+        # Still at the cap, so no game starts as they go.
+        for player <- players, do: QueueStarter.remove_player(player)
+      end)
     end
 
     test "a page catching up holds a queued player's place but never adds one" do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       user_id = unique("queue_user_")
 
-      {late, {:not_queued, _version, [], _seats}} =
+      {late, {:not_queued, _version, [nil, nil, nil, nil]}} =
         tab(fn -> QueueStarter.hold_if_queued(user_id) end)
 
       assert QueueStarter.player_count() == 0
 
       {joined, :ok} = tab(fn -> QueueStarter.add_player({"Alice", user_id}) end)
 
-      assert {:queued, _version, [{"Alice", ^user_id}], _seats} =
+      assert {:queued, _version, [{"Alice", ^user_id}, nil, nil, nil], :seated} =
                in_tab(late, fn -> QueueStarter.hold_if_queued(user_id) end)
 
       # The page that joined goes away (a reconnect): the other keeps the place.
@@ -244,7 +313,7 @@ defmodule Website45sV3.Game.QueueTest do
       # Once the player has left, catching up does not put them back.
       :ok = QueueStarter.remove_player({"Alice", user_id})
 
-      assert {:not_queued, _, [], _} =
+      assert {:not_queued, _, [nil, nil, nil, nil]} =
                in_tab(late, fn -> QueueStarter.hold_if_queued(user_id) end)
 
       assert QueueStarter.player_count() == 0
@@ -359,7 +428,7 @@ defmodule Website45sV3.Game.QueueTest do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       [a, b, c, d] = for name <- ~w(A B C D), do: {name, unique("queue_user_")}
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(a, 1)}")
-      seats = fn -> QueueStarter.lineup() |> elem(2) |> Enum.map(&(&1 && elem(&1, 0))) end
+      seats = fn -> QueueStarter.lineup() |> elem(1) |> Enum.map(&(&1 && elem(&1, 0))) end
 
       for player <- [a, b, c], do: :ok = QueueStarter.add_player(player)
       assert seats.() == ["A", "B", "C", nil]
@@ -393,7 +462,7 @@ defmodule Website45sV3.Game.QueueTest do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       [a, b, c] = players = for name <- ~w(A B C), do: {name, unique("queue_user_")}
       on_exit(fn -> for player <- players, do: QueueStarter.remove_player(player) end)
-      seats = fn -> QueueStarter.lineup() |> elem(2) |> Enum.map(&(&1 && elem(&1, 0))) end
+      seats = fn -> QueueStarter.lineup() |> elem(1) |> Enum.map(&(&1 && elem(&1, 0))) end
 
       :ok = QueueStarter.add_player(a, nil, seat: 2)
       assert seats.() == [nil, nil, "A", nil]
@@ -418,7 +487,7 @@ defmodule Website45sV3.Game.QueueTest do
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       [a, b] = players = for name <- ~w(A B), do: {name, unique("queue_user_")}
       on_exit(fn -> for player <- players, do: QueueStarter.remove_player(player) end)
-      seats = fn -> QueueStarter.lineup() |> elem(2) |> Enum.map(&(&1 && elem(&1, 0))) end
+      seats = fn -> QueueStarter.lineup() |> elem(1) |> Enum.map(&(&1 && elem(&1, 0))) end
 
       :ok = QueueStarter.add_player(a)
       assert {:error, :not_swapped} = QueueStarter.swap_partners(elem(a, 1))

@@ -479,7 +479,7 @@ defmodule Website45sV3Web.SlotRoutingTest do
       {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play?#{[h: token]}")
 
       assert has_element?(view, "#queue-seat-2.seat-mine")
-      assert {_version, _players, [nil, nil, {_name, ^user}, nil]} = QueueStarter.lineup()
+      assert {_version, [nil, nil, {_name, ^user}, nil], nil} = QueueStarter.lineup()
       QueueStarter.release_player(user)
     end
 

@@ -26,8 +26,11 @@ measured, what was changed, and what was left alone and why.
 - **About half of the CPU the load test measured is the Erlang VM
   spinning while it waits for work.** With three VM flags the same 600
   players cost 0.20 cores instead of 0.37, with the same response times.
-  The flags are in the release since 2026-12-11 (`rel/vm.args.eex`); see
+  The flags are live since v2.0.1.64 (2026-12-11, `rel/vm.args.eex`); see
   "Where the CPU goes instead".
+- **On the production box the three together took a seated player from
+  about 2 ms of vCPU a second to 0.7 to 0.9**, the same evening
+  (capacity.md, "v2.0.1.64 on the box").
 
 ## Recordings
 
@@ -157,7 +160,10 @@ Reading it:
   stored, no film, the page's reconnect carried on in the same log.
 - The two "nothing logged" rows differ by the redraw change above and the
   capacity changes of the same day.
-- Not measured on the production box, and not at its ceiling.
+- On the production box the same evening, tap log, VM flags and redraw
+  change together: 0.27 vCPUs at 400 players against 0.88 for v2.0.1.63
+  with its film, 460 MB against 857 MB (capacity.md, "v2.0.1.64 on the
+  box"). The three were not measured apart there.
 
 The change the same morning that left the glide and fade copies out of
 the film (`blockSelector`) was never released and went with the film.
@@ -214,6 +220,36 @@ classes. They are now assigned on the socket when a view arrives
 
 What is still sent with every update is what changed: whose turn it is,
 the card that was played, which cards in the hand can be tapped.
+
+### What is still sent for nothing
+
+Looked at again on 2026-12-11 after the release, with every update of a
+replayed game written out (`PROFILE_OUT`, `table_redraw_diffs.json`) and
+each value compared with the last one sent in the same place:
+
+| Phase | Bytes an update | Repeats what the browser has | Templates |
+| --- | --- | --- | --- |
+| Playing (182 of 253 updates) | 1,055 | 190 (18%) | 173 (16%) |
+| Bidding | 2,169 | 522 (24%) | 714 (33%) |
+| The keep | 1,389 | 264 (19%) | 465 (34%) |
+| A hand's results | 3,081 | 515 (17%) | 1,692 (55%) |
+| The whole game | 1,308 | 20% | 25% |
+
+- **A fifth of the bytes repeat a value the browser already has.** Most
+  of it is the hand: `render_player_hand/1` assigns its cards, whether
+  they are locked and the rest inside the render, the same pattern the
+  top bar had, so the section's attributes (`data-count`, the class,
+  `data-locked`) go out with every update. Assigning them on the socket
+  in `assign_table/1` would stop it.
+- **A quarter are templates**: the markup of a card or a panel, sent the
+  first time a place on the table shows one (an empty trick slot that
+  gets a card, the bid keys, the score sheet). That is how LiveView
+  works; only fewer conditional branches would lower it.
+- **It was left as it is.** The redraw is about a third of a seated
+  player's CPU and bytes are not all of the redraw's cost, so the fifth
+  is worth a few percent of a player. The box's limits are elsewhere now
+  (capacity.md, "v2.0.1.64 on the box": the people waiting for a table),
+  and the hand is where lost taps have come from before.
 
 ### Not done: drawing the table in the browser
 
@@ -280,8 +316,11 @@ so from the first release after v2.0.1.63. Two things follow:
 
 - The capacity figures of 2026-12-11 were measured with the spinning.
   The same players will show less CPU on the box, so `Website45sV3.Load`
-  calls the site full later than those figures say. One run on the
-  production box at the ceiling, with the flags, is still owed.
+  calls the site full later than those figures say. Measured on the box
+  the same evening with the flags live: the VM's schedulers were 15% at
+  work, 0.7% spinning and 84% asleep at about 500 seated, and the site
+  called itself full at about 1,200 scripted players where it had at
+  about 800 (capacity.md, "v2.0.1.64 on the box").
 - To run an image without them for a comparison, give the container
   `ERL_ZFLAGS="+sbwt medium +sbwtdcpu short +sbwtdio short"` (the VM's
   defaults; flags given last win).

@@ -242,7 +242,12 @@ query, all 800 seated. The figures and what the limit does are in
 the machine"). One correction to the tables above came out of it: the
 "recording batch" times are mostly the test rig's upload path, not the
 database, whose commits never took over 51 ms at 400 recorded players.
-The list below is as it was written.
+All of it was released that evening as v2.0.1.64, with the tap log and the
+VM flags of item 6, and loaded on the box again: 1,200 scripted players
+seated with the site's own limits on, a seated player at a third to a
+half of the CPU, and a new weakest point, the public queue once the site
+is full (capacity.md, "v2.0.1.64 on the box"). The list below is as it
+was written.
 
 
 1. **Stop the two crashes when the database is busy** (`played_before?`

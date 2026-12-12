@@ -5,46 +5,55 @@ that was measured. Written 2026-12-02 from a load test of the deployed image
 (v2.0.1.42, digest `sha256:ab5b10e0…`) on the laptop, and corrected
 2026-12-11 from a test of v2.0.1.63 on the production box itself
 ([capacity-report-2026-12-11.md](capacity-report-2026-12-11.md) has that
-test's tables, every limit by service and what could be changed). Rerun the
+test's tables, every limit by service and what could be changed). The
+changes that came out of it were released the same evening as v2.0.1.64
+and measured on the box again ("v2.0.1.64 on the box" below). Rerun the
 test (below) after anything that changes what a move or a page costs, and
 update the numbers here.
 
 ## The short version
 
 - What costs is a **seated person**, not a game. Their page is redrawn on
-  every move and their browser sent a session-recording batch every 10 s.
-  Bots and the game process itself are close to free. **Since 2026-12-11
-  (not released yet) the page is not recorded**: it sends its taps every
-  30 s, which on the laptop cost about a third of what the recording did
-  in CPU and 370 MB less memory at 400 players
-  ([table-redraw.md](table-redraw.md), "The tap log"). Every "recorded"
-  figure below is the recording's and is higher than the tap log's; they
-  have not been measured again on the box.
-- **Measured on the box (2026-12-11): about 900 people playing at once**,
-  taps answered in under 0.1 s. At about 1,000 playing (1,640 connections)
-  it was overloaded. The cap of 500 is about 55% of that.
+  every move and their browser sends a batch of taps every 30 s. Bots and
+  the game process itself are close to free.
+- **v2.0.1.64 on the box (2026-12-11, evening): 1,200 scripted players
+  seated with the site's own limits on**, taps answered in 2 ms typically
+  and 22 ms for the slowest 5%, the CPU graph at a third. With the limits
+  lifted 1,600 were seated (taps 16 / 107 ms through the test's tunnels);
+  where it gives way above that is not measured. v2.0.1.63, the same
+  afternoon, held about 900 and was overloaded at 970 playing with 1,640
+  connected.
+- **A seated person costs 0.7 to 0.9 ms of vCPU time a second and about
+  0.8 MB**, a third to a half of what a recorded one cost on v2.0.1.63
+  (1.7 to 2.2 ms, 1.2 MB). Three changes did it: taps logged in place of a
+  film of the page, the VM no longer spinning while idle, a smaller
+  update of the table ([table-redraw.md](table-redraw.md)).
 - **The box's 4 vCPUs do the work of 2 cores.** Two busy vCPUs run at full
   speed, a third and fourth add nothing (`openssl speed -multi 1..4`: 1.0,
   1.9, 1.9, 2.0). So 50% on the CPU graph is a full box, and CPU time per
   player doubles past it. The 2026-12-02 figures below assumed four real
   cores.
-- On the box one seated person costs about **1.3 ms of vCPU time a second**
-  when not recorded (1.2 vCPUs at 900), somewhat more when recorded, about
-  **1.2 MB** of memory and **0.1 synced SQLite writes a second**.
-- **With recorded players the database's 3 connections gave way before the
-  CPU**, somewhere between 400 and 800 players: recordings stopped, and a
-  game page's first load crashed. Fixed the same day (not released yet):
-  one process writes the recording batches and site events, in groups; 8
-  connections that wait half a second; the two crashing queries no longer
-  crash. The same load then seated all 800 with no crashed page and no
-  refused query ("After the database changes" below).
-- Memory and disk are not the limit: 1,200 connected is 1.4 GB, and the disk
-  was never more than a few percent busy.
-- **The limit is the machine, not a count** (since 2026-12-11; before, 500
+- **The database no longer gives way first.** On v2.0.1.63 its 3
+  connections did, between 400 and 800 recorded players: recordings
+  stopped and a game page's first load crashed. Since v2.0.1.64 one
+  process writes the tap logs and site events in groups, there are 8
+  connections that wait half a second, and the two crashing queries no
+  longer crash: no crashed page and no refused query at any step up to
+  1,600.
+- **The limit is the machine, not a count** (since v2.0.1.64; before, 500
   seated people): new games are refused while the box's CPU or memory is
-  seven tenths used, with recording given up first and the per-network
-  limits tightening on the way ("The limit is the machine" below). Peak so
-  far is 8 people seated at once.
+  seven tenths used, with batches of taps dropped first and the
+  per-network limits tightening on the way ("The limit is the machine"
+  below). With the test's own clients on the box that was at about 1,200
+  scripted players.
+- **What gives way first now is the public queue, once the site is full.**
+  The people held out wait in one line, and every change to the line is
+  sent whole to every page waiting in it. 600 waiting cost the box more
+  than 1,200 playing; past about 1,000 waiting the queue stops answering
+  and pages crash ("With the site's own limits on" below). Not fixed.
+- Memory and disk are not the limit: 1,200 seated is 1.2 GB, and the disk
+  was never more than a few percent busy.
+- Peak so far is 8 people seated at once.
 
 ## What limits what
 
@@ -58,8 +67,8 @@ update the numbers here.
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
 | Remembered table codes | 40,000 (a quarter of the 160,000 codes), each for 30 days from when its table was last made or opened again | `TableCodes`, `:max_table_codes` | Past 40,000 the codes unused longest are forgotten first, so a new table always gets a code; a forgotten code's link says "No table KWPX". A closed table's link opens it again as an empty lobby, counted against the network's 10 new tables an hour. Rows in SQLite (`table_codes`), about 20 bytes each. |
 | Open files in the app container | 65,536 (live since v2.0.1.44; Docker's default was 1,024) | `deploy/contabo/docker-compose.yml`, `ulimits` | Every open page of the site is a socket. At the limit the app cannot accept connections or open files at all, games or not. At 1,024 that was about 1,000 open pages. |
-| nginx connections | 4 workers × 8,192 once `deploy/contabo/nginx/nginx.conf` is mounted on the host (4 × 1,024 with the image's own file, which is what runs until then); a proxied socket uses two | `deploy/contabo/nginx/nginx.conf` | About 16,000 open pages (2,000 before). New connections fail; open pages and games carry on. |
-| Pages and socket connections one address asks for | 20 a second, 100 at once; static files and the deploy's own checks not counted (in the repo since 2026-12-11, on the host once `site.conf` is copied there) | `deploy/contabo/nginx/conf.d/site.conf`, `limit_req` | 429. A page's socket tries again by itself. nginx logs a warning ("limiting requests"). |
+| nginx connections | 4 workers × 8,192 (on the host since 2026-12-11 22:16 UTC; 4 × 1,024 with the image's own file before); a proxied socket uses two | `deploy/contabo/nginx/nginx.conf` | About 16,000 open pages (2,000 before). New connections fail; open pages and games carry on. |
+| Pages and socket connections one address asks for | 20 a second, 100 at once; static files and the deploy's own checks not counted (on the host since 2026-12-11 22:07 UTC) | `deploy/contabo/nginx/conf.d/site.conf`, `limit_req` | 429. A page's socket tries again by itself. nginx logs a warning ("limiting requests"). |
 | Events one game page sends | 20 a second, 40 at once | `Website45sV3Web.EventRate`, attached in `GameLive.mount/3` | The rest are dropped unanswered; the first drop on a page is a warning in the log. The fastest run of taps in a game is six. |
 | Open connections from one address | 100 | `deploy/contabo/nginx/conf.d/site.conf`, `limit_conn per_addr` (since 2026-12-02) | The 101st gets 429 and nginx logs a warning ("limiting connections by zone \"per_addr\""). The address is the Cloudflare visitor (`real_ip_header`, trusted only from Cloudflare's ranges), or the connecting address for anyone reaching the origin directly. Without it one script could hold all ~2,000 nginx connections. Connections still sending their request headers are not counted (nginx's 60 s `client_header_timeout` bounds those). |
 | Tap log on a filling server | at three quarters full a batch of taps is dropped; the page keeps sending, and the log picks up again when there is room | `Analytics.append_taps/3` (`:shed`) | The seats keep playing. Nothing in the log: the "Server full" lines bracket it. |
@@ -295,7 +304,8 @@ at the owner's word one minute into its last step.
   measured.** With 0.8 they were (784 seated of 1,200 asked, the 16 short
   being the script's players giving up), but taps slowed to 0.27 s for the
   slowest 5% while 400 pages waited for a table; that is why it is 0.7
-  now. The run that would show 0.7 doing better was the one stopped.
+  now. The run that would show 0.7 doing better was the one stopped. (Run
+  that evening on v2.0.1.64: "v2.0.1.64 on the box" below.)
 - **What was recorded is not measured either.** The script sends its
   batches whether or not the server keeps them, and the test copy's
   database went with it. By the readings, pages that opened after about
@@ -311,6 +321,105 @@ at the owner's word one minute into its last step.
 - The live site, probed every 10 s through both tries: every answer a
   200, none over 0.5 s. Nobody was seated on it; the run waited 20 minutes
   for a solo player to finish first.
+
+## v2.0.1.64 on the box (2026-12-11, evening)
+
+v2.0.1.64 has everything above plus the tap log in place of the recording
+and the VM flags that stop idle schedulers spinning
+([table-redraw.md](table-redraw.md)). It went live at 22:15 UTC, the host's
+nginx files with it, and was then loaded as a test copy beside the live
+site, like the runs above. Nobody was seated on the live site during a run.
+
+### Against v2.0.1.63, the same hour
+
+Clients on the laptop through the twenty tunnels, limits lifted, players
+arriving 12.5 a second, measured from 90 s after each step's first arrival.
+v2.0.1.63 was sent the 28 KB recording batches it took (`--film`),
+v2.0.1.64 the tap batches it takes.
+
+| | v2.0.1.63 | v2.0.1.64 |
+| --- | --- | --- |
+| Seated, of 400 and of 800 | 400, 741 | 400, 800 |
+| App, vCPUs at 400 | 0.88 | 0.27 |
+| App, vCPUs at 800 | 1.25, with 512 recordings stopped | 0.66 |
+| Memory at 400 / 800 | 857 MB / 1,074 MB | 460 MB / 819 MB |
+| Tap at 400, typical / slowest 5% | 10 / 91 ms | 10 / 52 ms |
+| Tap at 800 | 11 / 61 ms | 10 / 61 ms |
+| Bytes an update of the table, on the wire | about 1,650 | about 1,275 |
+| Crashed game pages | 59 | 0 |
+| Queries refused for want of a connection | 118 | 0 |
+| Site events lost | 270 | 0 |
+| Recordings stopped while playing | 512 | none to stop; no batch of taps refused |
+
+v2.0.1.64 went on in the same run to 1,200 (1,198 seated, 1.12 vCPUs,
+1,158 MB, taps 14 / 81 ms) and 1,600 (all 1,600 seated within 50 s, the app
+at 1.1 to 1.4 vCPUs, the CPU graph at 44 to 50% with the tunnels' sshd in
+it, taps 16 / 107 ms). No crashed page and no refused query at any step.
+In the afternoon v2.0.1.63 was overloaded at 1,640 connections with 970
+playing (97% on the graph, taps 152 / 622 ms).
+
+- **A seated player costs a third to a half of the CPU a recorded one
+  did**: 0.7 to 0.9 ms of vCPU a second at 400 to 1,200 seated, against
+  1.7 to 2.2 ms recorded on v2.0.1.63 (and 1.3 ms for one it did not
+  record). Memory is about 0.8 MB a player, from 1.2 MB.
+- **The spinning is gone on the box too.** The test copy's own accounting
+  (`:msacc`, 30 s, about 500 seated, in a run spoiled otherwise by the laptop's network): schedulers 15% at work, 0.7%
+  spinning, 84% asleep. The container's CPU and the VM's count of work now
+  agree, so the CPU figure follows the players.
+- **The writer.** Its commits, traced for 50 s twice at about 500 seated
+  with pages coming and going: 6 to 7 ms typical, 27 to 30 ms for the
+  slowest 5%, half a second the slowest, the writer in a commit 30% of
+  the time. In the 30 s in which the last 400 of 1,600 arrived the box
+  was at 71% and the writer did not keep up: 133 writes (taps and site
+  events) were not saved, in one warning. 354 more when the script closed
+  1,600 pages at once. Nothing crashed either time.
+- What the copy stored in that 11-minute run: 1,866 tap logs, 174,861
+  taps, 249 game logs, 11,271 site events, a 38 MB database.
+
+### With the site's own limits on
+
+The limits as released (full at 0.7, `--limits machine`), 400 more players
+asked for every 150 s. For this run the clients ran on the box itself,
+straight to the test copy (`--engine docker`; the laptop had moved to a
+slower network, which broke a run through the tunnels). So the tap times
+have no trip to the laptop in them, and the clients' own CPU, 0.1 to 1.0
+vCPUs, is in what the machine reads, as the tunnels' was.
+
+| Asked | Seated | App, vCPUs | CPU graph | Memory | Tap, typical / slowest 5% | Waiting for a table |
+| --- | --- | --- | --- | --- | --- | --- |
+| 400 | 400 | 0.22 | 9% | 406 MB | 2 / 4 ms | 0 |
+| 800 | 800 | 0.65 | 22 to 30% | 877 MB | 2 / 10 ms | 0 |
+| 1,200 | 1,200 | 0.98 | 33 to 37% | 1.2 GB | 2 / 22 ms | 0 |
+| 1,600 | 1,170, then 988 as the first games ended | 2.1 | 50 to 59% | 1.9 GB | 12 / 163 ms | 430 to 600 |
+| 2,000 | 574 and falling | 2.7 to 3.0 | 92 to 96% | 1.6 GB | 19 / 187 ms | 1,000 to 1,400 |
+
+- **The site now seats 1,200 scripted players and calls the box full
+  there**, where it called it full at about 800 in the afternoon. At
+  1,200 the machine read 1.3 to 1.5 busy vCPUs, 0.4 to 0.6 of them the
+  test's own clients. "Server full" was logged twice and "has room again"
+  once in the whole run.
+- **The seated stay playable past it.** With 600 and then over 1,000
+  people held out, taps were 0.16 to 0.19 s for the slowest 5%. In the
+  afternoon's run with full at 0.8 they were 0.27 s with 400 held out.
+- **The people held out are now what overloads the box.** The app used
+  1.0 vCPU with 1,200 seated and nobody waiting, and 2.1 with 990 seated
+  and 600 waiting: the waiting cost more than the playing. The public
+  queue is one line, and every change to it (someone joins, leaves, is
+  dealt in) sends the whole line to every page that has the queue open
+  (`QueueStarter.announce/1`, `{:queue_players, version, players, seats}`),
+  so its cost goes with the square of the line. That is read from the
+  code and the figures; it was not profiled.
+- **Past about 1,000 waiting the queue stops answering.** In the last
+  step calls to `QueueStarter` timed out after 5 s: 24 requests for
+  `/play` answered 500, and 655 queue pages crashed as they closed
+  (`QueueLive.terminate/2`, `release_player`), 167 more when the script
+  ended. Games in progress carried on. A game that ends while the site is
+  full sends its four players into that same line, which is why "seated"
+  falls in the last two rows.
+- A refused table still logs a line each try: 2,281 "not started: the
+  server is full" warnings in 13 minutes.
+- The live site was probed from outside every 10 s through the evening's
+  tunnel runs: 122 answers, all 200, none over 0.5 s.
 
 ## Measurements on the laptop (2026-12-02)
 
@@ -434,6 +543,25 @@ the box with the live site):
 - A scripted player whose game page crashes goes back to `/play` and waits
   there, since the script does not press Rejoin. "seated" then falls short
   of the connections; the tables keep moving on bots.
+- **Or run the clients on the box itself** (2026-12-11, evening, when the
+  laptop's network could not carry 1,200 players through the tunnels:
+  multi-second taps and thousands of client errors against an idle
+  server). A Python venv with `websockets` in a scratch folder on the
+  host, the script copied there, five processes at `nice -n 10` with
+  `--url http://<the copy's bridge address>:4000 --engine docker
+  --container ff-loadtest`, started with `setsid` so a closed laptop does
+  not end the run. They cost the box 0.1 vCPUs at 400 players and 0.5 at
+  1,200, about what the tunnels' sshd did, and the tap times have no trip
+  to the laptop in them (2 ms where the tunnels showed 10). Remove the
+  folder afterwards.
+- **Stop when someone sits down on the live site.** A loop beside the
+  clients reads the live container's log every 15 s for "Game ... starting"
+  or "joined (" and kills them. It fired once that evening, seconds after
+  a player joined. An `rpc` into the live container for the same question
+  costs a second of CPU each time.
+- A laptop that sleeps mid-run leaves twenty dead tunnels holding their
+  ports: `kill -9` them before opening new ones, and run the clients under
+  `systemd-inhibit --what=idle:sleep`.
 
 Things that went wrong and how to avoid them:
 
@@ -576,21 +704,34 @@ the limits above, not tested:
 
 ## Not done (in order of value)
 
-From the 2026-12-11 tests, ahead of the older items:
+From the 2026-12-11 tests, ahead of the older items. (Released that
+evening as v2.0.1.64: the changes, the nginx files on the host, and the
+1,200 step with the limits as committed.)
 
-- **Release the changes.** Everything under "After the database changes"
-  and "The limit is the machine" is on main and not deployed.
-- **Run the last step again**: 1,200 asked with the limits as committed
-  (`--limits machine`), to see the 400 who do not fit kept out without
-  slowing the 800 who do, and count what was recorded (the `replays` and
-  `replay_chunks` tables of the test copy, before it is removed). About 10
-  minutes on the box, when nobody is seated.
-- **Put the nginx files on the host**: copy `site.conf` and reload (the
-  request limit), and mount `nginx.conf` (more connections), which
-  recreates the nginx container and drops every open page for a few
-  seconds. `check-drift.sh` reports both until then.
-- **More than about 900 at once needs a machine with dedicated cores.**
-  Nothing else moves the ceiling much.
+- **The public queue when the site is full.** Every change to the line
+  sends the whole line to every waiting page, and a full site holds
+  everyone it refuses in that line: 600 waiting cost more CPU than 1,200
+  playing, and past about 1,000 `QueueStarter` stops answering ("With the
+  site's own limits on"). Two ways, not exclusive: send a page the four
+  seats, its own place and a count instead of the line; and past some
+  length of line refuse the join with "Server full" instead of queueing
+  it. Until then the limit protects the people playing, not the box.
+- **Where the box gives way with the limits lifted.** 1,600 seated was
+  fine; 2,000 and 2,400 were started twice on the evening of 2026-12-11
+  and stopped both times within two minutes because a player sat down on
+  the live site. It needs 15 minutes with nobody on it (07:00 to 07:30
+  UTC is the emptiest half hour).
+- **The 0.7.** With the clients' CPU out of the reading (a real crowd
+  brings none), full would come at about 1,700 scripted players by the
+  1,200 figure (0.98 vCPUs for 1,200, full at 1.4). Not measured, and not
+  worth raising before the queue is fixed.
+- **One log line a refused table**: 2,281 "not started: the server is
+  full" warnings in 13 minutes on a full server.
+- **A fifth of a table update repeats what the browser has**
+  ([table-redraw.md](table-redraw.md), "What is still sent for nothing").
+  Worth a few percent of a seated player.
+- **More than this needs a machine with dedicated cores.** Four real
+  cores would roughly double everything above.
 
 1. **Tell someone when the day's recording budget is spent.** It is one
    warning in the app's log; the daily health line and the host's alert

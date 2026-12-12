@@ -35,8 +35,9 @@ different --offset, the first as above and the rest with --secondary, and
 --timed so their measuring windows stay together. --ssh HOST reads the
 container through `ssh HOST docker exec` when the copy under test runs on
 another machine and --url names ssh tunnels to it (several, comma
-separated). docs/capacity.md has the whole recipe and what it costs the
-machine.
+separated). --engine docker is for clients running on that machine
+itself, beside the container. docs/capacity.md has the whole recipe and
+what it costs the machine.
 """
 import argparse
 import asyncio
@@ -356,7 +357,7 @@ def in_container(args, container=None, timeout=120):
     if ARGS.ssh:
         command = ["ssh", ARGS.ssh, " ".join(shlex.quote(a) for a in ["docker", *command])]
     else:
-        command = ["podman", *command]
+        command = [ARGS.engine, *command]
     out = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     return (out.stdout + out.stderr).strip()
 
@@ -560,6 +561,9 @@ if __name__ == "__main__":
     parser.add_argument("--ssh", default=None,
                         help="the server's container runs under docker on this ssh host "
                              "(reach its port through an ssh tunnel given as --url)")
+    parser.add_argument("--engine", default="podman",
+                        help="docker when the script runs on the machine whose docker "
+                             "runs the container (the clients on the box itself)")
     parser.add_argument("--secondary", action="store_true",
                         help="one of several client processes: no caps, benchmark or snapshot")
     ARGS = parser.parse_args()

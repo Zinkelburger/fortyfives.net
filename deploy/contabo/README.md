@@ -317,11 +317,14 @@ it should open the table. An agent that changes the page head asks the
 owner to do this before the release is called done.
 
 In the logs a shared link looks like this, none of it a guest: a burst of
-`facebookexternalhit` requests for the link and, on some shares, an Android
-Chrome from Facebook's own addresses in the same minute (referrer
-`http://m.facebook.com`) that opens the link for about 30 seconds. That
-browser is seated at the table like anyone who opens the link ("Private
-lobby XXXX: ... joined (2 seated)", then "left") and writes no site events.
+`facebookexternalhit` requests for the link and, on some shares, a phone's
+browser from Facebook's own addresses in the same minute (referrer
+`http://m.facebook.com`) that opens the link for about 30 seconds. Until
+2026-12-14 that browser was seated at the table like anyone who opens the
+link, and on 2026-12-13 a game started with it. It is now kept out of a
+seat ("Private lobby XXXX: ... opened the link, no seat (checker)") and
+writes no site events. The rule, what it rests on and how to check it on
+the live site are in [docs/link-checkers.md](../../docs/link-checkers.md).
 
 ### Logs
 

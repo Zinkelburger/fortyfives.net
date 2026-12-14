@@ -33,8 +33,10 @@ defmodule Website45sV3Web.SlotRoutingTest do
 
   defp unique(prefix), do: prefix <> Integer.to_string(System.unique_integer([:positive]))
 
+  # A browser with the page in front of its visitor (`on_screen/1`).
   defp anon_conn(conn, user_id) do
     conn
+    |> on_screen()
     |> Phoenix.ConnTest.init_test_session(%{})
     |> Plug.Conn.put_session(:user_id, user_id)
   end

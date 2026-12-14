@@ -35,6 +35,20 @@ defmodule Website45sV3Web.ConnCase do
   end
 
   @doc """
+  Makes the pages this `conn` opens say they are in front of their visitor,
+  as a browser's does when it connects (`_vis`, seat_when_shown.mjs).
+
+  A friend table seats on arrival only a page that says so
+  (`QueueLive.sit_on_arrival/1`), and a test's page says nothing unless it
+  is told to. Other connect params on the `conn` are kept; ones put
+  afterwards replace this one.
+  """
+  def on_screen(conn) do
+    params = conn.private[:live_view_connect_params] || %{}
+    Phoenix.LiveViewTest.put_connect_params(conn, Map.put(params, "_vis", 1))
+  end
+
+  @doc """
   Setup helper that registers and logs in users.
 
       setup :register_and_log_in_user

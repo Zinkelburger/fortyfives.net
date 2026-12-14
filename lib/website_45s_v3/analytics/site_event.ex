@@ -27,6 +27,9 @@ defmodule Website45sV3.Analytics.SiteEvent do
   `"rules_print"`, plus `"rules_replay"` (replay `stage` `"started"` or `"done"`);
   from any page `"client_error"` (see
   `Website45sV3Web.ClientEvents`).
+  At a friend table's link: `"seat_held"`, the page was not seated on
+  arrival because nobody was looking at it (`why` `"hidden"`; see
+  `docs/link-checkers.md`); a `"queue_join"` follows once it is.
   On `/users/register`: `"signup_error"`, something the form told the
   visitor was wrong (`field`, the `error` message, and `at` `"typing"` or
   `"submit"`; never what was typed), once per page for each.
@@ -42,7 +45,7 @@ defmodule Website45sV3.Analytics.SiteEvent do
   @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused
              partners_opened partners_changed next_game start_now link_copied
              play_along rules_read rules_jump rules_print rules_replay client_error page_leave
-             page_hidden page_shown tap page_exit no_connect signup_error)
+             page_hidden page_shown tap page_exit no_connect signup_error seat_held)
 
   schema "site_events" do
     field :visitor_id, :string

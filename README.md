@@ -151,6 +151,9 @@ and the load test behind them are in [docs/capacity.md](docs/capacity.md).
 What one seated player costs the server (the table's redraw, a session
 recording, the VM's idle spinning) and the benchmark for it are in
 [docs/table-redraw.md](docs/table-redraw.md).
+Why a friend table seats only a page somebody is looking at (Meta's link
+checker took a seat once), and how to check that it holds, is in
+[docs/link-checkers.md](docs/link-checkers.md).
 
 For local app-only access, `docker-compose.yml` binds the Phoenix port to
 `127.0.0.1`; place a TLS reverse proxy in front before exposing it publicly.

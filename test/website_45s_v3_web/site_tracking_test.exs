@@ -169,6 +169,31 @@ defmodule Website45sV3Web.SiteTrackingTest do
     assert [%SiteEvent{referrer: "facebook.com"}] = events()
   end
 
+  # 2026-12-13: it came as an iPhone's Safari in a size of its own, was
+  # counted as a visitor and as a person at a table.
+  test "a page from Meta's own network is not a visitor, whatever its browser looks like",
+       %{conn: conn} do
+    safari =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 " <>
+        "(KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+
+    scan = fn conn, from ->
+      conn
+      |> put_req_header("user-agent", safari)
+      |> put_req_header("x-forwarded-for", from)
+      |> put_connect_params(%{"_vw" => 440, "_vh" => 956, "_ref" => "http://m.facebook.com"})
+      |> live(~p"/rules")
+    end
+
+    {:ok, _view, _html} = scan.(conn, "2a03:2880:22ff:7::face:b00c")
+    {:ok, _view, _html} = scan.(conn, "173.252.127.9")
+    assert events() == []
+
+    # The same phone on its owner's network is one.
+    {:ok, _view, _html} = scan.(conn, "2601:189:8000::17")
+    assert [%SiteEvent{referrer: "m.facebook.com", device: "mobile"}] = events()
+  end
+
   test "crawlers are not recorded", %{conn: conn} do
     conn = put_req_header(conn, "user-agent", "Mozilla/5.0 (compatible; Googlebot/2.1)")
     {:ok, _view, _html} = live(conn, ~p"/rules")

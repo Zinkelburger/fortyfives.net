@@ -38,6 +38,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3.Game.QueueStarter
   alias Website45sV3.Game.TableCode
   alias Website45sV3.Game.TableCodes
+  alias Website45sV3.LinkCheckers
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3.Turnstile
@@ -86,6 +87,9 @@ defmodule Website45sV3Web.QueueLive do
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
         returning: returning?(socket),
+        on_screen: on_screen?(socket),
+        link_checker: link_checker?(socket),
+        seat_held: nil,
         queue_seats: [nil, nil, nil, nil],
         queue_place: nil,
         queue_version: 0,
@@ -669,17 +673,68 @@ defmodule Website45sV3Web.QueueLive do
   # the link means they came to play. There is no Join or Leave; going to
   # another page gives the seat up. Only a lobby still filling seats them
   # this way; a table that is playing shows its open seats to choose from.
+  #
+  # A person, that is. A link sent in a message is also opened by programs
+  # (`LinkCheckers`), and one of them was seated as a guest's partner. So
+  # the seat waits for a page nobody is looking at (`unseen/1`); such a
+  # page still shows the lobby, and a tap on an open seat takes it.
   defp sit_on_arrival(socket) do
     %{private_id: id, table: table, in_queue: in_queue} = socket.assigns
 
     if is_binary(id) and table == nil and not in_queue and free_to_sit?(socket) and
          not Slot.draining?() do
-      from = friend_table_id(socket)
-      socket = socket |> leave_friend_table() |> join_queue()
-      if socket.assigns.in_queue, do: socket, else: back_to_table(socket, from)
+      case unseen(socket) do
+        nil -> socket |> assign(seat_held: nil) |> sit_down()
+        why -> hold_seat(socket, why)
+      end
     else
       socket
     end
+  end
+
+  defp sit_down(socket) do
+    from = friend_table_id(socket)
+    socket = socket |> leave_friend_table() |> join_queue()
+    if socket.assigns.in_queue, do: socket, else: back_to_table(socket, from)
+  end
+
+  # Why nobody can be looking at this page, or `nil` when someone is:
+  #
+  #   * "checker": it comes from a network only link checkers use, or says
+  #     it fetches previews. Never seated on arrival, whatever it says of
+  #     itself afterwards.
+  #   * "hidden": the page did not say it is on a screen. A link checker's
+  #     page never is; a person's is in a background tab, or being loaded
+  #     ahead by the browser, and takes its seat the moment they turn to it
+  #     (`"on_screen"`). A page that says nothing counts as hidden.
+  defp unseen(%{assigns: %{link_checker: true}}), do: "checker"
+  defp unseen(%{assigns: %{on_screen: false}}), do: "hidden"
+  defp unseen(_socket), do: nil
+
+  # Said once for a page, in the log and (for a visitor who is tracked) the
+  # site events: the way to see afterwards who was kept out of a seat.
+  defp hold_seat(%{assigns: %{seat_held: why}} = socket, why), do: socket
+
+  defp hold_seat(socket, why) do
+    %{private_id: id, user_id: user_id} = socket.assigns
+
+    Logger.info(
+      "Private lobby #{lobby_label(id)}: #{String.slice(user_id, 0, 8)} opened the link, no seat (#{why})"
+    )
+
+    SiteTracking.track(socket, "seat_held", %{data: %{why: why}})
+    assign(socket, seat_held: why)
+  end
+
+  # Whether the page said, as it connected, that it is in front of its
+  # visitor (`_vis`, arrival.mjs).
+  defp on_screen?(socket),
+    do: connected?(socket) and (get_connect_params(socket) || %{})["_vis"] == 1
+
+  defp link_checker?(socket) do
+    connected?(socket) and
+      (LinkCheckers.address?(client_ip(socket)) or
+         LinkCheckers.fetcher?(get_connect_info(socket, :user_agent)))
   end
 
   # No game holds the player back: they have none, or a friend table's,
@@ -781,6 +836,15 @@ defmodule Website45sV3Web.QueueLive do
     if socket.assigns[:in_queue], do: leave_queue(socket, "disconnect")
     :ok
   end
+
+  # The page came to the front (`SeatWhenShown` in app.js): its visitor is
+  # looking at it, and takes the seat that waited for them.
+  def handle_event("on_screen", _params, %{assigns: %{seat_held: "hidden"}} = socket) do
+    socket = assign(socket, on_screen: true)
+    {:noreply, if(connected?(socket), do: sit_on_arrival(socket), else: socket)}
+  end
+
+  def handle_event("on_screen", _params, socket), do: {:noreply, socket}
 
   def handle_event("join", _params, socket) do
     cond do
@@ -1530,6 +1594,7 @@ defmodule Website45sV3Web.QueueLive do
         socket
         |> assign(
           in_queue: true,
+          seat_held: nil,
           server_full: false,
           network_limit: nil,
           queue_joined_at: System.monotonic_time(:millisecond)
@@ -2401,6 +2466,7 @@ defmodule Website45sV3Web.QueueLive do
           locked={@active_game != nil}
           swap={@in_queue}
         />
+        <div :if={@seat_held == "hidden"} id="seat-when-shown" phx-hook="SeatWhenShown" hidden></div>
 
         <.server_full :if={@in_queue and @server_full} />
         <ActiveGame.card :if={@active_game} game={@active_game} />

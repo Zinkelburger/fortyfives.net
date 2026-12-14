@@ -29,6 +29,7 @@ import {MoveTree, KeepInView} from "./move_tree.mjs"
 import {createTapLog} from "./tap_log.mjs"
 import {createArrival} from "./arrival.mjs"
 import {createPageSignals} from "./page_signals.mjs"
+import {onScreen, createSeatWhenShown} from "./seat_when_shown.mjs"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 
@@ -253,6 +254,9 @@ const arrival = createArrival()
 // What only the browser sees of a page: hidden, left, never connected
 // (page_signals.mjs). The hook is in the app layout, on every page.
 Hooks.PageSignals = createPageSignals().hook
+// A friend table's seat waits for a page somebody is looking at
+// (seat_when_shown.mjs): `_vis` below says whether this one is.
+Hooks.SeatWhenShown = createSeatWhenShown()
 let liveSocket = new LiveSocket("/live", Socket, {
   params: () => ({
     _csrf_token: csrfToken,
@@ -260,6 +264,7 @@ let liveSocket = new LiveSocket("/live", Socket, {
     _vh: window.innerHeight,
     _ref: document.referrer,
     _name: storedName(),
+    _vis: onScreen() ? 1 : 0,
     ...arrival.params()
   }),
   hooks: Hooks,

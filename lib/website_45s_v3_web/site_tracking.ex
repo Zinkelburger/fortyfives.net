@@ -42,6 +42,7 @@ defmodule Website45sV3Web.SiteTracking do
   alias Website45sV3.Analytics.SiteEvent
   alias Website45sV3.Analytics.UserAgent
   alias Website45sV3.Analytics.Writer
+  alias Website45sV3.LinkCheckers
   alias Website45sV3.Repo
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Turnstile
@@ -118,10 +119,13 @@ defmodule Website45sV3Web.SiteTracking do
 
   @doc """
   Puts the client's address on a context from `visitor_context/4`, for the
-  per-network limit. Only the limiter sees it; it is never stored.
+  per-network limit. Only the limiter sees it; it is never stored. An
+  address only link checkers come from (`LinkCheckers`) is no visitor's:
+  `nil`, whatever its browser looks like.
   """
-  def put_client(%{} = context, client_ip) when is_binary(client_ip),
-    do: Map.put(context, :client, client_ip)
+  def put_client(%{} = context, client_ip) when is_binary(client_ip) do
+    if LinkCheckers.address?(client_ip), do: nil, else: Map.put(context, :client, client_ip)
+  end
 
   def put_client(context, _client_ip), do: context
 
@@ -204,9 +208,12 @@ defmodule Website45sV3Web.SiteTracking do
   # Meta opens every link sent in a Messenger or Instagram message in a
   # scripted browser of its own, seconds after it is sent. It runs the page,
   # so it gets a socket, and its user agent is an ordinary Chrome's; what
-  # gives it away is a facebook.com referrer with one of its two fixed
-  # window sizes. Counted as visitors, these made every shared private table
-  # look like an invitation nobody accepted.
+  # gave it away at first was a facebook.com referrer with one of its two
+  # fixed window sizes. Counted as visitors, these made every shared private
+  # table look like an invitation nobody accepted. It has since come as an
+  # iPhone's Safari in another size, so the address it comes from is what
+  # is relied on (`put_client/2`); this stays for one that comes from
+  # somewhere new.
   defp link_scanner?(%{referrer: referrer, viewport_w: w, viewport_h: h})
        when referrer in ["facebook.com", "m.facebook.com"] and is_integer(w) and is_integer(h) do
     {w, h} == {412, 915} or (w == 1050 and h >= 1800)

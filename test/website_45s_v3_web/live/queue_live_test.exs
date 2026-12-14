@@ -27,8 +27,10 @@ defmodule Website45sV3Web.QueueLiveTest do
     private_id
   end
 
+  # A browser with the page in front of its visitor (`on_screen/1`).
   defp anon_conn(conn, user_id) do
     conn
+    |> on_screen()
     |> Phoenix.ConnTest.init_test_session(%{})
     |> Plug.Conn.put_session(:user_id, user_id)
   end
@@ -1101,7 +1103,9 @@ defmodule Website45sV3Web.QueueLiveTest do
       {:error, {:live_redirect, %{to: "/play/" <> private_id = path}}} =
         render_click(view, "create_private")
 
-      {:ok, _lobby, _html} = conn |> put_connect_params(%{"_name" => "Gran"}) |> live(path)
+      {:ok, _lobby, _html} =
+        conn |> put_connect_params(%{"_name" => "Gran"}) |> on_screen() |> live(path)
+
       assert [{"Gran", ^user}] = PrivateQueueManager.queue_players(private_id)
 
       # One that no longer passes is dropped.
@@ -1691,6 +1695,239 @@ defmodule Website45sV3Web.QueueLiveTest do
       # Anyone else finds the table, playing.
       assert {:ok, _view, html} = conn |> anon_conn(unique("qlt_user_")) |> live(path)
       assert html =~ "Game in progress"
+    end
+  end
+
+  # A friend table seats whoever opens its link, with nothing to tap. A link
+  # sent in a message is opened by more than the person it was sent to: on
+  # 2026-12-13 Meta's link checker was seated at a table as a guest's
+  # partner, and the game started with it (docs/link-checkers.md). These
+  # hold the rule that keeps it out: a seat is taken on arrival only by a
+  # page that is on a screen and does not come from a link checker.
+  describe "a link checker never takes a seat" do
+    # What the checker looked like that day, and the two it has been before.
+    @iphone "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 " <>
+              "(KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+    @android "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " <>
+               "Chrome/150.0.0.0 Mobile Safari/537.36"
+    @meta_address "2a03:2880:22ff:7::face:b00c"
+
+    # The lobby says in the log whom it did not seat, at a level the tests
+    # leave out.
+    setup do
+      Logger.put_module_level(Website45sV3Web.QueueLive, :info)
+      on_exit(fn -> Logger.delete_module_level(Website45sV3Web.QueueLive) end)
+    end
+
+    # A page as the checker's browser makes it: `vis` is what it says of
+    # being on a screen (`nil`: nothing).
+    defp checker_conn(conn, user_id, opts) do
+      params =
+        %{"_ref" => "http://m.facebook.com", "_vw" => 440, "_vh" => 956}
+        |> then(&if(opts[:vis] == nil, do: &1, else: Map.put(&1, "_vis", opts[:vis])))
+
+      conn
+      |> Phoenix.ConnTest.init_test_session(%{})
+      |> Plug.Conn.put_session(:user_id, user_id)
+      |> put_req_header("user-agent", opts[:agent] || @iphone)
+      |> then(&if(opts[:from], do: put_req_header(&1, "x-forwarded-for", opts[:from]), else: &1))
+      |> put_connect_params(params)
+    end
+
+    defp seated(private_id),
+      do: private_id |> PrivateQueueManager.queue_players() |> Enum.map(&elem(&1, 1))
+
+    test "a page that is not on a screen is not seated, and says so in the log", %{conn: conn} do
+      private_id = create_private_lobby(unique("qlt_user_"))
+      path = ~p"/play/private/#{private_id}"
+
+      for vis <- [0, nil, "1", true, 2] do
+        visitor = unique("qlt_user_")
+
+        log =
+          capture_log(fn ->
+            {:ok, view, _html} = conn |> checker_conn(visitor, vis: vis) |> live(path)
+
+            assert seated(private_id) == [], "seated a page that said #{inspect(vis)}"
+            refute has_element?(view, ".seat-mine")
+            # The lobby is drawn, with its open seats.
+            assert has_element?(view, "#seat-0")
+            assert has_element?(view, "#seat-when-shown[phx-hook=SeatWhenShown]")
+          end)
+
+        assert log =~ "#{String.slice(visitor, 0, 8)} opened the link, no seat (hidden)"
+      end
+    end
+
+    test "it takes its seat the moment it is shown", %{conn: conn} do
+      private_id = create_private_lobby(unique("qlt_user_"))
+      visitor = unique("qlt_user_")
+
+      {:ok, view, _html} =
+        conn |> checker_conn(visitor, vis: 0) |> live(~p"/play/private/#{private_id}")
+
+      assert seated(private_id) == []
+
+      render_hook(view, "on_screen", %{})
+
+      assert seated(private_id) == [visitor]
+      assert has_element?(view, ".seat-mine")
+      refute has_element?(view, "#seat-when-shown")
+      assert [%{data: %{"why" => "hidden"}}] = site_events(visitor, "seat_held")
+      assert [_join] = site_events(visitor, "queue_join")
+
+      # Said again, it changes nothing.
+      render_hook(view, "on_screen", %{})
+      assert seated(private_id) == [visitor]
+    end
+
+    test "a tap on an open seat seats a page that was not seated on arrival", %{conn: conn} do
+      private_id = create_private_lobby(unique("qlt_user_"))
+      visitor = unique("qlt_user_")
+
+      {:ok, view, _html} =
+        conn |> checker_conn(visitor, vis: nil) |> live(~p"/play/private/#{private_id}")
+
+      view |> element("#seat-2") |> render_click()
+
+      assert seated(private_id) == [visitor]
+      refute has_element?(view, "#seat-when-shown")
+    end
+
+    test "a page from Meta's network is never seated on arrival, whatever it says", %{conn: conn} do
+      private_id = create_private_lobby(unique("qlt_user_"))
+      path = ~p"/play/private/#{private_id}"
+
+      for agent <- [@iphone, @android],
+          from <- [@meta_address, "173.252.127.9", "69.171.250.3"] do
+        visitor = unique("qlt_user_")
+
+        log =
+          capture_log(fn ->
+            {:ok, view, _html} =
+              conn |> checker_conn(visitor, vis: 1, from: from, agent: agent) |> live(path)
+
+            assert seated(private_id) == [], "seated a page from #{from}"
+            # Nothing waits for it to be shown, and saying so seats nobody.
+            refute has_element?(view, "#seat-when-shown")
+            render_hook(view, "on_screen", %{})
+            assert seated(private_id) == []
+          end)
+
+        assert log =~ "#{String.slice(visitor, 0, 8)} opened the link, no seat (checker)"
+        # It is no visitor either.
+        assert site_events(visitor, "page_view") == []
+        assert site_events(visitor, "seat_held") == []
+      end
+    end
+
+    test "a program that says it fetches previews is never seated on arrival", %{conn: conn} do
+      private_id = create_private_lobby(unique("qlt_user_"))
+      path = ~p"/play/private/#{private_id}"
+
+      for agent <- [
+            "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+            "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)",
+            "WhatsApp/2.23.20.0",
+            "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
+            "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)"
+          ] do
+        {:ok, _view, _html} =
+          conn |> checker_conn(unique("qlt_user_"), vis: 1, agent: agent) |> live(path)
+
+        assert seated(private_id) == [], "seated #{agent}"
+      end
+    end
+
+    test "a person arriving from the Facebook or Instagram app is seated at once", %{conn: conn} do
+      in_app = [
+        @iphone <> " Instagram 458.0.0.33.128 (iPhone14,5; iOS 26_6_1; en_US; en; scale=3.00)",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 " <>
+          "(KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/540.0.0;FBDV/iPhone14,5]",
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " <>
+          "Version/4.0 Chrome/150.0 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/540.0.0.0;]",
+        @iphone
+      ]
+
+      # Home and mobile networks that Facebook's own preview fetches have
+      # come through on a guest's phone.
+      networks = ["2601:189:8000::17", "98.118.20.4", "2600:1000:b0a1::9", "2607:fb90::5"]
+
+      for {agent, from} <- Enum.zip(in_app, networks) do
+        private_id = create_private_lobby(unique("qlt_user_"))
+        visitor = unique("qlt_user_")
+
+        {:ok, view, _html} =
+          conn
+          |> checker_conn(visitor, vis: 1, from: from, agent: agent)
+          |> live(~p"/play/private/#{private_id}")
+
+        assert seated(private_id) == [visitor], "did not seat #{agent} from #{from}"
+        assert has_element?(view, ".seat-mine")
+        refute has_element?(view, "#seat-when-shown")
+        assert site_events(visitor, "seat_held") == []
+        assert [_view] = site_events(visitor, "page_view")
+      end
+    end
+
+    # 2026-12-13, table QTRH: the host sent the link by Instagram. Her
+    # friend and Meta's checker opened it in the same second, the host
+    # added one bot, and the game started with the checker as the friend's
+    # partner. Either sign alone has to be enough to keep it out.
+    test "the table that started with the checker in a seat waits for a fourth", %{conn: conn} do
+      on_exit(&kill_all_bots/0)
+
+      for {name, checker} <- [
+            {"as it came", [vis: 0, from: @meta_address]},
+            {"hidden, from an address not on the list", [vis: 0, from: "203.0.113.80"]},
+            {"saying it is on a screen, from Meta", [vis: 1, from: @meta_address]},
+            {"saying nothing of itself", [vis: nil]}
+          ] do
+        host = unique("qlt_user_")
+        friend = unique("qlt_user_")
+        private_id = create_private_lobby(host)
+        path = ~p"/play/private/#{private_id}"
+        Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{host}")
+
+        {:ok, host_view, _html} = conn |> anon_conn(host) |> live(path)
+        {:ok, _friend_view, _html} = conn |> anon_conn(friend) |> live(path)
+
+        capture_log(fn ->
+          {:ok, _checker_view, _html} =
+            conn |> checker_conn(unique("qlt_user_"), checker) |> live(path)
+        end)
+
+        assert Enum.sort(seated(private_id)) == Enum.sort([host, friend]), name
+
+        render_click(host_view, "request_bot")
+
+        # Three of four: no game, where that day's had started.
+        wait_until(fn -> host_view |> element("#add-bot-button") |> render() =~ "3/4" end)
+        refute_receive {:redirect, "/game/" <> _game}, 300
+        assert PrivateQueueManager.queue_exists?(private_id), name
+        assert ActiveGames.find_game(host) == nil, name
+      end
+    end
+
+    test "only a filling lobby's link is held back: nothing else on the page changes", %{
+      conn: conn
+    } do
+      host = unique("qlt_user_")
+      private_id = create_private_lobby(host)
+      path = ~p"/play/private/#{private_id}"
+      {:ok, host_view, _html} = conn |> anon_conn(host) |> live(path)
+      before = render(host_view)
+
+      capture_log(fn ->
+        {:ok, checker_view, _html} =
+          conn |> checker_conn(unique("qlt_user_"), vis: 0, from: @meta_address) |> live(path)
+
+        close_tab(checker_view)
+      end)
+
+      # The host's page never saw it come or go.
+      assert render(host_view) == before
+      assert seated(private_id) == [host]
     end
   end
 

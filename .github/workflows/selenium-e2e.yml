@@ -105,6 +105,7 @@ jobs:
           else
             python -u python/mobile_check.py --url http://localhost:4000 --out artifacts/mobile
             python -u python/auth_e2e.py --url http://localhost:4000
+            PYTHONPATH=python python -u python/link_checker_check.py --url http://localhost:4000
           fi
 
       - name: Dump app logs on failure

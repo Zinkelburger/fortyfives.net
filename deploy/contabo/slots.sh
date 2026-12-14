@@ -96,7 +96,10 @@ cmd_probe() { # <slot> [path...]: release.sh's checks of a slot before it goes l
       -H "X-FF-Slot: $slot" "https://fortyfives.net$p" 2>/dev/null | tr -d '\r' || true)
     code=$(sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' <<<"$raw")
     got=$(sed '/^$/q' <<<"$raw" | awk 'tolower($1) == "x-ff-slot:" {print $2}')
-    body=$(sed '1,/^$/d' <<<"$raw" | head -c 300)
+    # No `| head`: it stops reading after 300 bytes, sed dies of the closed
+    # pipe on a longer page, and pipefail ends the script without a word.
+    body=$(sed '1,/^$/d' <<<"$raw")
+    body=${body:0:300}
     if [ "$code" != 200 ] || [ "$got" != "$slot" ] ||
       { [ "$p" = /healthz ] && [ "$body" != ok ]; } ||
       { [ "$p" = /healthz/auth ] && ! grep -q '"status":"ok"' <<<"$body"; }; then

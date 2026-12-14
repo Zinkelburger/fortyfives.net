@@ -1753,6 +1753,8 @@ defmodule Website45sV3Web.QueueLiveTest do
             # The lobby is drawn, with its open seats.
             assert has_element?(view, "#seat-0")
             assert has_element?(view, "#seat-when-shown[phx-hook=SeatWhenShown]")
+            # Nobody is reading it: no line telling them to tap.
+            refute has_element?(view, "#seat-held")
           end)
 
         assert log =~ "#{String.slice(visitor, 0, 8)} opened the link, no seat (hidden)"
@@ -1812,6 +1814,8 @@ defmodule Website45sV3Web.QueueLiveTest do
             refute has_element?(view, "#seat-when-shown")
             render_hook(view, "on_screen", %{})
             assert seated(private_id) == []
+            # A person there (Meta's staff at work) is told how to sit.
+            assert has_element?(view, "#seat-held", "Tap an open seat to join")
           end)
 
         # The line keeps what the page said of itself.
@@ -1830,6 +1834,17 @@ defmodule Website45sV3Web.QueueLiveTest do
         end)
 
       assert log =~ "no seat (checker), page hidden"
+
+      # The tap seats them, and the line goes.
+      person = unique("qlt_user_")
+
+      {:ok, view, _html} =
+        conn |> checker_conn(person, vis: 1, from: @meta_address) |> live(path)
+
+      view |> element("#seat-2") |> render_click()
+      assert seated(private_id) == [person]
+      assert has_element?(view, ".seat-mine")
+      refute has_element?(view, "#seat-held")
     end
 
     test "a program that says it fetches previews is never seated on arrival", %{conn: conn} do
@@ -1876,6 +1891,7 @@ defmodule Website45sV3Web.QueueLiveTest do
         assert seated(private_id) == [visitor], "did not seat #{agent} from #{from}"
         assert has_element?(view, ".seat-mine")
         refute has_element?(view, "#seat-when-shown")
+        refute has_element?(view, "#seat-held")
         assert site_events(visitor, "seat_held") == []
         assert [_view] = site_events(visitor, "page_view")
       end

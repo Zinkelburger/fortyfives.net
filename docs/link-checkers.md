@@ -44,8 +44,8 @@ What tells the checker from a guest, in the order they can be trusted:
    holds for any program that loads a page off screen, not only Meta's.
 2. **Where it comes from.** From 2026-11-10 to 2026-12-14 every page load
    with the checker's referrer (12) came from `2a03:2880::/32`, Meta's own
-   network, as did 416 of the preview fetcher's requests. No person browses
-   from there.
+   network, as did 416 of the preview fetcher's requests. The only people
+   who browse from there are Meta's staff on its office network.
 
 What does not: the user agent (it changes, and it is a real phone's), the
 window size (it changed), and the referrer. A person who taps the link in
@@ -69,7 +69,10 @@ when both are true.
 
 Either one alone would have kept the 2026-12-13 checker out. A page that is
 not seated on arrival can still take a seat by a tap on an open one, so a
-person the rule gets wrong is one tap from their seat.
+person the rule gets wrong is one tap from their seat. A page held for
+where it comes from says so under the seats ("Tap an open seat to join"),
+for the person at Meta who opens a friend's link at work. A hidden page
+has no such line: nobody is reading it, and it is seated when shown.
 
 What changes for people:
 

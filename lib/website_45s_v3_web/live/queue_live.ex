@@ -2477,6 +2477,11 @@ defmodule Website45sV3Web.QueueLive do
           swap={@in_queue}
         />
         <div :if={@seat_held == "hidden"} id="seat-when-shown" phx-hook="SeatWhenShown" hidden></div>
+        <%!-- A person on a network link checkers come from: not seated on
+        arrival, and told how to sit. --%>
+        <p :if={@seat_held == "checker"} id="seat-held" class="queue-status">
+          Tap an open seat to join
+        </p>
 
         <.server_full :if={@in_queue and @server_full} />
         <ActiveGame.card :if={@active_game} game={@active_game} />

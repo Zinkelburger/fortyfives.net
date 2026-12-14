@@ -1814,11 +1814,22 @@ defmodule Website45sV3Web.QueueLiveTest do
             assert seated(private_id) == []
           end)
 
-        assert log =~ "#{String.slice(visitor, 0, 8)} opened the link, no seat (checker)"
+        # The line keeps what the page said of itself.
+        assert log =~
+                 "#{String.slice(visitor, 0, 8)} opened the link, no seat (checker), page on screen"
+
         # It is no visitor either.
         assert site_events(visitor, "page_view") == []
         assert site_events(visitor, "seat_held") == []
       end
+
+      # As the checker came on 2026-12-13: hidden, and the line says so.
+      log =
+        capture_log(fn ->
+          conn |> checker_conn(unique("qlt_user_"), vis: 0, from: @meta_address) |> live(path)
+        end)
+
+      assert log =~ "no seat (checker), page hidden"
     end
 
     test "a program that says it fetches previews is never seated on arrival", %{conn: conn} do

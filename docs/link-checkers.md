@@ -32,10 +32,11 @@ Two different things arrive when a link is sent through Meta's apps.
   user agent is an ordinary phone's: Chrome on "Android 10; K" on
   2026-12-10, Safari on "iPhone OS 18_7" on 2026-12-13. Its referrer is
   `http://m.facebook.com`. Its window was 412x915 in November and 440x956
-  on 2026-12-13. Its page reports `document.visibilityState`
-  `hidden` from the first moment: the 2026-12-13 visit sent no
-  `page_hidden` event in 11 seconds on the lobby and its `page_exit` said
-  it had been in the background.
+  on 2026-12-13. Its page reported `document.visibilityState`
+  `hidden` from the first moment on the one visit that recorded it: the
+  2026-12-13 visit sent no `page_hidden` event in 11 seconds on the lobby
+  and its `page_exit` said it had been in the background. Earlier visits
+  were not tracked, so that is one observation, not a pattern.
 
 What tells the checker from a guest, in the order they can be trusted:
 
@@ -134,4 +135,10 @@ that got through: note its address block, user agent and what
 
     ssh twic-vps 'journalctl -t fortyfives-web-blue-1 -t fortyfives-web-green-1 --since "-7 days" -o cat | grep -c "no seat (checker)"'
 
-counts the visits kept out.
+counts the visits kept out. Each of those lines ends "page hidden" or
+"page on screen": what the checker's page said of itself. They are the
+only record of it (a page from Meta's network has no site events), and
+the evidence for whether the on-screen rule would hold the checker on its
+own:
+
+    ssh twic-vps 'journalctl -t fortyfives-web-blue-1 -t fortyfives-web-green-1 --since "-30 days" -o cat | grep -o "no seat (checker), page .*" | sort | uniq -c'

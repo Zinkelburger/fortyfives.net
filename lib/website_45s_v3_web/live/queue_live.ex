@@ -712,14 +712,24 @@ defmodule Website45sV3Web.QueueLive do
   defp unseen(_socket), do: nil
 
   # Said once for a page, in the log and (for a visitor who is tracked) the
-  # site events: the way to see afterwards who was kept out of a seat.
+  # site events: the way to see afterwards who was kept out of a seat. A
+  # checker's line also says what its page said of itself, the only record
+  # of whether the on-screen rule alone would have held it.
   defp hold_seat(%{assigns: %{seat_held: why}} = socket, why), do: socket
 
   defp hold_seat(socket, why) do
-    %{private_id: id, user_id: user_id} = socket.assigns
+    %{private_id: id, user_id: user_id, on_screen: on_screen} = socket.assigns
+
+    said =
+      case {why, on_screen} do
+        {"checker", true} -> ", page on screen"
+        {"checker", false} -> ", page hidden"
+        _hidden -> ""
+      end
 
     Logger.info(
-      "Private lobby #{lobby_label(id)}: #{String.slice(user_id, 0, 8)} opened the link, no seat (#{why})"
+      "Private lobby #{lobby_label(id)}: #{String.slice(user_id, 0, 8)} opened the link, " <>
+        "no seat (#{why})#{said}"
     )
 
     SiteTracking.track(socket, "seat_held", %{data: %{why: why}})

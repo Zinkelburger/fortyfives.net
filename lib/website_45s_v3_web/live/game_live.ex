@@ -5,6 +5,10 @@ defmodule Website45sV3Web.GameLive do
   The view only ever holds the per-seat state built by
   `GameController.player_view/2` (own hand, card counts, shared table);
   every action is forwarded to the game process, which validates it.
+
+  A game from the public queue closes a minute after it is over. Its final
+  scores stay on the page (`closed`), and its players who open its address
+  again get them from the saved log (`Website45sV3.Game.FinishedGame`).
   """
   use Website45sV3Web, :live_view
 
@@ -12,6 +16,7 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Analytics
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.Card
+  alias Website45sV3.Game.FinishedGame
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.Phase
   alias Website45sV3.Game.PrivateQueueManager
@@ -65,7 +70,8 @@ defmodule Website45sV3Web.GameLive do
       # unless their table has moved on to its next game without this page.
       # A private table's own link shows its open seats instead: someone
       # may have taken theirs while their page was away. A table that has
-      # closed opens again from its link (`TableCodes`).
+      # closed opens again from its link (`TableCodes`). Any other game that
+      # was played to the end shows its final scores.
       _ ->
         case {ActiveGames.find_game(user_id), table_link(game_id)} do
           {game, _table_id} when is_binary(game) and game != game_id ->
@@ -75,9 +81,22 @@ defmodule Website45sV3Web.GameLive do
             {:ok, redirect(socket, to: TableLink.path(table_id))}
 
           _ ->
-            Logger.info("User #{user_id} cannot join game #{game_id}, redirecting to /play")
-            {:ok, redirect(socket, to: ~p"/play")}
+            {:ok, final_scores_or_lobby(socket, game_id, user_id)}
         end
+    end
+  end
+
+  defp final_scores_or_lobby(socket, game_id, user_id) do
+    case FinishedGame.view(game_id, user_id) do
+      {:ok, view} ->
+        if connected?(socket),
+          do: Logger.info("User #{user_id} reopened finished game #{game_id}")
+
+        socket |> seat(game_id, user_id, view) |> assign(closed: true, log_taps: false)
+
+      :error ->
+        Logger.info("User #{user_id} cannot join game #{game_id}, redirecting to /play")
+        redirect(socket, to: ~p"/play")
     end
   end
 
@@ -144,6 +163,8 @@ defmodule Website45sV3Web.GameLive do
       selected_bid: nil,
       bid_error: nil,
       started_without: false,
+      # The game's process is gone and its final scores are still up.
+      closed: false,
       overlay_visible: false,
       rules_visible: false,
       help_tab: :bid,
@@ -488,7 +509,10 @@ defmodule Website45sV3Web.GameLive do
     # routing (Website45sV3Web.SlotRouting) keeps anyone still seated here.
     # The game is over; do not wait for it to exit to free the seat.
     if Slot.draining?(), do: ActiveGames.remove_player(socket.assigns.user_id, game)
-    {:noreply, redirect(socket, to: after_game_path(socket))}
+
+    if scores_stay?(socket.assigns.game_state),
+      do: {:noreply, close_table(socket)},
+      else: {:noreply, redirect(socket, to: after_game_path(socket))}
   end
 
   # The table's own status line says a bot has the seat; no toast.
@@ -532,6 +556,19 @@ defmodule Website45sV3Web.GameLive do
     do: {:noreply, assign(socket, :started_without, true)}
 
   def handle_info(_msg, socket), do: {:noreply, socket}
+
+  # A friend table's players go back to their table instead.
+  defp scores_stay?(state),
+    do: state.phase == :final_scoring and state[:rematch_id] == nil and state[:table_id] == nil
+
+  # The page is at no game any more: it must not follow the player to the
+  # next one they start in another tab, nor count as somebody at a table.
+  defp close_table(socket) do
+    %{user_id: user_id, game_id: game_id} = socket.assigns
+    Phoenix.PubSub.unsubscribe(Website45sV3.PubSub, "user:#{user_id}")
+    Presence.untrack(self(), game_id, user_id)
+    assign(socket, closed: true, log_taps: false)
+  end
 
   defp game_crashed(socket) do
     {:noreply,
@@ -685,6 +722,9 @@ defmodule Website45sV3Web.GameLive do
 
   def handle_event("swap_seat", _params, socket), do: {:noreply, socket}
 
+  def handle_event("refresh_hand", _params, %{assigns: %{closed: true}} = socket),
+    do: {:noreply, socket}
+
   # A submit is dispatched asynchronously. Fetching from the same process
   # after it gives the browser the authoritative result, including rejection.
   def handle_event("refresh_hand", _params, socket) do
@@ -695,6 +735,10 @@ defmodule Website45sV3Web.GameLive do
       _ -> {:noreply, redirect(socket, to: ~p"/play")}
     end
   end
+
+  # No seat to give up, and a friend table they are at now is not this game's.
+  def handle_event("exit_game", _params, %{assigns: %{closed: true}} = socket),
+    do: {:noreply, redirect(socket, to: ~p"/play")}
 
   # Out for good: `/play` must not lead back to the table.
   def handle_event("exit_game", _params, socket) do
@@ -2240,8 +2284,9 @@ defmodule Website45sV3Web.GameLive do
       |> assign(:can_start, assigns.game_state[:can_start] == true)
       |> assign(:started_without, Map.get(assigns, :started_without, false))
       |> then(fn a ->
-        waiting = a.table_open and a.game_state.phase == :final_scoring
-        counted = not a.in_dialog and not waiting
+        # Only a friend table's players are sent on from the final scores.
+        stays = a.game_state.phase == :final_scoring and (a.table_open or not a.rematch)
+        counted = not a.in_dialog and not stays
         assign(a, :seconds, if(counted, do: countdown_seconds(a.game_state.phase), else: nil))
       end)
       |> assign(:hand_result, hand_result(assigns, teams))

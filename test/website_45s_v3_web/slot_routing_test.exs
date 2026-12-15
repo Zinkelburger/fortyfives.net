@@ -517,4 +517,17 @@ defmodule Website45sV3Web.SlotRoutingTest do
     assert_redirect(view, "/play")
     assert ActiveGames.find_game(user) == nil
   end
+
+  test "final scores stay up as their game ends on a draining slot, the seat free", %{conn: conn} do
+    user = unique("anon_")
+    game = seat_in_game(user)
+    [{pid, _}] = Registry.lookup(Website45sV3.Registry, game)
+    :sys.replace_state(pid, &%{&1 | phase: :final_scoring, winning_team: :team1})
+    {:ok, view, _html} = live(anon_conn(conn, user), ~p"/game/#{game}")
+    set_draining()
+
+    send(view.pid, {:game_end, game})
+    assert render(view) =~ "Game over"
+    assert ActiveGames.find_game(user) == nil
+  end
 end

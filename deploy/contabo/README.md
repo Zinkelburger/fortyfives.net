@@ -412,8 +412,10 @@ them, up to 30 minutes. The script counts Phoenix.Presence entries with non-`bot
 and a slot it cannot ask blocks the reboot. The app tracks presence when
 someone takes a seat or opens a game, so a person who is only looking at the
 lobby, the rules or the analysis board is not counted and can still be
-caught by a reboot. A tab left open on a seat or on the final scores does
-count, and holds the reboot off for as long as it stays connected.
+caught by a reboot. A tab left open on a seat or on a friend table's final
+scores does count, and holds the reboot off for as long as it stays
+connected. The final scores of a game from the public queue stop counting a
+minute after its end, when the game closes; the page stays up.
 
 The script checks every minute until 11:00 UTC, then leaves it for the next
 day. It never reboots from 08:20 to 08:40 UTC, so the daily check at

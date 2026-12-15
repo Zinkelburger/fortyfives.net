@@ -23,6 +23,7 @@ defmodule Website45sV3.Game.GameController do
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.Deal
   alias Website45sV3.Game.Deck
+  alias Website45sV3.Game.FinishedGame
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
   alias Website45sV3.Game.GameSupervisor
@@ -2758,13 +2759,8 @@ defmodule Website45sV3.Game.GameController do
 
   ## Scoring
 
-  defp history_string(current_score, score_change) do
-    if score_change == 0 do
-      "#{current_score} 0"
-    else
-      "#{current_score + score_change} #{if score_change > 0, do: "+", else: ""}#{score_change}"
-    end
-  end
+  defp history_string(current_score, score_change),
+    do: FinishedGame.history_entry(current_score + score_change, score_change)
 
   # The highest trump played in the hand earns its team a 5 point bonus.
   # Only trumps qualify, whatever suit was led in the trick that won it.

@@ -769,8 +769,9 @@ defmodule Website45sV3Web.GameLiveTest do
       assert html =~ "Opponents win"
       assert has_element?(view, ".score-history tbody tr:nth-child(30)")
       assert has_element?(view, "button[phx-click=exit_game]", "Back to lobby")
+      refute has_element?(view, "#scoring-countdown")
       view |> element("#open-scores") |> render_click()
-      assert length(Regex.scan(~r/id="scoring-countdown"/, render(view))) == 1
+      refute has_element?(view, "#scoring-countdown")
     end
   end
 
@@ -1107,6 +1108,67 @@ defmodule Website45sV3Web.GameLiveTest do
 
       assert_redirect(view, "/play")
       refute PrivateQueueManager.queue_exists?(rematch_id)
+    end
+
+    test "a public game's final scores stay up when it closes, and come back later", %{conn: conn} do
+      user = unique("public_user_")
+      {game_name, pid} = start_game(user)
+
+      # Two hands: ours for 25, then the one that ends it.
+      :sys.replace_state(pid, fn state ->
+        [_, bidder | _] = state.player_ids
+
+        state
+        |> GameEvents.log("bid", %{p: 1, v: 20, s: :hearts, b: false})
+        |> GameEvents.log("score", %{hand: 1, d1: 25, d2: -20, t1: 25, t2: -20, win: nil})
+        |> GameEvents.log("score", %{hand: 2, d1: 95, d2: 0, t1: 120, t2: -20, win: :team1})
+        |> Map.merge(%{
+          phase: :final_scoring,
+          winning_team: :team1,
+          winning_bid: {20, bidder, :hearts},
+          team_scores: %{team1: 120, team2: -20},
+          team_1_history: ["25 +25", "120 +95"],
+          team_2_history: ["-20 -20", "-20 0"]
+        })
+      end)
+
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      sheet = view |> element(".score-sheet") |> render()
+
+      ref = Process.monitor(pid)
+      send(pid, :terminate_game)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+
+      assert render(view) =~ "Your team wins!"
+      assert view |> element(".score-sheet") |> render() == sheet
+      refute has_element?(view, "#scoring-countdown")
+      # Nobody is at the table, and the page does not follow the player on.
+      assert Website45sV3Web.Presence.list(game_name) == %{}
+
+      Phoenix.PubSub.broadcast(
+        Website45sV3.PubSub,
+        "user:#{user}",
+        {:redirect, "/game/their_next_game"}
+      )
+
+      assert render_click(view, "refresh_hand") =~ "Your team wins!"
+
+      {:ok, later, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert html =~ "Your team wins!"
+      assert later |> element(".score-sheet") |> render() == sheet
+      refute has_element?(later, "#scoring-countdown")
+      later |> element("#open-scores") |> render_click()
+      later |> element("#open-rules") |> render_click()
+      assert has_element?(later, "#game-dialog")
+
+      for page <- [view, later] do
+        page |> element("button[phx-click=exit_game]", "Back to lobby") |> render_click()
+        assert_redirect(page, "/play")
+      end
+
+      # Not for anyone who did not play it.
+      assert {:error, {:redirect, %{to: "/play"}}} =
+               conn |> anon_conn(unique("stranger_")) |> live(~p"/game/#{game_name}")
     end
 
     test "a private table plays its next game with the same seats", %{conn: conn} do

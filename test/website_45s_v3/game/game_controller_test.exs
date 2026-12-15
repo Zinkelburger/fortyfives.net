@@ -4,6 +4,7 @@ defmodule Website45sV3.Game.GameControllerTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.Card
+  alias Website45sV3.Game.FinishedGame
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
@@ -2651,6 +2652,52 @@ defmodule Website45sV3.Game.GameControllerTest do
       state = GameController.get_game_state(pid)
 
       assert MapSet.member?(state.abandoned_players, quitter_id)
+    end
+  end
+
+  describe "a finished game's saved scores" do
+    setup do
+      owner = Sandbox.start_owner!(Website45sV3.Repo, shared: true)
+      on_exit(fn -> Sandbox.stop_owner(owner) end)
+    end
+
+    test "are the final scores each player saw, for the players only" do
+      pid = start_test_game(@humans)
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+      %{game_name: game, player_ids: ids} = drive_until_final_scoring!(pid)
+      live = for id <- ids, do: elem(GameController.get_player_view(pid, id), 1)
+
+      assert FinishedGame.view(game, hd(ids)) == :error
+      send(pid, :terminate_game)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+
+      for {id, live} <- Enum.zip(ids, live) do
+        assert {:ok, saved} = FinishedGame.view(game, id)
+        # Every field a live view has, so the page can show either.
+        assert Enum.sort(Map.keys(saved)) == Enum.sort(Map.keys(live))
+
+        same = [:game_name, :phase, :player_ids, :player_map, :team_scores]
+        same = same ++ [:team_1_history, :team_2_history, :table_open, :rematch_id]
+        assert Map.take(saved, same) == Map.take(live, same)
+        assert Tuple.delete_at(saved.winning_bid, 2) == Tuple.delete_at(live.winning_bid, 2)
+      end
+
+      assert FinishedGame.view(game, "someone_else") == :error
+      assert FinishedGame.view("no_such_game", hd(ids)) == :error
+
+      Website45sV3.Repo.update_all(GameLog, set: [events: nil])
+      assert FinishedGame.view(game, hd(ids)) == :error
+    end
+
+    test "are not kept for a game left before its end" do
+      {pid, game, human} = start_solo_game()
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+      send(pid, {:abandon_game, human})
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+
+      assert FinishedGame.view(game, human) == :error
     end
   end
 

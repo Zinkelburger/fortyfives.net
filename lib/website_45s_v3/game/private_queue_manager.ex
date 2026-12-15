@@ -8,9 +8,11 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   and opening the link again opens a new lobby under it.
 
   A lobby has four seats, 0 to 3, dealt into the game in that order: seats 0
-  and 2 are partners against seats 1 and 3. A player takes the first open
-  seat, or the one they ask for, and can move to an open seat while the
-  table fills (`move_player/3`), which is how a group picks its partners.
+  and 2 are partners against seats 1 and 3. Two friends are put on the same
+  team: a player takes the seat across from someone who has nobody there,
+  and a bot leaves that seat to the last (`seat_for/2`). Anyone can ask for
+  another seat, or move to an open one while the table fills
+  (`move_player/3`), which is how a group picks its partners.
   `swap_partners/2` changes the pairing of whoever is seated
   (`Partners.next/1`), so pressing it again and again goes through them all.
 
@@ -20,8 +22,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   A seat is only ever a page's: a phone that goes to another app to send
   the link drops the page's socket within seconds, and the seat opens. The
-  lobby page seats its player again when it is back (`QueueLive`), in the
-  first open seat. So everyone seated when a table fills is there.
+  lobby page seats its player again when it is back (`QueueLive`), as it
+  would a newcomer. So everyone seated when a table fills is there.
 
   What is kept for a player is only which table they are at (`table_of/1`),
   so that `/play` leads back to it: the last one they made or sat down at,
@@ -661,18 +663,31 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     }
   end
 
-  # Everyone still seated keeps their seat; anyone new takes the first open
-  # one.
+  # Everyone still seated keeps their seat; anyone new takes an open one
+  # (`seat_for/2`).
   defp seats_for(seats, players) do
     ids = Enum.map(players, fn {_name, user_id} -> user_id end)
 
     Enum.reduce(ids, Map.take(seats, ids), fn user_id, seats ->
-      case @seats -- Map.values(seats) do
-        [open | _] -> Map.put_new(seats, user_id, open)
-        [] -> seats
+      case not is_map_key(seats, user_id) and seat_for(user_id, seats) do
+        seat when seat in @seats -> Map.put(seats, user_id, seat)
+        _ -> seats
       end
     end)
   end
+
+  # The seat someone new takes, nil when there is none: a player one across
+  # from another player, a bot any other, so that a friend who comes after
+  # the bots is still a partner. Failing that, the first open one.
+  defp seat_for(user_id, seats) do
+    open = @seats -- Map.values(seats)
+    players = for {id, seat} <- seats, not bot?(id), do: seat
+    {across, beside} = Enum.split_with(open, &(rem(&1 + 2, 4) in players))
+
+    List.first(if bot?(user_id), do: beside ++ across, else: across ++ beside)
+  end
+
+  defp bot?(user_id), do: String.starts_with?(user_id, "bot_")
 
   # A joining player's choice of seat, if it is open.
   # The seat a joining player gets if it is open: the one they tap now, or

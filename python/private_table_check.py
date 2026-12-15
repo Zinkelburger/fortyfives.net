@@ -213,10 +213,9 @@ def run(url: str, out: Path):
 
         friend2.get(link2)
         connected(friend2)
-        tap(friend2, "#seat-2")
         until(friend2, lambda d: seats(d) == "2/4", "the friend's seat")
         check(
-            "the open seat across from the creator makes them partners",
+            "the friend is seated across from the creator, as partners",
             pairs(friend2) == [["Anonymous1", "Anonymous2"], ["Open", "Open"]],
             str(pairs(friend2)),
         )

@@ -1457,9 +1457,8 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert has_element?(owner_view, ".seat-pair:first-child .player-card.seat-mine")
       refute has_element?(owner_view, "#seat-0")
 
-      # The friend sits down as the owner's partner.
+      # The friend is seated as the owner's partner.
       {:ok, friend_view, _html} = conn |> anon_conn(friend) |> live(path)
-      friend_view |> element("#seat-2") |> render_click()
       assert seated.() == [owner, nil, friend, nil]
       assert has_element?(friend_view, ".seat-pair:first-child .player-card.seat-mine")
 
@@ -1484,15 +1483,15 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert has_element?(owner_view, "#swap-partners[disabled]")
 
       {:ok, friend_view, _html} = conn |> anon_conn(friend) |> live(path)
-      assert seated.() == [owner, friend, nil, nil]
+      assert seated.() == [owner, nil, friend, nil]
 
       friend_view |> element("#swap-partners") |> render_click()
-      assert seated.() == [owner, nil, friend, nil]
-      assert has_element?(friend_view, ".seat-pair:first-child .player-card.seat-mine")
+      assert seated.() == [owner, nil, nil, friend]
+      assert has_element?(friend_view, ".seat-pair:nth-child(2) .player-card.seat-mine")
       wait_until(fn -> has_element?(owner_view, "#swap-partners:not([disabled])") end)
 
       owner_view |> element("#swap-partners") |> render_click()
-      assert seated.() == [owner, nil, nil, friend]
+      assert seated.() == [owner, nil, friend, nil]
     end
 
     test "a second tab of a seated player moves them", %{conn: conn} do

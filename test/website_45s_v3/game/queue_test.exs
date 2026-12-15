@@ -844,7 +844,52 @@ defmodule Website45sV3.Game.QueueTest do
       wait_until(fn -> Enum.all?(bots, &(not Process.alive?(&1))) end)
     end
 
-    test "players take the first open seat, or the open one they ask for" do
+    test "bots sit beside a player, and leave the seat across to a friend" do
+      private_id = create_lobby()
+      names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
+      bot = fn name -> {name, unique("bot_")} end
+
+      a = unique("user_")
+      :ok = PrivateQueueManager.add_player(private_id, {"A", a})
+      :ok = PrivateQueueManager.add_player(private_id, bot.("Bot1"))
+      :ok = PrivateQueueManager.add_player(private_id, bot.("Bot2"))
+      assert names.() == ["A", "Bot1", nil, "Bot2"]
+
+      # Wherever the player sits.
+      private_id = create_lobby()
+      names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
+      :ok = PrivateQueueManager.add_player(private_id, {"A", a}, nil, seat: 3)
+      :ok = PrivateQueueManager.add_player(private_id, bot.("Bot1"))
+      :ok = PrivateQueueManager.add_player(private_id, bot.("Bot2"))
+      assert names.() == ["Bot1", nil, "Bot2", "A"]
+
+      # Two players who chose to be opponents have a bot each.
+      private_id = create_lobby()
+      names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
+      :ok = PrivateQueueManager.add_player(private_id, {"A", a})
+      :ok = PrivateQueueManager.add_player(private_id, {"B", unique("user_")}, nil, seat: 1)
+      :ok = PrivateQueueManager.add_player(private_id, bot.("Bot1"))
+      assert names.() == ["A", "B", "Bot1", nil]
+    end
+
+    test "a friend sits across from the first player, then the others beside them" do
+      private_id = create_lobby()
+      names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
+      [a, b, c] = for name <- ~w(A B C), do: {name, unique("user_")}
+
+      :ok = PrivateQueueManager.add_player(private_id, a)
+      :ok = PrivateQueueManager.add_player(private_id, b)
+      assert names.() == ["A", nil, "B", nil]
+      :ok = PrivateQueueManager.add_player(private_id, c)
+      assert names.() == ["A", "C", "B", nil]
+
+      # Back from another app: a partner again.
+      :ok = PrivateQueueManager.remove_player(private_id, elem(b, 1))
+      :ok = PrivateQueueManager.add_player(private_id, b)
+      assert names.() == ["A", "C", "B", nil]
+    end
+
+    test "players get the open seat they ask for" do
       private_id = create_lobby()
       [a, b, c] = for name <- ~w(A B C), do: {name, unique("user_")}
       names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
@@ -865,7 +910,7 @@ defmodule Website45sV3.Game.QueueTest do
       names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
 
       for player <- [a, b, c], do: :ok = PrivateQueueManager.add_player(private_id, player)
-      assert names.() == ["A", "B", "C", nil]
+      assert names.() == ["A", "C", "B", nil]
 
       assert {:error, :seat_not_open} = PrivateQueueManager.move_player(private_id, elem(a, 1), 1)
       assert {:error, :seat_not_open} = PrivateQueueManager.move_player(private_id, elem(a, 1), 4)
@@ -876,11 +921,11 @@ defmodule Website45sV3.Game.QueueTest do
       flush_lobby_changes()
       assert :ok = PrivateQueueManager.move_player(private_id, elem(a, 1), 3)
       assert_receive :lobby_changed
-      assert names.() == [nil, "B", "C", "A"]
+      assert names.() == [nil, "C", "B", "A"]
 
       # Leaving frees a seat without moving anyone.
-      :ok = PrivateQueueManager.remove_player(private_id, elem(b, 1))
-      assert names.() == [nil, nil, "C", "A"]
+      :ok = PrivateQueueManager.remove_player(private_id, elem(c, 1))
+      assert names.() == [nil, nil, "B", "A"]
     end
 
     test "the seats decide the partners: 0 and 2 play 1 and 3" do
@@ -888,10 +933,10 @@ defmodule Website45sV3.Game.QueueTest do
       [a, b, c, d] = for name <- ~w(A B C D), do: {name, unique("user_")}
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{elem(a, 1)}")
 
-      # A and B, the first two to join, would be dealt against each other.
+      # A and B, the first two to join, would be partners.
       :ok = PrivateQueueManager.add_player(private_id, a)
       :ok = PrivateQueueManager.add_player(private_id, b)
-      :ok = PrivateQueueManager.move_player(private_id, elem(b, 1), 2)
+      :ok = PrivateQueueManager.move_player(private_id, elem(b, 1), 1)
       :ok = PrivateQueueManager.add_player(private_id, c, nil, seat: 3)
       :ok = PrivateQueueManager.add_player(private_id, d)
 
@@ -900,7 +945,7 @@ defmodule Website45sV3.Game.QueueTest do
       on_exit(fn -> Process.exit(game_pid, :kill) end)
 
       assert GameController.get_game_state(game_pid).player_ids ==
-               Enum.map([a, d, b, c], &elem(&1, 1))
+               Enum.map([a, b, d, c], &elem(&1, 1))
     end
 
     test "swapping partners goes through the three pairings" do
@@ -910,7 +955,7 @@ defmodule Website45sV3.Game.QueueTest do
       names = fn -> Enum.map(PrivateQueueManager.seating(private_id), &(&1 && &1.name)) end
 
       for player <- [a, b, c], do: :ok = PrivateQueueManager.add_player(private_id, player)
-      assert names.() == ["A", "B", "C", nil]
+      assert names.() == ["A", "C", "B", nil]
 
       assert {:error, :not_swapped} =
                PrivateQueueManager.swap_partners(private_id, unique("user_"))
@@ -918,11 +963,11 @@ defmodule Website45sV3.Game.QueueTest do
       flush_lobby_changes()
       assert :ok = PrivateQueueManager.swap_partners(private_id, elem(c, 1))
       assert_receive :lobby_changed
-      assert names.() == ["A", nil, "B", "C"]
+      assert names.() == ["A", nil, "C", "B"]
       assert :ok = PrivateQueueManager.swap_partners(private_id, elem(a, 1))
-      assert names.() == ["A", "C", nil, "B"]
+      assert names.() == ["A", "B", nil, "C"]
       assert :ok = PrivateQueueManager.swap_partners(private_id, elem(a, 1))
-      assert names.() == ["A", "B", "C", nil]
+      assert names.() == ["A", "C", "B", nil]
     end
 
     test "a lobby swaps two players between partners and opponents" do
@@ -935,11 +980,11 @@ defmodule Website45sV3.Game.QueueTest do
 
       :ok = PrivateQueueManager.add_player(private_id, b)
       assert :ok = PrivateQueueManager.swap_partners(private_id, elem(a, 1))
-      assert names.() == ["A", nil, "B", nil]
-      assert :ok = PrivateQueueManager.swap_partners(private_id, elem(b, 1))
       assert names.() == ["A", nil, nil, "B"]
       assert :ok = PrivateQueueManager.swap_partners(private_id, elem(b, 1))
       assert names.() == ["A", nil, "B", nil]
+      assert :ok = PrivateQueueManager.swap_partners(private_id, elem(b, 1))
+      assert names.() == ["A", nil, nil, "B"]
     end
 
     test "a seated player asking for another open seat moves to it" do
@@ -965,7 +1010,7 @@ defmodule Website45sV3.Game.QueueTest do
 
       :ok = PrivateQueueManager.add_player(private_id, {"Anonymous", unique("user_")})
       :ok = PrivateQueueManager.add_player(private_id, {"Dana", unique("user_")})
-      assert names.() == ["Anonymous1", "Anonymous2", "Dana", nil]
+      assert names.() == ["Anonymous1", "Dana", "Anonymous2", nil]
 
       assert Enum.map(PrivateQueueManager.queue_players(private_id), &elem(&1, 0)) ==
                ["Anonymous1", "Anonymous2", "Dana"]

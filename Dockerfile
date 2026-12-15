@@ -32,6 +32,11 @@ COPY --chown=app:app mix.lock .
 # Fetch the application dependencies and compile the app
 RUN mix do deps.get, deps.compile, compile
 
+# Build the stylesheet and script into the image. Left to the dev server's
+# watchers, they were downloaded and built only once the container ran, after
+# the pages already answered: a check that started by then saw them unstyled.
+RUN mix assets.setup && mix assets.build
+
 # Digest the static assets
 RUN mix phx.digest
 

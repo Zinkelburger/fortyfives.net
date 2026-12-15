@@ -108,7 +108,9 @@ jobs:
           }
           wait_for() { # name host-port
             for _ in $(seq 1 60); do
-              curl -sf -o /dev/null "http://127.0.0.1:$2/" && return 0
+              # The stylesheet too: a page can answer before it is built.
+              curl -sf -o /dev/null "http://127.0.0.1:$2/" &&
+                curl -sf -o /dev/null "http://127.0.0.1:$2/assets/app.css" && return 0
               sleep 5
             done
             docker logs "$1-app" | tail -n 100

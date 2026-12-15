@@ -10,8 +10,8 @@ defmodule Website45sV3.Application do
     children = [
       # Start the Registry
       {Registry, keys: :unique, name: Website45sV3.Registry},
-      # The private tables waiting with nobody at them
-      # (`GameController`, "Empty tables").
+      # The tables waiting with nobody at them, by queue: "public" or
+      # "private" (`GameController`, "Empty tables").
       {Registry, keys: :duplicate, name: Website45sV3.WaitingTables},
       # Start the Telemetry supervisor
       Website45sV3Web.Telemetry,

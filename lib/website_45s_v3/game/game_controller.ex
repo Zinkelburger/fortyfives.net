@@ -64,7 +64,7 @@ defmodule Website45sV3.Game.GameController do
     move_grace: 5_000,
     no_show_check: 60_000,
     # How long a paused game waits for its player (see `pause/2`), and a
-    # private table everyone has left for one of them (`keep_empty_table/1`).
+    # table everyone has left for one of them (`keep_empty_table/1`).
     pause_timeout: 1_800_000
   }
 
@@ -249,9 +249,9 @@ defmodule Website45sV3.Game.GameController do
   The only human at a table of bots, or anyone playing at a private table,
   pauses the game: no clock runs, no bot moves and no trick or score screen
   moves on until `unpause/2` (by any player who may pause), or until
-  `:pause_timeout` ends the game. Only at a private table does a paused game
-  outlast its players' pages by more than `:unattended_timeout`. Pausing
-  takes the pauser's seat back from a bot playing it while they were idle.
+  `:pause_timeout` ends the game, whether or not their page stays open.
+  Pausing takes the pauser's seat back from a bot playing it while they were
+  idle.
   Allowed while the view's `can_pause` is true.
   """
   @spec pause(String.t(), State.player_id()) ::
@@ -685,9 +685,8 @@ defmodule Website45sV3.Game.GameController do
 
   # A finished table waits for its players (see `unattended?/1`), also for
   # ones whose seat a bot was playing when the game ended.
-  # A paused game is left to `:pause_timeout` (and, off a private table, to
-  # `:unattended_timeout` once its player's page is gone), and one its only
-  # player is watching (`watch/2`) to `:unattended_timeout` likewise.
+  # A paused game is left to `:pause_timeout`, and one its only player is
+  # watching (`watch/2`) pauses once their page is gone.
   defp left_to_bots?(state),
     do:
       all_bot_controlled?(state) and not awaiting_next_game?(state) and not paused?(state) and
@@ -719,11 +718,11 @@ defmodule Website45sV3.Game.GameController do
 
   # Nobody plays a game out for an empty table: bots only stand in for
   # people who are still around. Once every human has abandoned their seat
-  # the game ends straight away; once none is connected, it ends after
+  # the game ends straight away. Once none is connected, a hand waits for
+  # them (`keep_empty_table/1`); a game with no hand being played, one nobody
+  # has come to yet, or one with no place to wait ends after
   # `:unattended_timeout`, long enough for a reload or a phone switching
-  # apps. A hand at a private table waits for them instead
-  # (`keep_empty_table/1`). Games seated entirely by bots are left to the
-  # all-bot timeout.
+  # apps. Games seated entirely by bots are left to the all-bot timeout.
   defp human_seats(state), do: Enum.reject(state.player_ids, &seat_bot?(state, &1))
 
   defp deserted?(state) do
@@ -1038,10 +1037,8 @@ defmodule Website45sV3.Game.GameController do
   # `unpause/2`, so the player sees the table as they left it before it
   # moves on. Idle clocks keep the time they had left (`pause.clocks`).
   # Bots playing every seat does not end a paused game; `:pause_timeout`
-  # does. Nobody being connected ends it after `:unattended_timeout`, as it
-  # does a game that is not paused, except at a private table, which waits
-  # out the pause, and pauses by itself when
-  # everyone's page goes (`keep_empty_table/1`).
+  # does, also with nobody connected. A game pauses by itself when everyone's
+  # page goes (`keep_empty_table/1`).
 
   defp paused?(state), do: state.pause != nil
 
@@ -1120,16 +1117,17 @@ defmodule Website45sV3.Game.GameController do
 
   # Empty tables
   #
-  # Everyone's page has gone from a private table in the middle of a hand: a
-  # phone put down, a call taken. The game pauses there, so no bot plays
+  # Everyone's page has gone from a table in the middle of a hand: a phone
+  # put down, a call taken. The game pauses there, so no bot plays
   # their cards, and goes on as soon as one of them is back
   # (`go_on_if_back/1`); `:pause_timeout` ends it. One a player paused
   # before leaving waits the same way, for their Resume.
   #
-  # A waiting table is this process and little else, but anybody can make
-  # tables and leave them, so only so many wait at once
-  # (`:max_waiting_tables`). With no place left, or at a game nobody has
-  # come to yet, the game ends after `:unattended_timeout`.
+  # A waiting table is this process and little else, but anybody can start
+  # games and leave them, so only so many wait at once:
+  # `:max_waiting_tables` from the public queue and as many private ones, so
+  # neither takes the other's places. With no place left, or at a game
+  # nobody has come to yet, the game ends after `:unattended_timeout`.
   @default_max_waiting_tables 200
 
   defp keep_empty_table(state) do
@@ -1137,7 +1135,7 @@ defmodule Website45sV3.Game.GameController do
       not empty_table?(state) ->
         leave_waiting_place(state)
 
-      state.waiting_place or waiting_place_free?() ->
+      state.waiting_place or waiting_place_free?(state) ->
         state |> take_waiting_place() |> pause_empty_table()
 
       true ->
@@ -1150,14 +1148,14 @@ defmodule Website45sV3.Game.GameController do
   end
 
   defp empty_table?(state) do
-    state.queue == "private" and state.phase in [:bidding, :discard, :playing, :scoring] and
+    state.phase in [:bidding, :discard, :playing, :scoring] and
       MapSet.size(state.seen_players) > 0 and not anyone_here?(state)
   end
 
   # Tables that go empty in the same instant can each see the last place
   # free; a few over the cap do no harm.
-  defp waiting_place_free? do
-    Registry.count(Website45sV3.WaitingTables) <
+  defp waiting_place_free?(state) do
+    Registry.count_match(Website45sV3.WaitingTables, state.queue, :_) <
       Application.get_env(:website_45s_v3, :max_waiting_tables, @default_max_waiting_tables)
   end
 
@@ -1165,14 +1163,14 @@ defmodule Website45sV3.Game.GameController do
   defp take_waiting_place(%{waiting_place: true} = state), do: state
 
   defp take_waiting_place(state) do
-    {:ok, _} = Registry.register(Website45sV3.WaitingTables, :table, nil)
+    {:ok, _} = Registry.register(Website45sV3.WaitingTables, state.queue, nil)
     %{state | waiting_place: true}
   end
 
   defp leave_waiting_place(%{waiting_place: false} = state), do: state
 
   defp leave_waiting_place(state) do
-    Registry.unregister(Website45sV3.WaitingTables, :table)
+    Registry.unregister(Website45sV3.WaitingTables, state.queue)
     %{state | waiting_place: false}
   end
 

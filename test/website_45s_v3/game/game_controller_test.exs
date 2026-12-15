@@ -1238,42 +1238,88 @@ defmodule Website45sV3.Game.GameControllerTest do
                GameController.get_player_view(pid, current)
     end
 
-    test "a paused game nobody is at ends after the minute, not the pause timeout" do
-      override_timings(unattended_timeout: 300, pause_timeout: 60_000)
+    test "a game against bots waits when its player's page is gone, and goes on when they are back" do
+      override_timings(unattended_timeout: 50, pause_timeout: 60_000, idle_timeout: 60_000)
+      hold_bots()
       {pid, game, human} = start_solo_game()
       Process.unlink(pid)
       ref = Process.monitor(pid)
       join_presence(pid, [human])
-      :ok = GameController.pause(game, human)
-      assert GameController.get_game_state(pid).unattended_timer == nil
+      :sys.replace_state(pid, &%{&1 | current_player_id: human})
 
-      # The tab is closed.
-      leave_presence(pid, [human])
-      assert {_ref, _token} = GameController.get_game_state(pid).unattended_timer
+      # The phone is locked.
+      state = leave_presence(pid, [human])
+      assert %{pause: %{by: :empty}, unattended_timer: nil, turn_timer: nil} = state
 
-      # Back within the minute (a reload): still there, and still paused.
+      # Their clock's message, sent just before, changes nothing.
+      send(pid, {:idle_timeout, human, :bidding})
+      refute_receive {:DOWN, ^ref, _, _, _}, 150
+      assert %{pause: %{by: :empty}, hands: hands} = GameController.get_game_state(pid)
+
       state = join_presence(pid, [human])
-      assert state.unattended_timer == nil
-      assert state.pause
+      assert %{pause: nil, current_player_id: ^human, hands: ^hands} = state
+      assert %{kind: :idle, player_id: ^human} = state.turn_timer
       assert state.auto_play_players == MapSet.new()
 
-      leave_presence(pid, [human])
+      # Nobody comes back this time.
+      %{pause: %{timer: {_timer, token}}} = leave_presence(pid, [human])
+      send(pid, {:pause_timeout, token})
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
 
       assert %GameLog{ended: "abandoned"} =
                Website45sV3.Repo.get_by(GameLog, game_name: game)
     end
 
-    test "a clock that runs out with the page gone does not hold the game" do
-      hold_bots()
-      {pid, _game, human} = start_solo_game()
+    test "a paused game against bots waits with its player's page gone, still paused when they are back" do
+      override_timings(unattended_timeout: 50, pause_timeout: 60_000)
+      {pid, game, human} = start_solo_game()
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
       join_presence(pid, [human])
-      :sys.replace_state(pid, &%{&1 | current_player_id: human})
-      %{unattended_timer: timer} = leave_presence(pid, [human])
-      assert {_ref, _token} = timer
+      :ok = GameController.pause(game, human)
 
-      send(pid, {:idle_timeout, human, :bidding})
-      assert %{pause: %{by: :idle}, unattended_timer: ^timer} = GameController.get_game_state(pid)
+      assert %{unattended_timer: nil, waiting_place: true} = leave_presence(pid, [human])
+      refute_receive {:DOWN, ^ref, _, _, _}, 150
+
+      assert %{pause: %{by: :player}, waiting_place: false} = join_presence(pid, [human])
+    end
+
+    test "a game of several people from the public queue waits once the last page is gone" do
+      override_timings(unattended_timeout: 50, pause_timeout: 60_000)
+      hold_bots()
+      pid = start_test_game(@humans)
+      %{player_ids: [first | others] = players} = GameController.get_game_state(pid)
+      join_presence(pid, players)
+
+      refute leave_presence(pid, others).pause
+      assert %{pause: %{by: :empty}} = leave_presence(pid, [first])
+      refute join_presence(pid, [first]).pause
+    end
+
+    test "friend tables and games from the public queue do not take each other's waiting places" do
+      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_waiting_tables) end)
+      override_timings(pause_timeout: 60_000)
+      hold_bots()
+      count = &Registry.count_match(Website45sV3.WaitingTables, &1, :_)
+      assert {count.("public"), count.("private")} == {0, 0}
+      Application.put_env(:website_45s_v3, :max_waiting_tables, 1)
+
+      n = System.unique_integer([:positive])
+      host = "host_#{n}"
+      bots = for seat <- ~w(a b c), do: {"Bot", "bot_#{n}_#{seat}"}
+      {friends, _rematch_id} = start_private_table([{"Me", host} | bots])
+      {solo, _game, human} = start_solo_game()
+      {late, _game, latecomer} = start_solo_game()
+      join_presence(friends, [host])
+      join_presence(solo, [human])
+      join_presence(late, [latecomer])
+
+      assert %{waiting_place: true} = leave_presence(friends, [host])
+      assert %{waiting_place: true} = leave_presence(solo, [human])
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert %{waiting_place: false, pause: nil} = leave_presence(late, [latecomer])
+      end)
     end
 
     test "a hand at a private table waits when everyone's page is gone, and goes on when one is back" do

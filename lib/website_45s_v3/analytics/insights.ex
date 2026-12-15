@@ -939,7 +939,7 @@ defmodule Website45sV3.Analytics.Insights do
 
   # Each pause in a game's log: who paused (`by`), whether their clock did
   # (`idle`), how long it lasted (`ms`, nil when the game ended paused) and
-  # who resumed it. Not a friend table waiting with nobody at it (`empty`).
+  # who resumed it. Not a table waiting with nobody at it (`empty`).
   defp pause_spans(events) do
     {spans, open} =
       Enum.reduce(events, {[], nil}, fn

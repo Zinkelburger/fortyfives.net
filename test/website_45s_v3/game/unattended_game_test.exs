@@ -5,7 +5,12 @@ defmodule Website45sV3.Game.UnattendedGameTest do
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.GameLog
 
+  # With no place to wait, so a game everyone has left ends after the minute
+  # (the waiting is in game_controller_test.exs).
   setup do
+    Application.put_env(:website_45s_v3, :max_waiting_tables, 0)
+    on_exit(fn -> Application.delete_env(:website_45s_v3, :max_waiting_tables) end)
+
     previous = Application.get_env(:website_45s_v3, :game_timings, [])
 
     Application.put_env(

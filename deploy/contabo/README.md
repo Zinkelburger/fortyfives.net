@@ -407,7 +407,8 @@ or libc update needs one, `fortyfives-quiet-reboot` reboots the host at
 07:15 UTC, the quietest time of day, as soon as nobody is playing or about
 to: no game is running in either web slot, and for 5 minutes nobody has been
 seated in the queue, in a friend lobby or on a game screen (final scores
-included). The script counts Phoenix.Presence entries with non-`bot_` keys,
+included). A game everyone has left counts as running while it waits for
+them, up to 30 minutes. The script counts Phoenix.Presence entries with non-`bot_` keys,
 and a slot it cannot ask blocks the reboot. The app tracks presence when
 someone takes a seat or opens a game, so a person who is only looking at the
 lobby, the rules or the analysis board is not counted and can still be

@@ -1276,6 +1276,72 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert %{pause: %{by: :idle}, unattended_timer: ^timer} = GameController.get_game_state(pid)
     end
 
+    test "a hand at a private table waits when everyone's page is gone, and goes on when one is back" do
+      override_timings(unattended_timeout: 50, pause_timeout: 60_000, idle_timeout: 60_000)
+      hold_bots()
+      n = System.unique_integer([:positive])
+      [gabi, brian] = for name <- ~w(gabi brian), do: "#{name}_#{n}"
+
+      {pid, _rematch_id} =
+        start_private_table([
+          {"Gabi", gabi},
+          {"Bot1", "bot_#{n}_a"},
+          {"Brian", brian},
+          {"Bot2", "bot_#{n}_b"}
+        ])
+
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+
+      # A table nobody has come to yet does not wait.
+      refute GameController.get_game_state(pid).pause
+
+      join_presence(pid, [gabi, brian])
+      :sys.replace_state(pid, &%{&1 | current_player_id: brian})
+
+      # One of them still here: no pause.
+      refute leave_presence(pid, [brian]).pause
+
+      state = leave_presence(pid, [gabi])
+      assert %{pause: %{by: :empty}, unattended_timer: nil, turn_timer: nil} = state
+      assert [%{"e" => "pause", "empty" => true} | _] = state.events
+      refute_receive {:DOWN, ^ref, _, _, _}, 150
+
+      # The page that comes back never shows a paused table.
+      assert {:ok, %{paused: false}} = GameController.get_player_view(pid, brian)
+
+      state = join_presence(pid, [brian])
+      assert state.pause == nil
+      assert [%{"e" => "unpause", "empty" => true} | _] = state.events
+      assert %{kind: :idle, player_id: ^brian} = state.turn_timer
+      assert state.hands |> Map.keys() |> Enum.sort() == Enum.sort(state.player_ids)
+
+      # Nobody comes back this time.
+      %{pause: %{timer: {_timer, token}}} = leave_presence(pid, [brian])
+      send(pid, {:pause_timeout, token})
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+    end
+
+    test "a private table waits for a player whose page is gone when the other leaves for good" do
+      override_timings(pause_timeout: 60_000)
+      hold_bots()
+      n = System.unique_integer([:positive])
+      [gabi, brian] = for name <- ~w(gabi brian), do: "#{name}_#{n}"
+      bots = for seat <- ~w(a b), do: {"Bot", "bot_#{n}_#{seat}"}
+      {pid, _rematch_id} = start_private_table([{"Gabi", gabi}, {"Brian", brian} | bots])
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+      join_presence(pid, [gabi, brian])
+      leave_presence(pid, [brian])
+
+      send(pid, {:abandon_game, gabi})
+      assert %{pause: %{by: :empty}} = GameController.get_game_state(pid)
+
+      # Both for good: over at once.
+      send(pid, {:abandon_game, brian})
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+    end
+
     test "a paused private table nobody is at waits for the pause timeout, not the minute" do
       # Longer than the test, so a busy machine cannot run the pause out
       # under it; its own timer's message ends it below.

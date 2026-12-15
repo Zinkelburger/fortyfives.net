@@ -57,9 +57,11 @@ defmodule Website45sV3.Game.State do
   @typedoc """
   A pause (`GameController.pause/2`): when it runs out (`deadline`, system
   milliseconds, and the `timer` that ends the game then), the trick and
-  score screens it holds back, and the time left on each idle clock.
+  score screens it holds back, and the time left on each idle clock. `by` is
+  what paused it: a player, their clock, or everyone's page being gone.
   """
   @type pause :: %{
+          by: :player | :idle | :empty,
           deadline: integer(),
           timer: {reference(), reference()},
           held: [term()],

@@ -63,7 +63,8 @@ defmodule Website45sV3.Game.GameController do
     # them to be back, refused there (see `leave/4`).
     move_grace: 5_000,
     no_show_check: 60_000,
-    # How long a paused game waits for its player (see `pause/2`).
+    # How long a paused game waits for its player (see `pause/2`), and a
+    # private table everyone has left for one of them (`wait_if_empty/1`).
     pause_timeout: 1_800_000
   }
 
@@ -383,7 +384,9 @@ defmodule Website45sV3.Game.GameController do
       can_watch: can_watch?(state, player_id),
       turn_total: turn_timeout(state, player_id, turn_key(state)),
       turn_ends: if(alone?(state, player_id), do: :pause, else: :bot),
-      paused: paused?(state),
+      # Not while the table waits for anyone to be back: a page that asks is
+      # one that is coming, and the game goes on once it is there.
+      paused: paused?(state) and not waiting?(state),
       idle_paused: match?(%{pause: %{by: :idle}}, state),
       pause_deadline: if(paused?(state), do: state.pause.deadline)
     }
@@ -715,7 +718,9 @@ defmodule Website45sV3.Game.GameController do
   # people who are still around. Once every human has abandoned their seat
   # the game ends straight away; once none is connected, it ends after
   # `:unattended_timeout`, long enough for a reload or a phone switching
-  # apps. Games seated entirely by bots are left to the all-bot timeout.
+  # apps. A hand at a private table waits for them instead
+  # (`wait_if_empty/1`). Games seated entirely by bots are left to the
+  # all-bot timeout.
   defp human_seats(state), do: Enum.reject(state.player_ids, &seat_bot?(state, &1))
 
   defp deserted?(state) do
@@ -734,11 +739,15 @@ defmodule Website45sV3.Game.GameController do
     %{state | moving: Map.put(state.moving, player_id, ref)}
   end
 
-  defp unattended?(state) do
-    humans = human_seats(state)
+  defp unattended?(state),
+    do: human_seats(state) != [] and not pause_holds_table?(state) and not anyone_here?(state)
 
-    humans != [] and not pause_holds_table?(state) and
-      not Enum.any?(humans, &(&1 in state.active_players and not abandoned?(state, &1)))
+  # A human with the table's page open who has not left the game for good.
+  defp anyone_here?(state) do
+    Enum.any?(
+      human_seats(state),
+      &(&1 in state.active_players and not abandoned?(state, &1))
+    )
   end
 
   # A paused private table waits for its players, who know each other and
@@ -1034,7 +1043,8 @@ defmodule Website45sV3.Game.GameController do
   # Bots playing every seat does not end a paused game; `:pause_timeout`
   # does. Nobody being connected ends it after `:unattended_timeout`, as it
   # does a game that is not paused, except at a private table, which waits
-  # out the pause (`pause_holds_table?/1`).
+  # out the pause (`pause_holds_table?/1`), and pauses by itself when
+  # everyone's page goes (`wait_if_empty/1`).
 
   defp paused?(state), do: state.pause != nil
 
@@ -1111,6 +1121,37 @@ defmodule Website45sV3.Game.GameController do
     |> reconcile_all_bot_controlled_timer()
   end
 
+  # Everyone's page has gone from a private table in the middle of a hand: a
+  # phone put down, a call taken. The game pauses there, so no bot plays
+  # their cards, and goes on as soon as one of them is back
+  # (`go_on_if_back/1`); `:pause_timeout` ends it. Not a game nobody has
+  # come to yet, which ends after `:unattended_timeout`.
+  defp wait_if_empty(state) do
+    if state.queue == "private" and state.phase in [:bidding, :discard, :playing, :scoring] and
+         not paused?(state) and MapSet.size(state.seen_players) > 0 and not anyone_here?(state) do
+      state
+      |> pause_game(:empty)
+      |> log("pause", %{phase: Phase.label(state.phase), empty: true})
+      |> reconcile_all_bot_controlled_timer()
+    else
+      state
+    end
+  end
+
+  defp waiting?(state), do: match?(%{pause: %{by: :empty}}, state)
+
+  # Whoever is back has a whole turn: the clocks start over.
+  defp go_on_if_back(state) do
+    if waiting?(state) and anyone_here?(state) do
+      %{state | pause: %{state.pause | clocks: %{}}}
+      |> unpause_game()
+      |> log("unpause", %{empty: true})
+      |> reconcile_all_bot_controlled_timer()
+    else
+      state
+    end
+  end
+
   defp pause_refusal(state, {action, player_id}) do
     cond do
       not can_pause?(state, player_id) -> :not_allowed
@@ -1120,7 +1161,8 @@ defmodule Website45sV3.Game.GameController do
     end
   end
 
-  # `by` is `:player` (the Pause button) or `:idle` (their clock ran out).
+  # `by` is `:player` (the Pause button), `:idle` (their clock ran out) or
+  # `:empty` (everyone left the table's page).
   defp pause_game(state, by) do
     now = now_ms()
     limit = timing(:pause_timeout)
@@ -1595,7 +1637,9 @@ defmodule Website45sV3.Game.GameController do
       {:noreply, new_state} ->
         if deserted?(new_state),
           do: {:stop, :normal, new_state},
-          else: {:noreply, new_state |> ensure_timers() |> reconcile_unattended_timer()}
+          else:
+            {:noreply,
+             new_state |> wait_if_empty() |> ensure_timers() |> reconcile_unattended_timer()}
 
       other ->
         other
@@ -1826,6 +1870,7 @@ defmodule Website45sV3.Game.GameController do
            do: acc,
            else: disable_auto_play(acc, player)
       end)
+      |> go_on_if_back()
 
     # A page fetches its first view before the game knows it is there, so
     # a move made in between was not sent to it.

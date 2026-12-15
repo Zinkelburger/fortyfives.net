@@ -64,7 +64,7 @@ defmodule Website45sV3.Game.GameController do
     move_grace: 5_000,
     no_show_check: 60_000,
     # How long a paused game waits for its player (see `pause/2`), and a
-    # private table everyone has left for one of them (`wait_if_empty/1`).
+    # private table everyone has left for one of them (`keep_empty_table/1`).
     pause_timeout: 1_800_000
   }
 
@@ -576,6 +576,9 @@ defmodule Website45sV3.Game.GameController do
         no_show_checked: false,
         # Set while the game is paused (see `pause/2`).
         pause: nil,
+        # Whether the table has one of the places empty tables wait in
+        # (see "Empty tables").
+        waiting_place: false,
         # The trick and score screens waiting to move on: [{ref, message}]
         # (see `schedule_transition/2`).
         transitions: []
@@ -719,7 +722,7 @@ defmodule Website45sV3.Game.GameController do
   # the game ends straight away; once none is connected, it ends after
   # `:unattended_timeout`, long enough for a reload or a phone switching
   # apps. A hand at a private table waits for them instead
-  # (`wait_if_empty/1`). Games seated entirely by bots are left to the
+  # (`keep_empty_table/1`). Games seated entirely by bots are left to the
   # all-bot timeout.
   defp human_seats(state), do: Enum.reject(state.player_ids, &seat_bot?(state, &1))
 
@@ -740,7 +743,7 @@ defmodule Website45sV3.Game.GameController do
   end
 
   defp unattended?(state),
-    do: human_seats(state) != [] and not pause_holds_table?(state) and not anyone_here?(state)
+    do: human_seats(state) != [] and not state.waiting_place and not anyone_here?(state)
 
   # A human with the table's page open who has not left the game for good.
   defp anyone_here?(state) do
@@ -749,12 +752,6 @@ defmodule Website45sV3.Game.GameController do
       &(&1 in state.active_players and not abandoned?(state, &1))
     )
   end
-
-  # A paused private table waits for its players, who know each other and
-  # have likely put their phones down, for `:pause_timeout`. Any other
-  # paused game is held only while its player's page is open: once it is
-  # gone the game ends as an unpaused one would.
-  defp pause_holds_table?(state), do: paused?(state) and state.queue == "private"
 
   # The timer record is `{ref, token}`; the token lets the handler ignore a
   # message from a timer that was cancelled after it had already fired.
@@ -1043,8 +1040,8 @@ defmodule Website45sV3.Game.GameController do
   # Bots playing every seat does not end a paused game; `:pause_timeout`
   # does. Nobody being connected ends it after `:unattended_timeout`, as it
   # does a game that is not paused, except at a private table, which waits
-  # out the pause (`pause_holds_table?/1`), and pauses by itself when
-  # everyone's page goes (`wait_if_empty/1`).
+  # out the pause, and pauses by itself when
+  # everyone's page goes (`keep_empty_table/1`).
 
   defp paused?(state), do: state.pause != nil
 
@@ -1121,22 +1118,72 @@ defmodule Website45sV3.Game.GameController do
     |> reconcile_all_bot_controlled_timer()
   end
 
+  # Empty tables
+  #
   # Everyone's page has gone from a private table in the middle of a hand: a
   # phone put down, a call taken. The game pauses there, so no bot plays
   # their cards, and goes on as soon as one of them is back
-  # (`go_on_if_back/1`); `:pause_timeout` ends it. Not a game nobody has
-  # come to yet, which ends after `:unattended_timeout`.
-  defp wait_if_empty(state) do
-    if state.queue == "private" and state.phase in [:bidding, :discard, :playing, :scoring] and
-         not paused?(state) and MapSet.size(state.seen_players) > 0 and not anyone_here?(state) do
-      state
-      |> pause_game(:empty)
-      |> log("pause", %{phase: Phase.label(state.phase), empty: true})
-      |> reconcile_all_bot_controlled_timer()
-    else
-      state
+  # (`go_on_if_back/1`); `:pause_timeout` ends it. One a player paused
+  # before leaving waits the same way, for their Resume.
+  #
+  # A waiting table is this process and little else, but anybody can make
+  # tables and leave them, so only so many wait at once
+  # (`:max_waiting_tables`). With no place left, or at a game nobody has
+  # come to yet, the game ends after `:unattended_timeout`.
+  @default_max_waiting_tables 200
+
+  defp keep_empty_table(state) do
+    cond do
+      not empty_table?(state) ->
+        leave_waiting_place(state)
+
+      state.waiting_place or waiting_place_free?() ->
+        state |> take_waiting_place() |> pause_empty_table()
+
+      true ->
+        # Said once: from now on the game's last minute is running.
+        if state.unattended_timer == nil,
+          do: Logger.warning("Game #{state.game_name}: left empty, no place to wait")
+
+        state
     end
   end
+
+  defp empty_table?(state) do
+    state.queue == "private" and state.phase in [:bidding, :discard, :playing, :scoring] and
+      MapSet.size(state.seen_players) > 0 and not anyone_here?(state)
+  end
+
+  # Tables that go empty in the same instant can each see the last place
+  # free; a few over the cap do no harm.
+  defp waiting_place_free? do
+    Registry.count(Website45sV3.WaitingTables) <
+      Application.get_env(:website_45s_v3, :max_waiting_tables, @default_max_waiting_tables)
+  end
+
+  # The registry gives the place back by itself when the game ends.
+  defp take_waiting_place(%{waiting_place: true} = state), do: state
+
+  defp take_waiting_place(state) do
+    {:ok, _} = Registry.register(Website45sV3.WaitingTables, :table, nil)
+    %{state | waiting_place: true}
+  end
+
+  defp leave_waiting_place(%{waiting_place: false} = state), do: state
+
+  defp leave_waiting_place(state) do
+    Registry.unregister(Website45sV3.WaitingTables, :table)
+    %{state | waiting_place: false}
+  end
+
+  defp pause_empty_table(%{pause: nil} = state) do
+    state
+    |> pause_game(:empty)
+    |> log("pause", %{phase: Phase.label(state.phase), empty: true})
+    |> reconcile_all_bot_controlled_timer()
+  end
+
+  defp pause_empty_table(state), do: state
 
   defp waiting?(state), do: match?(%{pause: %{by: :empty}}, state)
 
@@ -1639,7 +1686,7 @@ defmodule Website45sV3.Game.GameController do
           do: {:stop, :normal, new_state},
           else:
             {:noreply,
-             new_state |> wait_if_empty() |> ensure_timers() |> reconcile_unattended_timer()}
+             new_state |> keep_empty_table() |> ensure_timers() |> reconcile_unattended_timer()}
 
       other ->
         other

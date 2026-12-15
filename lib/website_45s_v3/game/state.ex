@@ -106,6 +106,7 @@ defmodule Website45sV3.Game.State do
           termination_timer_ref: reference() | nil,
           all_bot_controlled_timer_ref: {reference(), reference()} | nil,
           unattended_timer: {reference(), reference()} | nil,
+          waiting_place: boolean(),
           pause: pause() | nil,
           transitions: [{reference(), term()}],
           # The game as a whole.
@@ -169,6 +170,7 @@ defmodule Website45sV3.Game.State do
     :termination_timer_ref,
     :all_bot_controlled_timer_ref,
     :unattended_timer,
+    :waiting_place,
     :pause,
     :transitions,
     :game_name,

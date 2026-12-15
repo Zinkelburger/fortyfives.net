@@ -68,6 +68,7 @@ update the numbers here.
 | Game processes | 2,000 in production (`config/runtime.exs`), 500 elsewhere | `GameSupervisor`, `:max_concurrent_games` | Same as a full table. Only a backstop: games nobody sits at. |
 | Seats one network holds at once | 100 while the server is under half full (`Load.share/0`), then 40 (under 3/4), 12 (under 9/10), 4 | `NetworkSeats`, application env `:network_seats` (`max`, `enabled`) | The join, the new private table or the open seat is refused, with "Due to demand, your wifi is limited to N players." in a box under the lobby's buttons ("Your wifi is limited to 100 players." at the top figure). Nobody is put out of a game. A `refused` site event with reason `network_limit` records it. |
 | How long a game stays paused | 30 minutes (flat since 2026-12-07; before, 15 once half the seat cap was in use and 5 past three quarters) | `GameController`, the `:pause_timeout` timing | The paused game ends and its seats come back. Since 2026-12-05 the pause holds a game with nobody connected only at a private table: any other paused game ends 60 s (`:unattended_timeout`) after its player's page is gone, as a game that is not paused does. Since 2026-12-15 (not yet released) a hand at a private table pauses by itself when everyone's page is gone, and goes on when one of them is back; before, it ended after the 60 s. It costs one process (285 KB measured on the box) with one timer running, and its players' seats stay counted. |
+| Friend tables waiting with nobody at them | 200 (since 2026-12-15, not yet released) | `GameController`, `:max_waiting_tables` | A table that goes empty with no place left ends after the 60 s, paused or not, as before. One warning in the log ("left empty, no place to wait"). At 285 KB each the 200 are about 57 MB. One network makes at most 100 tables an hour on a quiet server, so at most about 50 of the 200 are its own. |
 | Bots | 3 × game cap + 100 | `BotSupervisor.max_bots/0` | "Too many bots are playing right now." |
 | Private lobbies still filling | 500 | `PrivateQueueManager`, `:max_private_queues` | "Private games are temporarily at capacity" |
 | Remembered table codes | 40,000 (a quarter of the 160,000 codes), each for 30 days from when its table was last made or opened again | `TableCodes`, `:max_table_codes` | Past 40,000 the codes unused longest are forgotten first, so a new table always gets a code; a forgotten code's link says "No table KWPX". A closed table's link opens it again as an empty lobby, counted against the network's 10 new tables an hour. Rows in SQLite (`table_codes`), about 20 bytes each. |
@@ -710,7 +711,7 @@ the limits above, not tested:
 - Until 2026-12-05 the pause also held a game nobody was connected to:
   pause (or let the 2-minute solo clock run out), close the page, and the
   seat stayed taken for the rest of the 30 minutes. Now only a private
-  table's pause outlasts its pages (`GameController.pause_holds_table?/1`).
+  table's pause outlasts its pages (`GameController.keep_empty_table/1`).
   A game from the public queue or against bots ends 60 s after its
   player's page is gone, paused or not, so holding a seat by pausing
   takes an open connection, which nginx counts (100 an address).

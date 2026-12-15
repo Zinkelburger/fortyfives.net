@@ -1322,6 +1322,51 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
     end
 
+    test "only so many tables wait empty; with no place left the game ends after the minute" do
+      on_exit(fn -> Application.delete_env(:website_45s_v3, :max_waiting_tables) end)
+      override_timings(unattended_timeout: 100, pause_timeout: 60_000)
+      hold_bots()
+
+      table = fn ->
+        n = System.unique_integer([:positive])
+        human = "host_#{n}"
+        bots = for seat <- ~w(a b c), do: {"Bot", "bot_#{n}_#{seat}"}
+        {pid, _rematch_id} = start_private_table([{"Me", human} | bots])
+        Process.unlink(pid)
+        join_presence(pid, [human])
+        {pid, human, Process.monitor(pid)}
+      end
+
+      {waiting, waiter, waiting_ref} = table.()
+      {late, latecomer, late_ref} = table.()
+      {paused, pauser, paused_ref} = table.()
+      taken = Registry.count(Website45sV3.WaitingTables)
+      Application.put_env(:website_45s_v3, :max_waiting_tables, taken + 1)
+
+      assert %{waiting_place: true, pause: %{by: :empty}} = leave_presence(waiting, [waiter])
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert %{waiting_place: false, pause: nil} = leave_presence(late, [latecomer])
+          assert_receive {:DOWN, ^late_ref, :process, ^late, :normal}, 2_000
+        end)
+
+      assert length(String.split(log, "no place to wait")) == 2
+
+      # Pausing first is no way round it.
+      :ok = GameController.pause(GameController.get_game_state(paused).game_name, pauser)
+      leave_presence(paused, [pauser])
+      assert_receive {:DOWN, ^paused_ref, :process, ^paused, :normal}, 2_000
+
+      # The place is free again once the player is back, or the game over.
+      assert %{waiting_place: false, pause: nil} = join_presence(waiting, [waiter])
+      assert Registry.count(Website45sV3.WaitingTables) == taken
+      assert %{waiting_place: true} = leave_presence(waiting, [waiter])
+      Process.exit(waiting, :kill)
+      assert_receive {:DOWN, ^waiting_ref, _, _, _}, 2_000
+      wait_until(fn -> Registry.count(Website45sV3.WaitingTables) == taken end)
+    end
+
     test "a private table waits for a player whose page is gone when the other leaves for good" do
       override_timings(pause_timeout: 60_000)
       hold_bots()

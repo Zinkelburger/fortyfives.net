@@ -43,7 +43,9 @@ defmodule Website45sV3Web.GameLive do
   @symbols %{hearts: "♥", diamonds: "♦", clubs: "♣", spades: "♠"}
   # A card's rank where room is short (the high card in the top bar).
   @rank_letters %{1 => "A", 11 => "J", 12 => "Q", 13 => "K"}
-  @pause_double_tap_ms 1_000
+  # Longer than the gap in a double tap, shorter than anyone takes to pause
+  # and then mean to resume.
+  @pause_double_tap_ms 300
 
   # Hands are shown trump first, then the other suits alternating colour.
   @suit_display_order %{

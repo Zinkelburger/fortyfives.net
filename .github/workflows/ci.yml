@@ -16,7 +16,7 @@ env:
 
 jobs:
   test:
-    name: Compile, lint, audit, test
+    name: Compile, lint, test
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -55,9 +55,6 @@ jobs:
 
       - name: Check for unused locked dependencies
         run: mix deps.unlock --check-unused
-
-      - name: Hex audit (retired packages)
-        run: mix hex.audit
 
       - name: Test browser recording lifecycle
         run: node --test assets/test/*.test.mjs

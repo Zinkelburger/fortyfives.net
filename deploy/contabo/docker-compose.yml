@@ -55,7 +55,7 @@ services:
     profiles:
     - postgres-rollback
   nginx:
-    image: docker.io/library/nginx:1.30.6-alpine3.24@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+    image: docker.io/library/nginx:1.30.9-alpine3.24@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     restart: unless-stopped
     ports:
     - 80:80

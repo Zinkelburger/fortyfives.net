@@ -503,7 +503,7 @@ These images are pinned by tag and digest, so they only change when the
 compose file does. To pick up security fixes:
 
 1. Find the new tag's digest, e.g.
-   `skopeo inspect --raw docker://docker.io/library/nginx:1.30.6-alpine3.24 | sha256sum`
+   `skopeo inspect --raw docker://docker.io/library/nginx:1.30.9-alpine3.24 | sha256sum`
    (nginx: the newest stable `1.<even>.x-alpine` tag).
 2. Copy `docker-compose.yml` into `backups/maint-<date>/`, then replace only
    the `image:` lines. Keep `restart: unless-stopped` on certbot.

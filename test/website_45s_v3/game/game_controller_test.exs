@@ -1831,18 +1831,31 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert GameController.player_view(state, first).table_open
       assert GameController.player_view(state, first).tally == state.tally
 
-      # The wait is the hour, not the minute a public game gives its final
+      # The wait is the hour, not the minutes a public game gives its final
       # scores; with nobody connected, the minute an empty table gets.
       assert state.unattended_timer != nil
 
       assert Process.read_timer(state.termination_timer_ref) >
-               GameController.timing(:final_scoring_timeout)
+               GameController.timing(:play_again_timeout)
 
       public = start_test_game(unique_players())
       state = drive_until_final_scoring!(public)
       assert state.tally == Map.put(%{team1: 0, team2: 0}, state.winning_team, 1)
       refute GameController.player_view(state, hd(state.player_ids)).table_open
       assert state.unattended_timer != nil
+
+      wait = Process.read_timer(state.termination_timer_ref)
+      assert wait > GameController.timing(:final_scoring_timeout)
+      assert wait <= GameController.timing(:play_again_timeout)
+
+      # A person alone with bots has nobody to wait for.
+      [me | _] = unique_players()
+
+      alone =
+        start_test_game([me | for(n <- 1..3, do: {"Bot#{n}", "bot_#{Ecto.UUID.generate()}"})])
+
+      send(alone, :transition_to_final_scoring)
+      state = GameController.get_game_state(alone)
 
       assert Process.read_timer(state.termination_timer_ref) <=
                GameController.timing(:final_scoring_timeout)
@@ -2626,9 +2639,6 @@ defmodule Website45sV3.Game.GameControllerTest do
       finish_game(public, %{team1: 1, team2: 0})
       send(public, {:swap_seat, public_player, 1})
       assert next_order(public) == [0, 1, 2, 3]
-
-      assert GameController.player_view(GameController.get_game_state(public), public_player).next_seats ==
-               nil
 
       :persistent_term.put({Website45sV3.Slot, :draining}, true)
       on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)

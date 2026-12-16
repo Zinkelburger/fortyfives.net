@@ -888,7 +888,11 @@ defmodule Website45sV3.Analytics.Insights do
       Enum.filter(site_events, &(&1.name == "queue_join" and &1.data["queue"] == "public"))
 
     bots_games =
-      Enum.filter(site_events, &(&1.name == "queue_join" and &1.data["queue"] == "bots"))
+      Enum.filter(
+        site_events,
+        &(&1.name == "queue_join" and &1.data["queue"] == "bots" and
+            &1.data["from"] != "play_again")
+      )
 
     leaves = Enum.filter(site_events, &(&1.name == "queue_leave"))
     waits = leaves |> Enum.map(& &1.data["waited_ms"]) |> Enum.filter(&is_integer/1)

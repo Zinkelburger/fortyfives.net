@@ -86,6 +86,28 @@ defmodule Website45sV3Web.GameLiveTest do
     end)
   end
 
+  # A public game of `user_id` against three bots, its `{name, id}` seats.
+  defp start_bots_game(user_id) do
+    n = System.unique_integer([:positive])
+    players = [{"Me", user_id} | for(b <- 1..3, do: {"Bot#{b}", "bot_glt_#{n}_#{b}"})]
+    {:ok, pid} = GameSupervisor.start_game("glt_bots_#{n}", players)
+    on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+    {"glt_bots_#{n}", pid, players}
+  end
+
+  defp finish_public_game(pid) do
+    :sys.replace_state(pid, fn state ->
+      %{
+        state
+        | phase: :final_scoring,
+          winning_team: :team1,
+          team_scores: %{team1: 125, team2: 40},
+          team_1_history: ["125 +25"],
+          team_2_history: ["40 -20"]
+      }
+    end)
+  end
+
   defp kill_game(game_name) do
     case Registry.lookup(Website45sV3.Registry, game_name) do
       [{pid, _}] -> Process.exit(pid, :kill)
@@ -1436,6 +1458,127 @@ defmodule Website45sV3Web.GameLiveTest do
 
       assert view |> element(".table-tally") |> render() =~
                "Games: You <strong>2</strong> · Them <strong>1</strong>"
+    end
+
+    test "Play again after a game against bots deals the same seats at once", %{conn: conn} do
+      user = unique("again_user_")
+      {game_name, pid, players} = start_bots_game(user)
+      finish_public_game(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+
+      assert has_element?(view, "#play-again-button + button[phx-click=exit_game]")
+      assert has_element?(view, "#play-again-button svg")
+      refute has_element?(view, ".final-actions-shared")
+      refute has_element?(view, "#next-pairs")
+
+      view |> element("#play-again-button") |> render_click()
+      {"/game/" <> next, _flash} = assert_redirect(view)
+      on_exit(fn -> kill_game(next) end)
+      [{next_pid, _}] = Registry.lookup(Website45sV3.Registry, next)
+      state = GameController.get_game_state(next_pid)
+      assert next != game_name
+      assert Enum.map(state.player_ids, &{state.player_map[&1], &1}) == players
+      assert %{queue: "public", rematch_id: nil, phase: :bidding} = state
+      assert ActiveGames.find_game(user) == next
+
+      assert [%{data: %{"queue" => "public"}}] =
+               Website45sV3.Repo.all(
+                 from(e in Website45sV3.Analytics.SiteEvent,
+                   where: e.player_id == ^user and e.name == "next_game"
+                 )
+               )
+    end
+
+    test "Play again against bots still works once the game has closed", %{conn: conn} do
+      user = unique("again_user_")
+      {game_name, pid, _players} = start_bots_game(user)
+      finish_public_game(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      ref = Process.monitor(pid)
+      send(pid, :terminate_game)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+
+      view |> element("#play-again-button") |> render_click()
+      assert_redirect(view, "/play?start=again")
+    end
+
+    test "Play again against bots goes to the live slot from one being replaced", %{conn: conn} do
+      user = unique("again_user_")
+      {game_name, pid, _players} = start_bots_game(user)
+      finish_public_game(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      :persistent_term.put({Website45sV3.Slot, :draining}, true)
+      on_exit(fn -> :persistent_term.erase({Website45sV3.Slot, :draining}) end)
+      send(pid, :slot_draining)
+      GameController.get_game_state(pid)
+
+      view |> element("#play-again-button") |> render_click()
+      assert_redirect(view, "/play?start=again")
+      assert ActiveGames.find_game(user) == nil
+    end
+
+    test "Play again waits for the other people in a public game, or starts with bots",
+         %{conn: conn} do
+      user = unique("again_user_")
+      {game_name, pid} = start_game(user)
+      finish_public_game(pid)
+      [_, ann, ben, cat] = GameController.get_game_state(pid).player_ids
+      for id <- [ben, cat], do: send(pid, {:abandon_game, id})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
+
+      assert has_element?(view, ".final-actions-shared > #play-again-button", "Play again")
+      view |> element("#play-again-button") |> render_click()
+      assert has_element?(view, "#play-again-button[aria-pressed=true]", "Ready 3/4 ✓")
+      assert has_element?(ann_view, ".next-pairs .player-card-ready", "Me")
+      refute has_element?(ann_view, "#swap-partners")
+
+      view |> element("#start-now-button", "Start with bot for Ann →") |> render_click()
+      {"/game/" <> next, _flash} = assert_redirect(view)
+      on_exit(fn -> kill_game(next) end)
+      [{next_pid, _}] = Registry.lookup(Website45sV3.Registry, next)
+      state = GameController.get_game_state(next_pid)
+      assert [^user, ^ann, "bot_" <> _, "bot_" <> _] = state.player_ids
+      assert MapSet.member?(state.auto_play_players, ann)
+
+      # Ann can still join it, or leave it for good.
+      assert has_element?(ann_view, "#play-again-button", "Join game →")
+      ann_view |> element("button[phx-click=exit_game]") |> render_click()
+      assert_redirect(ann_view, "/play")
+      assert MapSet.member?(GameController.get_game_state(next_pid).abandoned_players, ann)
+      assert ActiveGames.find_game(ann) == nil
+    end
+
+    test "a public game starts again once everyone there has tapped Play again", %{conn: conn} do
+      user = unique("again_user_")
+      {game_name, pid} = start_game(user)
+      finish_public_game(pid)
+      [_, ann, ben, cat] = GameController.get_game_state(pid).player_ids
+      for id <- [ben, cat], do: send(pid, {:abandon_game, id})
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      {:ok, ann_view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> ann in GameController.get_game_state(pid).active_players end)
+
+      view |> element("#play-again-button") |> render_click()
+      ann_view |> element("#play-again-button") |> render_click()
+      {"/game/" <> next = path, _flash} = assert_redirect(view)
+      on_exit(fn -> kill_game(next) end)
+      assert_redirect(ann_view, path)
+    end
+
+    test "a public game more than one person played cannot be played again once closed",
+         %{conn: conn} do
+      user = unique("again_user_")
+      {game_name, pid} = start_game(user)
+      finish_public_game(pid)
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      assert has_element?(view, "#play-again-button")
+      ref = Process.monitor(pid)
+      send(pid, :terminate_game)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+      refute has_element?(view, "#play-again-button")
+      assert has_element?(view, "button[phx-click=exit_game]", "Back to lobby")
     end
 
     test "a public game's final scores have no Next game and no Games tally", %{conn: conn} do

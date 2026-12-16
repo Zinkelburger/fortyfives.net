@@ -16,7 +16,9 @@ defmodule Website45sV3.Analytics.SiteEvent do
   At a finished private table (`data.game_name`): `"partners_changed"`
   (a tap of the swap button; `overwrote`: another player had changed the
   pairing in the 3 seconds before) and `"next_game"` (`partners_changed`:
-  the pairing was changed at this table since the game ended), and
+  the pairing was changed at this table since the game ended; `queue`
+  `"public"` for Play again at a public game, `"private"` for a friend
+  table's Next game; until 2026-12-16 neither was recorded), and
   `"start_now"` (a ready player started the next game with `bots` in the
   seats of the players who had not tapped).
   `"partners_opened"` (the Partners dialog, until 2026-12-03) and

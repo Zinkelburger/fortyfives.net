@@ -57,6 +57,11 @@ defmodule Website45sV3.Game.GameController do
     # How long a finished private table waits for a player to start its
     # next game.
     next_game_timeout: 3_600_000,
+    # How long a finished public game with more than one person in it waits
+    # for them to tap Play again. (A person alone with bots waits for nobody:
+    # theirs closes after `:final_scoring_timeout`, and the page starts
+    # another game without it.)
+    play_again_timeout: 300_000,
     game_max_lifetime: 7_200_000,
     all_bot_timeout: 300_000,
     unattended_timeout: 60_000,
@@ -110,8 +115,8 @@ defmodule Website45sV3.Game.GameController do
     GameSupervisor.start_game(game_name, player_tuples, opts)
   end
 
-  # `opts`: `replacing:`, the game a private table's next game takes over
-  # from (see `ActiveGames.claim/4`).
+  # `opts`: `replacing:`, the game this one takes over from, with the same
+  # players (see `ActiveGames.claim/4`).
   def start_link({game_name, player_tuples}), do: start_link({game_name, player_tuples, []})
 
   def start_link({_game_name, _player_tuples, _opts} = arg) do
@@ -146,12 +151,20 @@ defmodule Website45sV3.Game.GameController do
     do: GenServer.call(pid, {:private_table, rematch_id, lobby, table})
 
   @doc """
+  Gives the seats of `away` (players whose page was gone) and `held` (players
+  the others started without) to a bot each until they are back: for the next
+  game of a finished public one. A private table's comes with its `table`.
+  """
+  def bots_play(pid, away, held), do: GenServer.call(pid, {:bots_play, away, held})
+
+  @doc """
   The player gives up their seat in `game_name` for good (see the
   `:abandon_game` message) and has done so when this returns.
 
-  A finished private table may have started its next game in the meantime,
-  with this player in their seat: `rematch_id`, which a table keeps from
-  game to game, finds that seat and gives it up instead.
+  A finished game may have started its next one in the meantime, with this
+  player in their seat, which they give up instead. `rematch_id`, which a
+  private table keeps from game to game, finds it there; a public game's next
+  one knows the game it took over from.
 
   `moving: true` is a player leaving to sit down at another table, which
   can still refuse them. A game ends at once when the last person at it
@@ -162,9 +175,8 @@ defmodule Website45sV3.Game.GameController do
     moving = opts[:moving] == true
 
     with :gone <- leave_seat(game_name, player_id, nil, moving),
-         next when is_binary(next) and next != game_name and is_binary(rematch_id) <-
-           ActiveGames.find_game(player_id) do
-      leave_seat(next, player_id, rematch_id, moving)
+         next when is_binary(next) and next != game_name <- ActiveGames.find_game(player_id) do
+      leave_seat(next, player_id, rematch_id || {:after, game_name}, moving)
     end
 
     :ok
@@ -516,13 +528,13 @@ defmodule Website45sV3.Game.GameController do
         # keeps that game: this one does not start, and the queue or lobby
         # drops them on its retry.
         case ActiveGames.claim(self(), game_name, player_ids, opts[:replacing]) do
-          :ok -> start(game_name, player_ids, player_map)
+          :ok -> start(game_name, player_ids, player_map, opts[:replacing])
           {:error, reason} -> {:stop, reason}
         end
     end
   end
 
-  defp start(game_name, player_ids, player_map) do
+  defp start(game_name, player_ids, player_map, replacing) do
     # A supervisor shutdown (deploy, restart) must still reach
     # terminate/2, so the game's log is written instead of lost.
     Process.flag(:trap_exit, true)
@@ -542,8 +554,10 @@ defmodule Website45sV3.Game.GameController do
         # Games each team has won at this table, this one included once
         # it is decided. A private table carries it into its next game.
         tally: %{team1: 0, team2: 0},
-        # Set once the players have been moved to the table's next game.
+        # Set once the players have been moved to the table's next game,
+        # and in that game the name of the one it took over from.
         continued: false,
+        follows: replacing,
         # The lobby id a private table's link opens.
         table_id: nil,
         # The next game's seat order, as this game's seats (0-3): its
@@ -784,7 +798,18 @@ defmodule Website45sV3.Game.GameController do
   # tables fall back to the lobby they share on the live slot.
   defp table_open?(state), do: state.queue == "private" and not Slot.draining?()
 
-  defp awaiting_next_game?(state), do: state.phase == :final_scoring and table_open?(state)
+  # A finished game whose players can start the next one with the same seats:
+  # a private table's, and a public one's for as long as it stays open.
+  defp awaiting_next_game?(state), do: state.phase == :final_scoring and not Slot.draining?()
+
+  # How long a finished game waits for that.
+  defp final_scoring_wait(state) do
+    cond do
+      table_open?(state) -> timing(:next_game_timeout)
+      awaiting_next_game?(state) and length(human_seats(state)) > 1 -> timing(:play_again_timeout)
+      true -> timing(:final_scoring_timeout)
+    end
+  end
 
   # A seat can be taken at a private table for as long as a game is played
   # at it, on a draining slot too: the table's link still brings a
@@ -1409,10 +1434,14 @@ defmodule Website45sV3.Game.GameController do
   def handle_call({:private_table, _rematch_id, _lobby, _table} = message, _from, state),
     do: handle_as_call(message, state)
 
-  # `rematch_id` comes with a player leaving the game before this one at the
-  # same table (see `leave/3`).
+  def handle_call({:bots_play, _away, _held} = message, _from, state),
+    do: handle_as_call(message, state)
+
+  # `rematch_id` (or `{:after, game_name}`) comes with a player leaving the
+  # game before this one at the same table (see `leave/3`).
   def handle_call({:leave, player_id, rematch_id, moving}, _from, state)
-      when is_nil(rematch_id) or rematch_id == state.rematch_id do
+      when is_nil(rematch_id) or rematch_id == state.rematch_id or
+             rematch_id == {:after, state.follows} do
     state = if moving, do: await_move(state, player_id), else: state
     handle_as_call({:abandon_game, player_id}, state)
   end
@@ -2066,16 +2095,20 @@ defmodule Website45sV3.Game.GameController do
       announce_table(state)
     end
 
-    away = Enum.filter(Map.get(table, :away, []), &(&1 in human_seats(state)))
-    held = Enum.filter(Map.get(table, :held, []), &(&1 in human_seats(state)))
+    handle_message({:bots_play, Map.get(table, :away, []), Map.get(table, :held, [])}, state)
+  end
+
+  defp handle_message({:bots_play, away, held}, state) do
+    away = Enum.filter(away, &(&1 in human_seats(state)))
+    held = Enum.filter(held, &(&1 in human_seats(state)))
     state = %{state | held: MapSet.new(held), excused: MapSet.new(away)}
     {:noreply, Enum.reduce(Enum.uniq(away ++ held), state, &enable_auto_play(&2, &1))}
   end
 
-  # A player at a finished private table taps Next game. The next game
-  # starts once everyone at the table has (`everyone_ready?/1`): the seats
-  # in the order its players chose (`:swap_seat`), a bot in the seat of
-  # anyone who left, and in a bot's seat the player who claimed it.
+  # A player at a finished game taps Next game (Play again at a public one).
+  # The next game starts once everyone at the table has (`everyone_ready?/1`):
+  # the seats in the order its players chose (`:swap_seat`), a bot in the
+  # seat of anyone who left, and in a bot's seat the player who claimed it.
   defp handle_message({:next_game, player_id}, state) do
     if awaiting_next_game?(state) and seated?(state, player_id) do
       state = %{state | ready: MapSet.put(state.ready, player_id)}
@@ -2118,8 +2151,8 @@ defmodule Website45sV3.Game.GameController do
     seat = Enum.find_index(state.player_ids, &(&1 == player_id))
     from = Enum.find_index(state.next_order, &(&1 == seat))
 
-    if awaiting_next_game?(state) and seated?(state, player_id) and position in 0..3 and
-         position != from do
+    if awaiting_next_game?(state) and table_open?(state) and seated?(state, player_id) and
+         position in 0..3 and position != from do
       order =
         state.next_order
         |> List.replace_at(from, Enum.at(state.next_order, position))
@@ -2148,7 +2181,7 @@ defmodule Website45sV3.Game.GameController do
 
   # The slot is being replaced: a waiting table can no longer start a game
   # here, so its players get the usual minute to move on.
-  defp handle_message(:slot_draining, %{phase: :final_scoring, queue: "private"} = state) do
+  defp handle_message(:slot_draining, %{phase: :final_scoring} = state) do
     broadcast_state(state)
     announce_table(state)
     {:noreply, schedule_termination_timer(state, timing(:final_scoring_timeout))}
@@ -2374,11 +2407,9 @@ defmodule Website45sV3.Game.GameController do
     broadcast_state(new_state)
     announce_table(new_state)
 
-    timeout = if table_open?(new_state), do: :next_game_timeout, else: :final_scoring_timeout
-
     {:noreply,
      new_state
-     |> schedule_termination_timer(timing(timeout))
+     |> schedule_termination_timer(final_scoring_wait(new_state))
      |> reconcile_all_bot_controlled_timer()}
   end
 
@@ -2432,7 +2463,7 @@ defmodule Website45sV3.Game.GameController do
 
     case Matchmaking.start_game(players,
            rematch_id: state.rematch_id,
-           queue: "private",
+           queue: state.queue,
            lobby: state.lobby,
            table: %{
              id: state.table_id,

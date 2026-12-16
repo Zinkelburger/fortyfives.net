@@ -69,7 +69,7 @@ defmodule Website45sV3.Game.MatchmakingTest do
       log =
         capture_log(fn ->
           # `away` must be a list: the new game crashes on this one.
-          assert {:error, {:private_table, _reason}} =
+          assert {:error, {:set_table, _reason}} =
                    Matchmaking.start_game(players,
                      rematch_id: Ecto.UUID.generate(),
                      queue: "private",

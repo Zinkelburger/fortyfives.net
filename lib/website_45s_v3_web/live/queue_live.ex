@@ -635,10 +635,12 @@ defmodule Website45sV3Web.QueueLive do
       Enum.any?(~w(h r b), &Map.has_key?(params, &1)) ->
         socket |> take_handoff() |> push_patch(to: page_path(socket, uri), replace: true)
 
-      # The rules page's Play button (`/play?start=bots`). Only a connected
-      # page starts the game, so a link preview or a prefetch never does.
-      params["start"] == "bots" and not private ->
-        socket |> play_bots("rules") |> push_patch(to: page_path(socket), replace: true)
+      # The rules page's Play button (`/play?start=bots`), and Play again on
+      # the final scores of a game against bots that has closed since
+      # (`/play?start=again`). Only a connected page starts the game, so a
+      # link preview or a prefetch never does.
+      params["start"] in ~w(bots again) and not private ->
+        socket |> play_bots(params["start"]) |> push_patch(to: page_path(socket), replace: true)
 
       private ->
         sit_on_arrival(socket)
@@ -1098,19 +1100,20 @@ defmodule Website45sV3Web.QueueLive do
       else: socket
   end
 
-  # A game against three bots at once, from the rules page's Play vs bots,
-  # never through the public queue: a person waiting there is not seated
-  # with a newcomer.
+  # A game against three bots at once, from the rules page's Play vs bots
+  # (`start` "bots", its first hand coached) or a finished game's Play again
+  # ("again"), never through the public queue: a person waiting there is not
+  # seated with a newcomer.
   # The same limits as joining and adding three bots apply; the bots are
   # charged only once the game has started. The game's redirect comes on
   # the player's topic, as from the queue. While this slot drains for a
   # deploy the page reloads on the new one, which starts the game there.
-  defp play_bots(socket, from) do
+  defp play_bots(socket, start) do
     %{user_id: user_id, client_ip: client_ip} = socket.assigns
 
     cond do
       Slot.draining?() and not Slot.seated_here?(user_id) ->
-        SlotRouting.reload(socket, ~p"/play?start=bots")
+        SlotRouting.reload(socket, ~p"/play?start=#{start}")
 
       ActiveGames.find_game(user_id) != nil ->
         socket
@@ -1127,8 +1130,12 @@ defmodule Website45sV3Web.QueueLive do
              :ok <- Matchmaking.start_game(bots_game_players(socket), queue: "bots") do
           charge_bots(client_ip, 3)
           PrivateQueueManager.forget_table(user_id)
-          SiteTracking.track(socket, "queue_join", %{data: %{queue: "bots", from: from}})
-          assign(socket, tutorial_game: ActiveGames.find_game(user_id))
+
+          SiteTracking.track(socket, "queue_join", %{
+            data: %{queue: "bots", from: bots_from(start)}
+          })
+
+          coach_first_hand(socket, start)
         else
           error -> bots_refused(socket, error)
         end
@@ -1144,6 +1151,14 @@ defmodule Website45sV3Web.QueueLive do
 
   # The game Play vs bots started opens with its first hand coached
   # (GameLive's "Tutorial").
+  defp coach_first_hand(socket, "bots"),
+    do: assign(socket, tutorial_game: ActiveGames.find_game(socket.assigns.user_id))
+
+  defp coach_first_hand(socket, "again"), do: socket
+
+  defp bots_from("bots"), do: "rules"
+  defp bots_from("again"), do: "play_again"
+
   defp game_url(%{assigns: %{tutorial_game: game_name}}, game_name, url), do: url <> "?tutorial=1"
   defp game_url(_socket, _game_name, url), do: url
 

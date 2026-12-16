@@ -562,6 +562,15 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert ActiveGames.find_game(waiting) == nil
     end
 
+    test "Play again starts one with no hand coached", %{conn: conn} do
+      me = unique("qlt_user_")
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play?start=again")
+      game_name = ActiveGames.find_game(me)
+      assert is_binary(game_name)
+      stop_after(game_name)
+      assert_redirect(view, "/game/#{game_name}")
+    end
+
     test "a player in the queue leaves it for the bots game", %{conn: conn} do
       me = unique("qlt_user_")
       conn = anon_conn(conn, me)

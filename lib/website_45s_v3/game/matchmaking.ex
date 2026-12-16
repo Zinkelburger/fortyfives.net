@@ -65,7 +65,8 @@ defmodule Website45sV3.Game.Matchmaking do
   from. `queue:` names the queue in the log line. `table:` is what the game
   is told about its table: the `id` its link opens and, for a table's next
   game, what the game before it hands over (see `GameController`).
-  `replacing:` names the game that next game takes over from: the game cap
+  `replacing:` names the game that a next game takes over from (a public
+  game's too, which has no `rematch_id:`): the game cap
   lets it through (see `GameSupervisor`), and its players' seat records may
   point there (see `ActiveGames.claim/4`). `retry: true` marks a start tried again after the
   game cap refused it, so the refusal is not logged as a warning again. The
@@ -76,7 +77,7 @@ defmodule Website45sV3.Game.Matchmaking do
 
     with {:ok, game_pid} <-
            GameController.start_game(game_name, players, Keyword.take(opts, [:replacing])),
-         :ok <- private_table(game_pid, opts) do
+         :ok <- set_table(game_pid, opts) do
       {bots, humans} = Enum.split_with(players, fn {_name, id} -> bot_id?(id) end)
       human_ids = Enum.map_join(humans, ", ", fn {_name, id} -> QueueHolders.short_id(id) end)
       lobby = if opts[:lobby], do: " #{opts[:lobby]}", else: ""
@@ -146,18 +147,23 @@ defmodule Website45sV3.Game.Matchmaking do
   # hangs on it must not take the caller down: it is stopped instead, which
   # frees the seats it registered (ActiveGames' monitor), and the start fails
   # like any other.
-  defp private_table(game_pid, opts) do
-    if rematch_id = opts[:rematch_id] do
-      try do
-        GameController.private_table(game_pid, rematch_id, opts[:lobby], opts[:table] || %{})
-      catch
-        :exit, reason ->
-          stop_game(game_pid)
-          {:error, {:private_table, reason}}
-      end
-    else
-      :ok
+  defp set_table(game_pid, opts) do
+    table = opts[:table] || %{}
+
+    cond do
+      rematch_id = opts[:rematch_id] ->
+        GameController.private_table(game_pid, rematch_id, opts[:lobby], table)
+
+      table != %{} ->
+        GameController.bots_play(game_pid, table.away, table.held)
+
+      true ->
+        :ok
     end
+  catch
+    :exit, reason ->
+      stop_game(game_pid)
+      {:error, {:set_table, reason}}
   end
 
   defp stop_game(game_pid) do

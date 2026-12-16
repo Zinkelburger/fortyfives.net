@@ -1860,6 +1860,17 @@ defmodule Website45sV3Web.GameLiveTest do
 
     defp paused?(html), do: html =~ ~s(data-paused="true")
 
+    # The words on the bar over a paused table, without its clock.
+    defp pause_bar(html) do
+      [bar] = Regex.run(~r{<button id="pause-bar".*?</button>}s, html)
+
+      bar
+      |> String.replace(~r{<[^>]*>}, " ")
+      |> String.replace(~r/\d+:\d\d/, "")
+      |> String.split()
+      |> Enum.join(" ")
+    end
+
     test "the top bar has the totals outside play and this hand's points during it",
          %{conn: conn} do
       user = unique("bar_user_")
@@ -2141,6 +2152,31 @@ defmodule Website45sV3Web.GameLiveTest do
       wait_until(fn -> not paused?(render(view)) end)
     end
 
+    test "paused for a friend who left, the bar says so and offers a bot", %{conn: conn} do
+      user = unique("pause_user_")
+      {game_name, pid} = start_game(user)
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{}})
+      %{player_ids: ids, player_map: names} = GameController.get_game_state(pid)
+      [_me, friend | others] = ids
+      {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> user in GameController.get_game_state(pid).active_players end)
+
+      :sys.replace_state(
+        pid,
+        &%{&1 | current_player_id: friend, active_players: [user | others]}
+      )
+
+      send(pid, {:idle_timeout, friend, :bidding})
+      wait_until(fn -> paused?(render(view)) end)
+      assert pause_bar(render(view)) == "Paused #{names[friend]} left Resume with bot"
+      assert has_element?(view, "#resume-game-button", "Resume with bot")
+
+      view |> element("#pause-bar") |> render_click()
+      state = GameController.get_game_state(pid)
+      assert {state.pause, MapSet.to_list(state.auto_play_players)} == {nil, [friend]}
+      wait_until(fn -> not paused?(render(view)) end)
+    end
+
     test "a second tap on Pause straight after the first does not resume", %{conn: conn} do
       Application.put_env(:website_45s_v3, :pause_double_tap_ms, 60_000)
       on_exit(fn -> Application.put_env(:website_45s_v3, :pause_double_tap_ms, 0) end)
@@ -2171,8 +2207,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert paused?(html)
       assert has_element?(view, ~s(#pause-button[phx-click="unpause"]), "Resume")
 
-      assert html =~
-               ~r{<p class="turn-text"[^>]*>\s*<svg class="turn-icon".*?</svg><span class="turn-head">Paused</span>\s*</p>}s
+      assert pause_bar(html) == "Paused Resume"
 
       # No turn: no bar, no title, no draining edge, no bid keys.
       assert turn_line(html) =~ ~s(data-your-turn="false")
@@ -2207,6 +2242,13 @@ defmodule Website45sV3Web.GameLiveTest do
       assert turn_line(html) =~ ~s(data-your-turn="true")
       assert hd(Regex.run(~r/<span[^>]*id="turn-edge"[^>]*>/, html)) =~ "data-ms-left"
 
+      refute has_element?(view, "#pause-bar")
+
+      # The bar is one large button.
+      view |> element("#pause-button") |> render_click()
+      view |> element("#pause-bar") |> render_click()
+      refute GameController.get_game_state(pid).pause
+
       # Unpausing a running game is refused quietly too.
       refute render_hook(view, "unpause", %{}) |> paused?()
     end
@@ -2238,8 +2280,7 @@ defmodule Website45sV3Web.GameLiveTest do
       assert paused?(html)
       assert has_element?(view, "#pause-button", "Resume")
 
-      assert html =~
-               ~r{<p class="turn-text"[^>]*>\s*<svg class="turn-icon".*?</svg><span class="turn-head">Paused</span>\s*</p>}s
+      assert pause_bar(html) == "Paused Resume"
 
       assert html =~ ~s(id="pause-clock")
       assert html =~ ~r/id="player-hand"[^>]*data-locked="true"/
@@ -2260,8 +2301,7 @@ defmodule Website45sV3Web.GameLiveTest do
       html = render(view)
       assert html =~ ~r/id="scoring-countdown"[^>]*data-paused="true"/
 
-      assert html =~
-               ~r{<p class="turn-text"[^>]*>\s*<svg class="turn-icon".*?</svg><span class="turn-head">Paused</span>\s*</p>}s
+      assert pause_bar(html) == "Paused Resume"
 
       # The same scores the view saw arrive: the browser has played it
       # already (the hook keys it to the hand), and nothing re-arms it.
@@ -2571,7 +2611,7 @@ defmodule Website45sV3Web.GameLiveTest do
       html = push_state(view, pid, user)
       assert paused?(html)
       refute html =~ ~s(id="resume-control-overlay")
-      assert html =~ "Paused · Tap to resume"
+      assert pause_bar(html) == "Paused Resume"
       assert html =~ ~r/id="game-status"[^>]*data-auto-playing="true"/
       refute has_element?(view, ".resume-arrow")
       assert has_element?(view, "#resume-game-button", "Resume game")

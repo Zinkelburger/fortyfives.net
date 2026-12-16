@@ -209,8 +209,11 @@ defmodule Website45sV3Web.GameLive do
       confirm_discard_clicked:
         game_state.phase == :discard and user_id in game_state.received_discards_from,
       # Once the game is over there is no seat to take back from a bot, and
-      # the first tap must reach the buttons.
-      auto_playing: game_state.auto_playing and game_state.phase != :final_scoring,
+      # the first tap must reach the buttons. Nor while the game is paused:
+      # resuming it takes the seat back too.
+      auto_playing:
+        game_state.auto_playing and game_state.phase != :final_scoring and
+          game_state[:paused] != true,
       # Alone with bots, a bot has the seat only because they asked to
       # watch (Help), so only Resume playing takes it back.
       watching:
@@ -223,6 +226,7 @@ defmodule Website45sV3Web.GameLive do
       can_pause: game_state[:can_pause] == true,
       can_redeal: game_state[:can_redeal] == true,
       idle_paused: game_state[:idle_paused] == true,
+      away: game_state[:away] || [],
       pause_ms_left: pause_ms_left(game_state)
     )
     |> assign_table()
@@ -279,7 +283,7 @@ defmodule Website45sV3Web.GameLive do
 
   defp turn_ms_left(_state), do: nil
 
-  # Time left before a paused game ends, for the clock beside "Paused".
+  # Time left before a paused game ends, for the clock on the pause bar.
   defp pause_ms_left(%{paused: true, pause_deadline: deadline}) when is_integer(deadline),
     do: max(deadline - System.system_time(:millisecond), 0)
 
@@ -1098,14 +1102,6 @@ defmodule Website45sV3Web.GameLive do
             <.turn_words message={@turn_message} />
           </p>
           <span
-            :if={@pause_ms_left}
-            id="pause-clock"
-            class="pause-clock"
-            phx-hook="PauseClock"
-            data-ms-left={@pause_ms_left}
-            role="timer"
-          >{clock_text(@pause_ms_left)}</span>
-          <span
             id="turn-clock"
             class="turn-clock"
             phx-hook="TurnClock"
@@ -1122,6 +1118,9 @@ defmodule Website45sV3Web.GameLive do
             data-ms-total={@turn_ms_total}
             aria-hidden="true"
           ></span>
+        </div>
+        <div id="pause-notice" role="status">
+          <.pause_bar :if={@paused} away={@away} ms_left={@pause_ms_left} />
         </div>
         <p
           id="connection-notice"
@@ -1491,7 +1490,9 @@ defmodule Website45sV3Web.GameLive do
   defp phase_title(:final_scoring), do: "Game over"
   defp phase_title(phase), do: Phase.label(phase)
 
-  defp turn_message(%{paused: true, idle_paused: true}), do: "Paused · Tap to resume"
+  # The pause bar covers the line, which keeps its place under it during a
+  # hand.
+  defp turn_message(%{paused: true, game_state: %{phase: :scoring}}), do: ""
   defp turn_message(%{paused: true}), do: "Paused"
   defp turn_message(%{watching: true}), do: "Watching bots"
   defp turn_message(%{auto_playing: true}), do: "Bot playing · Tap to resume"
@@ -1554,9 +1555,52 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
+  # Over the top of a paused table, whoever or whatever paused it: one large
+  # button that resumes the game. It lies over the turn line and the seats,
+  # so nothing on the table moves. Paused for a friend who left, it says so,
+  # and resuming puts a bot in their seat until they are back.
+  attr :away, :list, required: true
+  attr :ms_left, :integer, required: true
+
+  defp pause_bar(assigns) do
+    ~H"""
+    <button id="pause-bar" type="button" class="pause-bar" phx-click="unpause">
+      <span class="pause-bar-text">
+        <span class="pause-bar-title">
+          <svg class="pause-bar-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 5h3.2v14H7zM13.8 5H17v14h-3.2z" />
+          </svg>Paused
+        </span>
+        <span class="pause-bar-why">
+          <span :if={@away != []} class="pause-bar-away">{names(@away)} left</span>
+          <span
+            id="pause-clock"
+            class="pause-clock"
+            phx-hook="PauseClock"
+            data-ms-left={@ms_left}
+            role="timer"
+          >{clock_text(@ms_left)}</span>
+        </span>
+      </span>
+      <span class="pause-bar-resume">
+        <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.4-6.8a.8.8 0 0 0 0-1.4L9.2 4.5a.8.8 0 0 0-1.2.7z" />
+        </svg>
+        <span>{resume_words(@away)}</span>
+      </span>
+    </button>
+    """
+  end
+
+  defp names([name]), do: name
+  defp names(names), do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
+
+  defp resume_words([]), do: "Resume"
+  defp resume_words([_]), do: "Resume with bot"
+  defp resume_words(_names), do: "Resume with bots"
+
   # The turn line in two weights: what is happening ("Your turn"), then,
-  # lighter, what to do ("· Choose a card"). "Paused" carries the pause
-  # button's mark.
+  # lighter, what to do ("· Choose a card").
   attr :message, :string, required: true
 
   defp turn_words(assigns) do
@@ -1569,9 +1613,7 @@ defmodule Website45sV3Web.GameLive do
     assigns = assign(assigns, head: head, rest: rest)
 
     ~H"""
-    <svg :if={@head == "Paused"} class="turn-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M7 5h3.2v14H7zM13.8 5H17v14h-3.2z" />
-    </svg><span class="turn-head">{@head}</span><span :if={@rest} class="turn-rest"> · {@rest}</span>
+    <span class="turn-head">{@head}</span><span :if={@rest} class="turn-rest"> · {@rest}</span>
     """
   end
 
@@ -2176,7 +2218,7 @@ defmodule Website45sV3Web.GameLive do
             id="resume-game-button"
             class="blue-button hand-action"
             phx-click="unpause"
-          >Resume game</button>
+          >{if @away == [], do: "Resume game", else: resume_words(@away)}</button>
         </div>
       <% @game_state.phase == :bidding -> %>
         <p class="selection-summary" aria-live="polite">{bid_summary(assigns)}</p>

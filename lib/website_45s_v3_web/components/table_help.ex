@@ -241,6 +241,10 @@ defmodule Website45sV3Web.TableHelp do
         <dt>Pause</dt>
         <dd>Holds the game for up to {@pause}.</dd>
       </div>
+      <div :if={@pausable and !@solo}>
+        <dt>A friend leaves</dt>
+        <dd>The game pauses on their turn. Resume with bot goes on until they are back.</dd>
+      </div>
       <div :if={@solo}>
         <dt>Redeal</dt>
         <dd>A new deal, until you bid.</dd>

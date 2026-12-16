@@ -385,10 +385,12 @@ defmodule Website45sV3.Game.GameController do
       can_watch: can_watch?(state, player_id),
       turn_total: turn_timeout(state, player_id, turn_key(state)),
       turn_ends: if(alone?(state, player_id), do: :pause, else: :bot),
-      # Not while the table waits for anyone to be back: a page that asks is
-      # one that is coming, and the game goes on once it is there.
-      paused: paused?(state) and not waiting?(state),
+      # Not when this player's page is all the table waits for: a page that
+      # asks is one that is coming, and the game goes on once it is there.
+      paused: paused?(state) and not waits_for?(state, player_id),
       idle_paused: match?(%{pause: %{by: :idle}}, state),
+      # The friends a private table is paused for, by name.
+      away: away_names(state),
       pause_deadline: if(paused?(state), do: state.pause.deadline)
     }
   end
@@ -560,6 +562,9 @@ defmodule Website45sV3.Game.GameController do
         # The lone players who handed their seat to a bot to watch it
         # (`watch/2`): a reload or reconnect leaves the bot playing.
         watching: MapSet.new(),
+        # Players of a private table whose page is gone and whom the others
+        # went on without (see "Friends who leave"), until they are back.
+        excused: MapSet.new(),
         # Newcomers from the table's link whose page is on its way
         # (`sit/4`): their seat is not open meanwhile.
         arriving: MapSet.new(),
@@ -1039,7 +1044,8 @@ defmodule Website45sV3.Game.GameController do
   # moves on. Idle clocks keep the time they had left (`pause.clocks`).
   # Bots playing every seat does not end a paused game; `:pause_timeout`
   # does, also with nobody connected. A game pauses by itself when everyone's
-  # page goes (`keep_empty_table/1`).
+  # page goes (`keep_empty_table/1`), and a private one when it comes to a
+  # friend whose page is gone (`away_pause/2`).
 
   defp paused?(state), do: state.pause != nil
 
@@ -1184,19 +1190,94 @@ defmodule Website45sV3.Game.GameController do
 
   defp pause_empty_table(state), do: state
 
-  defp waiting?(state), do: match?(%{pause: %{by: :empty}}, state)
-
   # Whoever is back has a whole turn: the clocks start over.
   defp go_on_if_back(state) do
-    if waiting?(state) and anyone_here?(state) do
-      %{state | pause: %{state.pause | clocks: %{}}}
-      |> unpause_game()
-      |> log("unpause", %{empty: true})
+    if back?(state) do
+      state
+      |> unpause_with_whole_turns()
+      |> log("unpause", %{state.pause.by => true})
       |> reconcile_all_bot_controlled_timer()
     else
       state
     end
   end
+
+  defp back?(%{pause: %{by: :empty}} = state), do: anyone_here?(state)
+
+  defp back?(%{pause: %{by: :away}} = state),
+    do: anyone_here?(state) and waited_for(state) == []
+
+  defp back?(_state), do: false
+
+  defp unpause_with_whole_turns(state),
+    do: unpause_game(%{state | pause: %{state.pause | clocks: %{}}})
+
+  # Friends who leave
+  #
+  # At a private table no bot plays for a friend whose page is gone: when
+  # their turn runs out the game pauses. It goes on when they are back
+  # (`go_on_if_back/1`), or when someone still at the table resumes it: a
+  # bot then plays for everyone who is away (`excused`) until their page is
+  # back. Only with somebody at the table: one with nobody waits as any
+  # other does (see "Empty tables"). A friend who is at the table and lets
+  # their turn run out still has a bot play for them.
+
+  # The people whose page is gone and whom nobody has gone on without. Not
+  # a newcomer on their way, nor a player the table started without.
+  defp away(%{queue: "private"} = state) do
+    Enum.filter(human_seats(state), fn id ->
+      id not in state.active_players and not abandoned?(state, id) and
+        not Enum.any?([state.excused, state.held, state.arriving], &MapSet.member?(&1, id))
+    end)
+  end
+
+  defp away(_state), do: []
+
+  # Those of them the hand cannot go on without.
+  defp waited_for(state), do: Enum.filter(away(state), &to_move?(state, &1))
+
+  defp to_move?(%{phase: :discard} = state, id), do: id not in state.received_discards_from
+
+  defp to_move?(%{phase: phase} = state, id) when phase in [:bidding, :playing],
+    do: id == state.current_player_id
+
+  defp to_move?(_state, _id), do: false
+
+  defp wait_for_friend?(state, id), do: anyone_here?(state) and id in waited_for(state)
+
+  defp away_pause(state, player_id) do
+    state
+    |> pause_game(:away)
+    |> log("pause", %{
+      p: GameEvents.seat(state, player_id),
+      phase: Phase.label(state.phase),
+      away: true
+    })
+    |> reconcile_all_bot_controlled_timer()
+  end
+
+  # Resumed by someone at the table: bots play for everyone who is away.
+  defp go_on_without(state) do
+    state
+    |> away()
+    |> Enum.reduce(state, fn id, acc ->
+      acc |> Map.update!(:excused, &MapSet.put(&1, id)) |> enable_auto_play(id)
+    end)
+    |> unpause_with_whole_turns()
+  end
+
+  defp away_names(%{pause: %{by: :away}} = state),
+    do: Enum.map(away(state), &state.player_map[&1])
+
+  defp away_names(_state), do: []
+
+  # Whether the game goes on as soon as `player_id`'s page is there.
+  defp waits_for?(%{pause: %{by: :empty}}, _player_id), do: true
+
+  defp waits_for?(%{pause: %{by: :away}} = state, player_id),
+    do: waited_for(state) == [player_id]
+
+  defp waits_for?(_state, _player_id), do: false
 
   defp pause_refusal(state, {action, player_id}) do
     cond do
@@ -1207,8 +1288,8 @@ defmodule Website45sV3.Game.GameController do
     end
   end
 
-  # `by` is `:player` (the Pause button), `:idle` (their clock ran out) or
-  # `:empty` (everyone left the table's page).
+  # `by` is `:player` (the Pause button), `:idle` (their clock ran out),
+  # `:empty` (everyone left the table's page) or `:away` (a friend did).
   defp pause_game(state, by) do
     now = now_ms()
     limit = timing(:pause_timeout)
@@ -1249,6 +1330,10 @@ defmodule Website45sV3.Game.GameController do
 
     Map.new(turn ++ discard)
   end
+
+  # A player resumes the game.
+  defp resume_game(%{pause: %{by: :away}} = state), do: go_on_without(state)
+  defp resume_game(state), do: unpause_game(state)
 
   defp unpause_game(%{pause: pause} = state) do
     {ref, _token} = pause.timer
@@ -1418,6 +1503,16 @@ defmodule Website45sV3.Game.GameController do
   defp dropped?(state, id),
     do: MapSet.member?(state.seen_players, id) and id not in state.active_players
 
+  # A newcomer whose page never came: their seat opens again, and the bot
+  # in it plays on.
+  defp not_arrived(state, id) do
+    %{
+      state
+      | arriving: MapSet.delete(state.arriving, id),
+        excused: MapSet.put(state.excused, id)
+    }
+  end
+
   # Playing a seat here, as opposed to having left it.
   defp seated?(state, user_id),
     do: user_id in human_seats(state) and not abandoned?(state, user_id)
@@ -1457,6 +1552,7 @@ defmodule Website45sV3.Game.GameController do
         |> Map.update!(:abandoned_players, &MapSet.delete(&1, user_id))
         |> Map.update!(:active_players, &List.delete(&1, user_id))
         |> Map.update!(:seen_players, &MapSet.delete(&1, user_id))
+        |> Map.update!(:excused, &MapSet.delete(&1, user_id))
         |> Map.put(:tally, %{team1: 0, team2: 0})
       end
 
@@ -1730,7 +1826,7 @@ defmodule Website45sV3.Game.GameController do
   # A newcomer whose page has not come by now: their seat opens again.
   defp handle_message({:arrival_check, id}, state) do
     if MapSet.member?(state.arriving, id),
-      do: {:noreply, announce_table(%{state | arriving: MapSet.delete(state.arriving, id)})},
+      do: {:noreply, state |> not_arrived(id) |> announce_table()},
       else: {:noreply, state}
   end
 
@@ -1774,13 +1870,18 @@ defmodule Website45sV3.Game.GameController do
     state = clear_fired_turn_timer(state, player_id, :idle)
 
     new_state =
-      if alone?(state, player_id) do
-        idle_pause(state, player_id)
-      else
-        state
-        |> enable_auto_play(player_id)
-        |> cancel_turn_timer()
-        |> then(&%{&1 | turn_timer: start_turn_timer(:expired, player_id, phase, nil)})
+      cond do
+        alone?(state, player_id) ->
+          idle_pause(state, player_id)
+
+        wait_for_friend?(state, player_id) ->
+          away_pause(state, player_id)
+
+        true ->
+          state
+          |> enable_auto_play(player_id)
+          |> cancel_turn_timer()
+          |> then(&%{&1 | turn_timer: start_turn_timer(:expired, player_id, phase, nil)})
       end
 
     broadcast_state(new_state)
@@ -1798,6 +1899,7 @@ defmodule Website45sV3.Game.GameController do
         player_id not in cleared.player_ids -> cleared
         player_id in cleared.received_discards_from -> cleared
         alone?(cleared, player_id) -> idle_pause(cleared, player_id)
+        wait_for_friend?(cleared, player_id) -> away_pause(cleared, player_id)
         true -> cleared |> enable_auto_play(player_id) |> expire_discard_clock(player_id)
       end
 
@@ -1809,42 +1911,16 @@ defmodule Website45sV3.Game.GameController do
 
   defp handle_message({:discard_idle_timeout, _player_id}, state), do: {:noreply, state}
 
-  defp handle_message({:bot_execute, player_id, :bidding}, %{phase: :bidding} = state) do
-    {state, bot_move?} = take_bot_turn(state, player_id)
-
-    if bot_move? and state.current_player_id == player_id do
-      {bid, suit} = BotPlayer.pick_bid(state, player_id)
-      maybe_player_bid(player_id, Integer.to_string(bid), suit, state, true)
+  # A bot had taken over from a friend who then left: the game waits for
+  # them now, as it would have had they left first.
+  defp handle_message({:bot_execute, player_id, phase} = message, %{phase: phase} = state)
+       when phase in [:bidding, :discard, :playing] do
+    if wait_for_friend?(state, player_id) do
+      new_state = away_pause(state, player_id)
+      broadcast_state(new_state)
+      {:noreply, new_state}
     else
-      {:noreply, state}
-    end
-  end
-
-  defp handle_message({:bot_execute, player_id, :discard}, %{phase: :discard} = state) do
-    expired? = match?(%{kind: :expired}, state.discard_timers[player_id])
-
-    state =
-      state
-      |> clear_fired_discard_timer(player_id, :bot)
-      |> clear_fired_discard_timer(player_id, :expired)
-
-    if (expired? or bot_controlled?(state, player_id)) and
-         player_id not in state.received_discards_from do
-      cards = BotPlayer.pick_discard(state, player_id)
-      maybe_confirm_discard(player_id, cards, state, true)
-    else
-      {:noreply, state}
-    end
-  end
-
-  defp handle_message({:bot_execute, player_id, :playing}, %{phase: :playing} = state) do
-    {state, bot_move?} = take_bot_turn(state, player_id)
-
-    if bot_move? and state.current_player_id == player_id do
-      card = BotPlayer.pick_card(state, player_id)
-      maybe_play_card(player_id, card, state, true)
-    else
-      {:noreply, state}
+      bot_execute(message, state)
     end
   end
 
@@ -1900,7 +1976,8 @@ defmodule Website45sV3.Game.GameController do
     state = %{
       state
       | seen_players: MapSet.union(seen_before, MapSet.new(joined_players)),
-        arriving: MapSet.difference(state.arriving, MapSet.new(joined_players))
+        arriving: MapSet.difference(state.arriving, MapSet.new(joined_players)),
+        excused: MapSet.difference(state.excused, MapSet.new(joined_players))
     }
 
     new_state =
@@ -1918,11 +1995,7 @@ defmodule Website45sV3.Game.GameController do
       end)
       |> go_on_if_back()
 
-    # A page fetches its first view before the game knows it is there, so
-    # a move made in between was not sent to it.
-    if new_state.auto_play_players != state.auto_play_players,
-      do: broadcast_state(new_state),
-      else: Enum.each(joined_players, &send_view(new_state, &1))
+    show_presence_change(state, new_state, joined_players)
 
     # A seat opens when its player's page drops, and stops being open
     # once it is back (`open_seat?/2`).
@@ -1950,6 +2023,7 @@ defmodule Website45sV3.Game.GameController do
         |> Map.update!(:auto_play_players, &MapSet.put(&1, player_id))
         |> log("abandon", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
         |> reconcile_all_bot_controlled_timer()
+        |> go_on_if_back()
 
       # The other players see the bot in the seat (`bot_ids`) right away,
       # and a waiting table's players see it in the seat for the next game.
@@ -1994,7 +2068,7 @@ defmodule Website45sV3.Game.GameController do
 
     away = Enum.filter(Map.get(table, :away, []), &(&1 in human_seats(state)))
     held = Enum.filter(Map.get(table, :held, []), &(&1 in human_seats(state)))
-    state = %{state | held: MapSet.new(held)}
+    state = %{state | held: MapSet.new(held), excused: MapSet.new(away)}
     {:noreply, Enum.reduce(Enum.uniq(away ++ held), state, &enable_auto_play(&2, &1))}
   end
 
@@ -2154,7 +2228,8 @@ defmodule Website45sV3.Game.GameController do
     else
       new_state =
         state
-        |> unpause_game()
+        |> disable_auto_play(player_id)
+        |> resume_game()
         |> log("unpause", %{p: GameEvents.seat(state, player_id)})
         |> reconcile_all_bot_controlled_timer()
 
@@ -2189,6 +2264,54 @@ defmodule Website45sV3.Game.GameController do
   defp handle_message({:pause_timeout, _stale_token}, state), do: {:noreply, state}
 
   defp handle_message(_msg, state), do: {:noreply, state}
+
+  # A page fetches its first view before the game knows it is there, so a
+  # move made in between was not sent to it. Everyone sees a seat change
+  # hands, and a paused game go on or who it still waits for.
+  defp show_presence_change(old, new, joined_players) do
+    if new.auto_play_players != old.auto_play_players or match?(%{by: :away}, old.pause),
+      do: broadcast_state(new),
+      else: Enum.each(joined_players, &send_view(new, &1))
+  end
+
+  defp bot_execute({:bot_execute, player_id, :bidding}, %{phase: :bidding} = state) do
+    {state, bot_move?} = take_bot_turn(state, player_id)
+
+    if bot_move? and state.current_player_id == player_id do
+      {bid, suit} = BotPlayer.pick_bid(state, player_id)
+      maybe_player_bid(player_id, Integer.to_string(bid), suit, state, true)
+    else
+      {:noreply, state}
+    end
+  end
+
+  defp bot_execute({:bot_execute, player_id, :discard}, %{phase: :discard} = state) do
+    expired? = match?(%{kind: :expired}, state.discard_timers[player_id])
+
+    state =
+      state
+      |> clear_fired_discard_timer(player_id, :bot)
+      |> clear_fired_discard_timer(player_id, :expired)
+
+    if (expired? or bot_controlled?(state, player_id)) and
+         player_id not in state.received_discards_from do
+      cards = BotPlayer.pick_discard(state, player_id)
+      maybe_confirm_discard(player_id, cards, state, true)
+    else
+      {:noreply, state}
+    end
+  end
+
+  defp bot_execute({:bot_execute, player_id, :playing}, %{phase: :playing} = state) do
+    {state, bot_move?} = take_bot_turn(state, player_id)
+
+    if bot_move? and state.current_player_id == player_id do
+      card = BotPlayer.pick_card(state, player_id)
+      maybe_play_card(player_id, card, state, true)
+    else
+      {:noreply, state}
+    end
+  end
 
   defp transition(:end_bidding, %{phase: :bidding, bids_placed: 4} = state) do
     new_state = maybe_start_discard(state)

@@ -1663,6 +1663,164 @@ defmodule Website45sV3.Game.GameControllerTest do
       assert GameController.unpause(game, first) == :ok
     end
 
+    # Gabi and Brian, partners, with a bot beside each. Brian's page goes
+    # in the middle of a hand, on their turn.
+    defp brian_leaves_on_their_turn(opts \\ []) do
+      override_timings(idle_timeout: 60_000, pause_timeout: 60_000)
+      hold_bots()
+      n = System.unique_integer([:positive])
+      [gabi, brian] = for name <- ~w(gabi brian), do: "#{name}_#{n}"
+
+      {pid, _rematch_id} =
+        start_private_table([
+          {"Gabi", gabi},
+          {"Bot1", "bot_#{n}_a"},
+          {"Brian", brian},
+          {"Bot2", "bot_#{n}_b"}
+        ])
+
+      join_presence(pid, [gabi, brian])
+      :sys.replace_state(pid, &%{&1 | current_player_id: opts[:turn] || brian})
+      refute leave_presence(pid, [brian]).pause
+      {pid, gabi, brian}
+    end
+
+    defp view_of(pid, id) do
+      {:ok, view} = GameController.get_player_view(pid, id)
+      view
+    end
+
+    test "pauses when the turn of a friend who left runs out, and goes on when they are back" do
+      {pid, gabi, brian} = brian_leaves_on_their_turn()
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{gabi}")
+      send(pid, {:idle_timeout, brian, :bidding})
+
+      state = GameController.get_game_state(pid)
+      assert %{pause: %{by: :away}, turn_timer: nil, bids_placed: 0} = state
+      assert state.auto_play_players == MapSet.new()
+      assert [%{"e" => "pause", "away" => true, "p" => 2} | _] = state.events
+      assert %{paused: true, away: ["Brian"], can_pause: true} = view_of(pid, gabi)
+      # The page that comes back never shows a paused table.
+      assert %{paused: false} = view_of(pid, brian)
+
+      state = join_presence(pid, [brian])
+      assert state.pause == nil
+      assert [%{"e" => "unpause", "away" => true} | _] = state.events
+      assert %{kind: :idle, player_id: ^brian} = state.turn_timer
+      assert Process.read_timer(state.turn_timer.ref) > 55_000
+      assert %{paused: false, away: []} = view_of(pid, gabi)
+      # The friend who waited is shown it too.
+      assert_receive {:update_state, %{paused: false}}
+    end
+
+    test "resumed without the friend, a bot plays for them until they are back" do
+      {pid, gabi, brian} = brian_leaves_on_their_turn()
+      game = GameController.get_game_state(pid).game_name
+      send(pid, {:idle_timeout, brian, :bidding})
+      assert GameController.unpause(game, gabi) == :ok
+
+      state = GameController.get_game_state(pid)
+      assert %{pause: nil, turn_timer: %{kind: :bot, player_id: ^brian}} = state
+      assert MapSet.to_list(state.auto_play_players) == [brian]
+
+      # Their turns no longer hold the game up.
+      send(pid, {:bot_execute, brian, :bidding})
+      assert %{pause: nil, bids_placed: 1} = GameController.get_game_state(pid)
+
+      # Back, they have their seat; gone again, the table waits again.
+      assert join_presence(pid, [brian]).auto_play_players == MapSet.new()
+      :sys.replace_state(pid, &%{&1 | current_player_id: brian})
+      leave_presence(pid, [brian])
+      send(pid, {:idle_timeout, brian, :bidding})
+      assert %{pause: %{by: :away}} = GameController.get_game_state(pid)
+    end
+
+    test "waits for a friend a bot had taken over from before they left" do
+      {pid, _gabi, brian} = brian_leaves_on_their_turn()
+      :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.new([brian])})
+      send(pid, {:bot_execute, brian, :bidding})
+      assert %{pause: %{by: :away}, bids_placed: 0} = GameController.get_game_state(pid)
+    end
+
+    test "one tap resumes and takes the seat back from a bot" do
+      {pid, gabi, brian} = brian_leaves_on_their_turn()
+      game = GameController.get_game_state(pid).game_name
+      :sys.replace_state(pid, &%{&1 | auto_play_players: MapSet.new([gabi])})
+      send(pid, {:idle_timeout, brian, :bidding})
+      assert GameController.unpause(game, gabi) == :ok
+      state = GameController.get_game_state(pid)
+      assert {state.pause, MapSet.to_list(state.auto_play_players)} == {nil, [brian]}
+    end
+
+    test "a friend at the table who lets their turn run out has a bot play, with no pause" do
+      {pid, gabi, _brian} = brian_leaves_on_their_turn()
+      :sys.replace_state(pid, &%{&1 | current_player_id: gabi})
+      send(pid, {:idle_timeout, gabi, :bidding})
+      state = GameController.get_game_state(pid)
+      assert {state.pause, MapSet.to_list(state.auto_play_players)} == {nil, [gabi]}
+    end
+
+    test "waits for a friend who left during the keep" do
+      {pid, gabi, brian} = brian_leaves_on_their_turn()
+      game = GameController.get_game_state(pid).game_name
+      drive_bidding!(pid)
+      send(pid, {:discard_idle_timeout, brian})
+      state = GameController.get_game_state(pid)
+      assert %{phase: :discard, pause: %{by: :away}, discard_timers: timers} = state
+      assert timers == %{}
+
+      # Everyone who still has cards to keep has their whole time again.
+      assert GameController.unpause(game, gabi) == :ok
+      %{discard_timers: timers} = GameController.get_game_state(pid)
+      assert %{^gabi => %{kind: :idle, ref: ref}, ^brian => %{kind: :bot}} = timers
+      assert Process.read_timer(ref) > GameController.timing(:discard_timeout) - 1_000
+    end
+
+    test "a friend who leaves for good while the table waits for them does not hold it up" do
+      {pid, gabi, brian} = brian_leaves_on_their_turn()
+      send(pid, {:idle_timeout, brian, :bidding})
+      send(pid, {:abandon_game, brian})
+      state = GameController.get_game_state(pid)
+      assert %{pause: nil, turn_timer: %{kind: :bot, player_id: ^brian}} = state
+      assert %{paused: false, away: []} = view_of(pid, gabi)
+    end
+
+    test "still waits for the friend once the one who waited has left too" do
+      {pid, gabi, brian} = brian_leaves_on_their_turn()
+      send(pid, {:idle_timeout, brian, :bidding})
+      assert %{pause: %{by: :away}, waiting_place: true} = leave_presence(pid, [gabi])
+
+      # The same table for the one who comes back first.
+      assert %{pause: %{by: :away}, waiting_place: false} = join_presence(pid, [gabi])
+      leave_presence(pid, [gabi])
+      assert join_presence(pid, [brian]).pause == nil
+    end
+
+    test "a game from the public queue does not wait for one of several people" do
+      hold_bots()
+      pid = start_test_game(@humans)
+      %{player_ids: [first | _] = players} = GameController.get_game_state(pid)
+      :sys.replace_state(pid, &%{&1 | current_player_id: first})
+      join_presence(pid, players)
+      leave_presence(pid, [first])
+      send(pid, {:idle_timeout, first, :bidding})
+      state = GameController.get_game_state(pid)
+      assert {state.pause, MapSet.to_list(state.auto_play_players)} == {nil, [first]}
+    end
+
+    test "the next game does not wait for a player who was away when it started" do
+      hold_bots()
+      n = System.unique_integer([:positive])
+      [gabi, brian] = for name <- ~w(gabi brian), do: "#{name}_#{n}"
+      bots = for seat <- ~w(a b), do: {"Bot", "bot_#{n}_#{seat}"}
+      pid = start_test_game([{"Gabi", gabi}, {"Brian", brian} | bots])
+      send(pid, {:private_table, Ecto.UUID.generate(), "abcd1234", %{away: [brian]}})
+      join_presence(pid, [gabi])
+      :sys.replace_state(pid, &%{&1 | current_player_id: brian})
+      send(pid, {:bot_execute, brian, :bidding})
+      assert %{pause: nil, bids_placed: 1} = GameController.get_game_state(pid)
+    end
+
     test "counts the game it finished and waits for its players" do
       [{_, first} | _] = players = unique_players()
       {pid, _rematch_id} = start_private_table(players)

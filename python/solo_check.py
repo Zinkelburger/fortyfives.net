@@ -209,13 +209,26 @@ class Solo:
             "return [...document.querySelectorAll('#table img')].map(i => i.getAttribute('phx-value-card')).join(',')"
             " + '|' + document.querySelector('.turn-text').textContent.trim()")
 
+    def places(self):
+        """Where the trick, the hand and the score sheet are laid out, with
+        no account of one still easing in."""
+        return self.d.execute_script('''
+          return ['table', 'player-hand', 'scoring-panel'].map(id => {
+            const e = document.getElementById(id); if (!e) return null;
+            let y = 0; for (let at = e; at; at = at.offsetParent) y += at.offsetTop;
+            return [y, e.offsetWidth, e.offsetHeight]; });
+        ''')
+
     def pause(self):
+        before = self.places()
         self.tap('#pause-button')
         self.until(self.paused, "the table to pause")
+        check("paused: the bar is over the table", 'Paused' in (self.text('#pause-bar') or ''), self.text('#pause-bar'))
+        check("paused: nothing on the table moved", self.places() == before, (before, self.places()))
 
     def resume(self):
-        self.until(lambda: self.d.find_element(By.ID, 'pause-button').get_attribute('phx-click') == 'unpause', "Resume")
-        self.tap('#pause-button')
+        """By the bar over the table, all of which is the button."""
+        self.tap('#pause-bar')
         self.until(lambda: not self.paused(), "the table to go on")
 
     def pause_in_play(self):
@@ -223,7 +236,6 @@ class Solo:
         self.play_card()
         self.pause()
         before = self.trick()
-        check("paused: the turn line says so", self.text('.turn-text') == 'Paused', self.text('.turn-text'))
         first = self.text('#pause-clock')
         check("paused: the time left is shown", bool(re.fullmatch(r'(30:00|29:[0-5]\d)', first or '')), first)
         self.header_layout('playing-paused')
@@ -240,7 +252,7 @@ class Solo:
         self.tap('#rejoin-game-button')
         self.until(lambda: self.d.current_url == game, "the game again")
         self.connected()
-        check("back at the table it is still paused", self.paused() and self.text('.turn-text') == 'Paused')
+        check("back at the table it is still paused", self.paused() and self.present('#pause-bar'))
         check("and still where it was", self.trick() == before, (before, self.trick()))
         self.d.save_screenshot(str(self.out / "rejoined-paused-390x844.png"))
 

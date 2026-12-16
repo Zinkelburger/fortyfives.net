@@ -172,11 +172,17 @@ defmodule Website45sV3.Analytics.Timeline do
   defp describe(%{"e" => "pause", "empty" => true} = e, _names),
     do: "Nobody is at the table in #{e["phase"]}; the game waits"
 
+  defp describe(%{"e" => "pause", "away" => true} = e, names),
+    do: "#{name(names, e["p"])} is away in #{e["phase"]}; the game waits for them"
+
   defp describe(%{"e" => "pause"} = e, names),
     do: "#{name(names, e["p"])} paused the game during #{e["phase"]}"
 
   defp describe(%{"e" => "unpause", "empty" => true}, _names),
     do: "Someone is back; the game goes on"
+
+  defp describe(%{"e" => "unpause", "away" => true}, _names),
+    do: "Nobody it waited for is away any more; the game goes on"
 
   defp describe(%{"e" => "unpause"} = e, names), do: "#{name(names, e["p"])} unpaused the game"
 

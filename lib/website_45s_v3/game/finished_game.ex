@@ -49,6 +49,7 @@ defmodule Website45sV3.Game.FinishedGame do
     turn_ends: :bot,
     paused: false,
     idle_paused: false,
+    away: [],
     pause_deadline: nil
   }
 

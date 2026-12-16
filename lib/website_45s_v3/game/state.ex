@@ -58,10 +58,11 @@ defmodule Website45sV3.Game.State do
   A pause (`GameController.pause/2`): when it runs out (`deadline`, system
   milliseconds, and the `timer` that ends the game then), the trick and
   score screens it holds back, and the time left on each idle clock. `by` is
-  what paused it: a player, their clock, or everyone's page being gone.
+  what paused it: a player, their clock, everyone's page being gone, or a
+  friend's at a private table.
   """
   @type pause :: %{
-          by: :player | :idle | :empty,
+          by: :player | :idle | :empty | :away,
           deadline: integer(),
           timer: {reference(), reference()},
           held: [term()],
@@ -126,6 +127,7 @@ defmodule Website45sV3.Game.State do
           watching: MapSet.t(player_id()),
           partners_changed:
             %{by: player_id(), name: String.t(), at: integer(), n: pos_integer()} | nil,
+          excused: MapSet.t(player_id()),
           arriving: MapSet.t(player_id()),
           moving: %{player_id() => reference()},
           queue: String.t(),
@@ -188,6 +190,7 @@ defmodule Website45sV3.Game.State do
     :redealt_at,
     :watching,
     :partners_changed,
+    :excused,
     :arriving,
     :moving,
     :queue,

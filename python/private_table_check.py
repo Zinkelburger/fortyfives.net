@@ -26,6 +26,10 @@ backgrounded browser within seconds.
  11. A player has a tab at one friend table that the phone has put to
      sleep, and plays at another table from a second tab. The first tab
      wakes: the player stays in their game, and that tab shows its card.
+ 12. Two friends play as partners and one leaves the page. On that
+     friend's turn the game pauses, with a bar that says who left, and goes
+     on by itself when they are back. They leave again: the other one taps
+     the bar, and a bot plays the seat. Each wait is a turn's 30 seconds.
 
 Usage: CHROMEDRIVER=... python python/private_table_check.py --url http://localhost:4010
 """
@@ -61,9 +65,9 @@ def browser() -> webdriver.Chrome:
     return driver
 
 
-def until(driver, condition, what):
+def until(driver, condition, what, timeout=TIMEOUT):
     try:
-        return WebDriverWait(driver, TIMEOUT).until(condition)
+        return WebDriverWait(driver, timeout).until(condition)
     except Exception:
         raise AssertionError(f"timed out waiting for: {what} (at {driver.current_url})") from None
 
@@ -130,6 +134,10 @@ def come_back(driver):
 def in_game(driver):
     until(driver, lambda d: "/game/" in d.current_url, "the game to start")
     return driver.current_url.rsplit("/", 1)[-1]
+
+
+def paused(driver):
+    return present(driver, '#game-container[data-paused="true"]')
 
 
 def check(step, ok, detail=""):
@@ -301,6 +309,35 @@ def run(url: str, out: Path):
         again.switch_to.window(game_tab)
         again.get(f"{url}/play")
         check("a tab that wakes takes nobody out of their game", in_game(again) == game3, again.current_url)
+
+        # A friend leaves the page in the middle of a hand.
+        gabi, brian = player(), player()
+        brian.get(create_table(gabi, url))
+        connected(brian)
+        until(gabi, lambda d: seats(d) == "2/4", "both friends to be seated")
+        tap(gabi, "#add-bot-button")
+        tap(gabi, "#add-bot-button")
+        in_game(gabi)
+        table = in_game(brian)
+        connected(gabi)
+        connected(brian)
+        brian.get("about:blank")
+        until(gabi, paused, "the game to pause for the friend who left", timeout=90)
+        bar = gabi.find_element(By.ID, "pause-bar").text
+        check("the game pauses for a friend who left, and says so", " left" in bar and "Resume with bot" in bar, bar)
+        gabi.save_screenshot(str(out / "12-friend-left.png"))
+        brian.get(f"{url}/play")
+        check("Play takes the friend back to the game", in_game(brian) == table, brian.current_url)
+        until(gabi, lambda d: not paused(d), "the game to go on once the friend is back")
+        check("the game goes on by itself when the friend is back", not paused(brian))
+        brian.get("about:blank")
+        until(gabi, paused, "the game to pause again", timeout=90)
+        tap(gabi, "#pause-bar")
+        until(gabi, lambda d: not paused(d), "the bar to resume the game")
+        check(
+            "resumed without the friend, a bot has the seat",
+            "bot" in gabi.find_element(By.CSS_SELECTOR, "#seat-chip-2 .seat-name").text,
+        )
     finally:
         for driver in drivers:
             driver.quit()

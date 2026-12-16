@@ -325,6 +325,15 @@ def run(url: str, out: Path):
         until(gabi, paused, "the game to pause for the friend who left", timeout=90)
         bar = gabi.find_element(By.ID, "pause-bar").text
         check("the game pauses for a friend who left, and says so", " left" in bar and "Resume with bot" in bar, bar)
+        check(
+            "the bar covers no name",
+            gabi.execute_script(
+                "const bar = document.querySelector('#pause-bar').getBoundingClientRect();"
+                "return [...document.querySelectorAll('.seat-name')].every(name => {"
+                " const r = name.getBoundingClientRect();"
+                " return r.height > 0 && getComputedStyle(name).visibility === 'visible' && r.top >= bar.bottom; })"
+            ),
+        )
         gabi.save_screenshot(str(out / "12-friend-left.png"))
         brian.get(f"{url}/play")
         check("Play takes the friend back to the game", in_game(brian) == table, brian.current_url)

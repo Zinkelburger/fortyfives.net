@@ -4905,33 +4905,33 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 /* Overlapping cards are dimmed without becoming see-through. */
 .game-live .grayed-out { opacity: 1; filter: brightness(.45) saturate(.6); }
 
-/* Paused: one large gold button over the top of the table, as wide as the
-   hand, and the table held still and greyed, cards out of reach. It takes
-   the place of the turn line and the seats (or the results' heading), which
-   keep their room, so nothing moves when it comes or goes. */
+/* Paused: one light blue button above the players' names, as wide as the hand,
+   and the table held still and greyed, cards out of reach. It takes the
+   turn line's place and the gaps around it, so it covers no name and
+   nothing moves when it comes or goes. On the results it takes the place of
+   their heading. */
 .game-status { position: relative; }
-.game-live[data-paused="true"] .game-status { z-index: 2; }
-.game-live[data-paused="true"] :is(.turn-line, .seat-row) { visibility: hidden; }
-.game .pause-bar { position: absolute; top: 0; left: 50%; translate: -50%; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(100%, 600px); min-height: 92px; padding: 10px 14px 10px 18px; border: 0; border-radius: 12px; background: var(--won); color: #071f31; text-align: left; box-shadow: 0 8px 28px rgba(0, 0, 0, .55); cursor: pointer; animation: pause-bar-in .22s cubic-bezier(.16, 1, .3, 1); }
-.pause-bar-text { display: grid; gap: 3px; min-width: 0; }
-.pause-bar-title { display: flex; align-items: center; font-size: 1.75rem; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; }
+.game-live[data-paused="true"] .turn-line { visibility: hidden; }
+.game-live[data-paused="true"] .phase-heading:not(.sr-only) { visibility: hidden; }
+.game .pause-bar { position: absolute; inset: -8px 0; margin-inline: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: min(100%, 600px); min-height: 50px; padding: 5px 6px 5px 14px; border: 0; border-radius: 11px; background: var(--accent); color: #071f31; text-align: left; cursor: pointer; animation: pause-bar-in .22s cubic-bezier(.16, 1, .3, 1); }
+.pause-bar-text { display: grid; min-width: 0; }
+.pause-bar-title { display: flex; align-items: center; font-size: 1.375rem; font-weight: 800; line-height: 1.15; letter-spacing: -.015em; }
 .pause-bar-mark { flex: none; width: 1em; height: 1em; margin: 0 .15em 0 -.15em; fill: currentColor; }
-.pause-bar-why { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 1rem; font-weight: 600; line-height: 1.25; }
-.pause-bar-away { overflow-wrap: anywhere; }
-.pause-clock { font-variant-numeric: tabular-nums; }
-.pause-bar-resume { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 0 1 auto; max-width: 9.5em; min-height: 52px; padding: 6px 14px 6px 10px; border-radius: 9px; background: #071f31; color: #fff; font-size: 1.0625rem; font-weight: 700; line-height: 1.2; text-wrap: balance; }
-@media (min-width: 480px) { .pause-bar-resume { max-width: none; white-space: nowrap; } }
+.pause-bar-why { display: flex; gap: 8px; min-width: 0; font-size: .875rem; font-weight: 600; line-height: 1.25; white-space: nowrap; }
+.pause-bar-away { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pause-clock { flex: none; font-variant-numeric: tabular-nums; }
+.pause-bar-resume { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; padding-right: 10px; font-size: 1rem; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+/* One row, no taller than the heading, with the bid line right under it. */
+.game[data-phase="Scoring"] .pause-bar { bottom: auto; min-height: 42px; padding-block: 2px; }
+.game[data-phase="Scoring"] .pause-bar-text { display: flex; align-items: center; gap: 10px; }
 /* From all but invisible, not 0: it can be tapped from the start. */
 @keyframes pause-bar-in { from { opacity: .01; scale: .97; } }
-@media (hover: hover) { .game .pause-bar:hover { background: #ffd879; } }
-.game .pause-bar:active { background: #e4b340; }
+@media (hover: hover) { .game .pause-bar:hover { background: #9ad6fa; } }
+.game .pause-bar:active { background: #62b4e8; }
 @media (max-width: 359px) {
-  .game .pause-bar { padding: 8px 8px 8px 12px; gap: 8px; }
-  .pause-bar-title { font-size: 1.5rem; }
-  .pause-bar-resume { padding-right: 10px; font-size: 1rem; }
-}
-@media (orientation: landscape) and (max-height: 600px) and (min-width: 500px) {
-  .game .pause-bar { min-height: 72px; padding-block: 6px; }
+  .game .pause-bar { gap: 8px; padding-left: 10px; }
+  .pause-bar-why { font-size: .8125rem; }
+  .pause-bar-resume { padding-right: 4px; font-size: .875rem; }
 }
 @media (prefers-reduced-motion: reduce) { .game .pause-bar { animation: none; } }
 @media (forced-colors: active) { .game .pause-bar { border: 3px solid ButtonText; } }

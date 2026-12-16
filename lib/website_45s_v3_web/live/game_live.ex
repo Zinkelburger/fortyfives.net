@@ -1555,9 +1555,9 @@ defmodule Website45sV3Web.GameLive do
     end
   end
 
-  # Over the top of a paused table, whoever or whatever paused it: one large
-  # button that resumes the game. It lies over the turn line and the seats,
-  # so nothing on the table moves. Paused for a friend who left, it says so,
+  # Above the names on a paused table, whoever or whatever paused it: one
+  # wide button that resumes the game. It takes the turn line's place, so it
+  # covers nothing and nothing on the table moves. Paused for a friend who left, it says so,
   # and resuming puts a bot in their seat until they are back.
   attr :away, :list, required: true
   attr :ms_left, :integer, required: true

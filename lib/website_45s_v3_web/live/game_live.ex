@@ -1100,6 +1100,8 @@ defmodule Website45sV3Web.GameLive do
           aria-label="Help"
         >?</button>
         <span id="coach-memory" phx-hook="CoachMemory" hidden></span>
+        <%!-- Renews the seat cookie as each game opens. --%>
+        <span id="keep-seat" phx-hook="KeepSeat" hidden></span>
         <%!-- Fades the parts of the table that come and go with the phase. --%>
         <span id="phase-motion" phx-hook="PhaseMotion" hidden></span>
       </header>

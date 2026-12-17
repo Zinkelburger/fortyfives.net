@@ -7,6 +7,7 @@ defmodule Website45sV3Web.PrivacyLiveTest do
     {:ok, _view, html} = live(conn, ~p"/privacy")
     assert html =~ "<h1"
     assert html =~ "privacy@fortyfives.net"
+    assert html =~ "ff_seat"
     assert html =~ "Delete account"
     refute html =~ ~s(name="robots" content="noindex")
   end

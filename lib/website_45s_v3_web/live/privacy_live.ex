@@ -10,7 +10,7 @@ defmodule Website45sV3Web.PrivacyLive do
   use Website45sV3Web, :live_view
 
   @contact "privacy@fortyfives.net"
-  @updated "December 11, 2026"
+  @updated "December 17, 2026"
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -92,7 +92,12 @@ defmodule Website45sV3Web.PrivacyLive do
       </h2>
       <ul class="list-disc pl-6 space-y-2">
         <li>
-          <strong>Session.</strong> Keeps your seat at a table and keeps you signed in.
+          <strong>Session.</strong> Keeps you signed in until you close your browser.
+        </li>
+        <li>
+          <strong>Seat (ff_seat).</strong>
+          Keeps your seat at a table if your browser closes. It lasts 4 hours from the last page you load or game you start.
+          Its ID is kept with your games and, outside Europe, with your visits.
         </li>
         <li>
           <strong>Remember me.</strong> Set only if you tick it when you sign in. It lasts 60 days.

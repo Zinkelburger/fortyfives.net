@@ -1,9 +1,8 @@
 defmodule Website45sV3Web.VisitorId do
   @moduledoc """
   Gives every browser a long-lived anonymous visitor id, so analytics can
-  tell a returning visitor from a new one. The seat id in the session
-  (`:user_id`) lasts only as long as the browser session; this cookie lasts
-  a year.
+  tell a returning visitor from a new one. The seat cookie (`ff_seat`, copied
+  to `:user_id` in the session) lasts 4 hours; this cookie lasts a year.
 
   The id is copied into the session so LiveViews, which only see the
   session, can read it. It identifies nothing but the browser and carries

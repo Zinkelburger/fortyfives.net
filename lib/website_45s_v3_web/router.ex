@@ -29,11 +29,12 @@ defmodule Website45sV3Web.Router do
     plug :assign_canonical_path
   end
 
-  # For the analytics beacons: the session says which visitor, nothing else
-  # is needed and no cookie is set (see PageSignalController). The beacon
-  # carries the page's CSRF token in its body. One without a good token goes
-  # on with an empty session, so it is dropped like any post with no visitor,
-  # and the visitor's own session is left alone.
+  # For requests a page sends on its own: the analytics beacons
+  # (PageSignalController, which sets no cookie) and the table's renewal of
+  # its seat cookie (SeatCookieController). The session says who it is and
+  # nothing else is needed. The request carries the page's CSRF token. One
+  # without a good token goes on with an empty session, so it is dropped like
+  # any post with no visitor, and the visitor's own session is left alone.
   pipeline :beacon do
     plug :fetch_session
     plug :protect_from_forgery, with: :clear_session
@@ -43,6 +44,7 @@ defmodule Website45sV3Web.Router do
     pipe_through :beacon
 
     post "/signal", PageSignalController, :create
+    post "/seat", SeatCookieController, :renew
   end
 
   # Liveness/readiness probe for container healthchecks and uptime monitors.

@@ -3,10 +3,13 @@ defmodule Website45sV3Web.UserAuthTest do
 
   alias Phoenix.LiveView
   alias Website45sV3.Accounts
+  alias Website45sV3.Game.GameController
   alias Website45sV3Web.UserAuth
+  import Phoenix.LiveViewTest
   import Website45sV3.AccountsFixtures
 
   @remember_me_cookie "_website45s_v3_web_user_remember_me"
+  @player_id_cookie "ff_seat"
 
   setup %{conn: conn} do
     conn =
@@ -170,12 +173,108 @@ defmodule Website45sV3Web.UserAuthTest do
       assert conn.assigns.current_user.id == user.id
     end
 
-    test "mints an anonymous player id and stores it in the session", %{conn: conn} do
+    test "mints an anonymous player id and stores it in the session and signed cookie", %{
+      conn: conn
+    } do
       conn = UserAuth.fetch_current_user(conn, [])
 
       assert {:ok, _} = Ecto.UUID.cast(conn.assigns.user_id)
       assert get_session(conn, :user_id) == conn.assigns.user_id
       refute conn.assigns.current_user
+
+      assert %{
+               value: signed_id,
+               max_age: 14_400,
+               http_only: true,
+               same_site: "Lax",
+               secure: secure
+             } = conn.resp_cookies[@player_id_cookie]
+
+      assert signed_id != conn.assigns.user_id
+      assert secure == Application.get_env(:website_45s_v3, :secure_cookies, false)
+    end
+
+    test "recovers player id from the signed seat cookie when the session cookie is dropped", %{
+      conn: conn
+    } do
+      first = UserAuth.fetch_current_user(conn, [])
+      player_id = first.assigns.user_id
+      %{value: signed_id} = first.resp_cookies[@player_id_cookie]
+
+      recovered =
+        conn
+        |> put_req_cookie(@player_id_cookie, signed_id)
+        |> UserAuth.fetch_current_user([])
+
+      assert recovered.assigns.user_id == player_id
+      assert get_session(recovered, :user_id) == player_id
+      assert %{max_age: 14_400} = recovered.resp_cookies[@player_id_cookie]
+    end
+
+    test "recovers both remember-me user and seat cookie when the session cookie is dropped", %{
+      conn: conn,
+      user: user
+    } do
+      initial =
+        conn
+        |> UserAuth.fetch_current_user([])
+        |> UserAuth.log_in_user(user, %{"remember_me" => "true"})
+
+      player_id = initial.assigns.user_id
+      %{value: signed_seat} = initial.resp_cookies[@player_id_cookie]
+      %{value: signed_remember} = initial.resp_cookies[@remember_me_cookie]
+
+      recovered =
+        conn
+        |> put_req_cookie(@player_id_cookie, signed_seat)
+        |> put_req_cookie(@remember_me_cookie, signed_remember)
+        |> UserAuth.fetch_current_user([])
+
+      assert recovered.assigns.current_user.id == user.id
+      assert recovered.assigns.user_id == player_id
+      assert get_session(recovered, :user_id) == player_id
+    end
+
+    test "ignores a forged or unsigned seat cookie and mints a fresh id", %{conn: conn} do
+      forged = "forged-seat-id"
+
+      conn =
+        conn
+        |> put_req_cookie(@player_id_cookie, forged)
+        |> UserAuth.fetch_current_user([])
+
+      assert {:ok, _} = Ecto.UUID.cast(conn.assigns.user_id)
+      refute conn.assigns.user_id == forged
+      assert get_session(conn, :user_id) == conn.assigns.user_id
+    end
+
+    test "ignores an expired signed seat cookie and mints a fresh id", %{conn: conn} do
+      expired_token =
+        Plug.Crypto.sign(
+          conn.secret_key_base,
+          @player_id_cookie <> "_cookie",
+          "stale-seat-id",
+          keys: Plug.Keys,
+          max_age: 14_400,
+          signed_at: System.system_time(:second) - 14_401
+        )
+
+      conn =
+        conn
+        |> put_req_cookie(@player_id_cookie, expired_token)
+        |> UserAuth.fetch_current_user([])
+
+      assert {:ok, _} = Ecto.UUID.cast(conn.assigns.user_id)
+      refute conn.assigns.user_id == "stale-seat-id"
+      assert get_session(conn, :user_id) == conn.assigns.user_id
+    end
+
+    test "keeps an existing session player id when the seat cookie is not set yet", %{conn: conn} do
+      conn = conn |> put_session(:user_id, "seat-123") |> UserAuth.fetch_current_user([])
+      assert conn.assigns.user_id == "seat-123"
+      assert get_session(conn, :user_id) == "seat-123"
+      assert %{value: signed_id, max_age: 14_400} = conn.resp_cookies[@player_id_cookie]
+      assert signed_id != "seat-123"
     end
 
     test "reuses an existing player id, for anonymous and signed-in visitors alike",
@@ -299,6 +398,35 @@ defmodule Website45sV3Web.UserAuthTest do
 
       assert conn.assigns.user_id == player_id
       assert conn.assigns.current_user.id == user.id
+    end
+
+    test "dropping the session cookie still restores a player's seat in LiveView" do
+      first = get(build_conn(), ~p"/play")
+      player_id = first.assigns.user_id
+      %{value: signed_seat} = first.resp_cookies[@player_id_cookie]
+
+      game_name = "seat_recovery_#{System.unique_integer([:positive])}"
+
+      players = [
+        {"Guest", player_id},
+        {"Bot 1", "bot_sr_1"},
+        {"Bot 2", "bot_sr_2"},
+        {"Bot 3", "bot_sr_3"}
+      ]
+
+      {:ok, game_pid} = GameController.start_game(game_name, players)
+
+      on_exit(fn ->
+        if Process.alive?(game_pid), do: Process.exit(game_pid, :kill)
+      end)
+
+      # Fresh conn with no session cookie, only the signed seat cookie.
+      returning_conn = put_req_cookie(build_conn(), @player_id_cookie, signed_seat)
+
+      {:ok, _lobby_view, lobby_html} = live(returning_conn, ~p"/play")
+      assert lobby_html =~ "Rejoin"
+
+      {:ok, _game_view, _game_html} = live(returning_conn, ~p"/game/#{game_name}")
     end
   end
 

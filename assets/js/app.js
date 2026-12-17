@@ -19,6 +19,7 @@ import {ResumeAnywhere} from "./resume_anywhere.mjs"
 import {TurnAttention} from "./turn_attention.mjs"
 import {PhaseMotion, phasePatches} from "./phase_motion.mjs"
 import {CoachMemory} from "./coach_memory.mjs"
+import {KeepSeat} from "./keep_seat.mjs"
 import {Celebrate} from "./confetti.mjs"
 import {Turnstile} from "./turnstile_hook.mjs"
 import {RulesNav} from "./rules_nav.mjs"
@@ -100,6 +101,7 @@ Hooks.TurnClock = TurnClock
 Hooks.TurnAttention = TurnAttention
 Hooks.PhaseMotion = PhaseMotion
 Hooks.CoachMemory = CoachMemory
+Hooks.KeepSeat = KeepSeat
 Hooks.Celebrate = Celebrate
 
 // Clicks a flash message away when its bar has drained. The bar is a CSS

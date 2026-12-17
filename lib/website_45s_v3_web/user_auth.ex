@@ -4,11 +4,14 @@ defmodule Website45sV3Web.UserAuth do
   that load `current_user` for controllers, and the `on_mount` hooks that do
   the same for LiveViews.
 
-  Every browser session also carries an *anonymous player id* under the
-  `:user_id` session key. It is not a credential — it is the seat identity the
-  queue and game processes key on, for signed-in and anonymous visitors alike
-  — so it is minted once per browser and deliberately survives logging in
-  and out, which would otherwise pull a player out of a game in progress.
+  Every browser also carries an *anonymous player id* under the `:user_id`
+  session key, backed by a short-lived signed cookie (`ff_seat`, 4 hours,
+  renewed on each page load and as each game opens) so closing a mobile
+  browser or webview does not drop the player's seat in a running or paused
+  game. It is not a credential — it is the seat identity the queue and game
+  processes key on, for signed-in and anonymous visitors alike — so it is
+  minted once per browser and deliberately survives logging in and out,
+  which would otherwise pull a player out of a game in progress.
   """
 
   use Website45sV3Web, :verified_routes
@@ -28,6 +31,21 @@ defmodule Website45sV3Web.UserAuth do
   @remember_me_options [
     sign: true,
     max_age: @max_age,
+    same_site: "Lax",
+    secure: Application.compile_env(:website_45s_v3, :secure_cookies, false),
+    http_only: true
+  ]
+
+  # Separate from the session cookie so closing a mobile browser or in-app
+  # webview doesn't orphan a seat in a running or paused game (which waits 30
+  # minutes) without extending non-remember-me logins. Every page load renews
+  # it, and so does a game table as it opens (`renew_player_id_cookie/1`):
+  # moving to a table's next game is a live navigation, not a page load.
+  @player_id_max_age 60 * 60 * 4
+  @player_id_cookie "ff_seat"
+  @player_id_options [
+    sign: true,
+    max_age: @player_id_max_age,
     same_site: "Lax",
     secure: Application.compile_env(:website_45s_v3, :secure_cookies, false),
     http_only: true
@@ -95,7 +113,10 @@ defmodule Website45sV3Web.UserAuth do
 
     conn
     |> renew_session()
-    |> delete_resp_cookie(@remember_me_cookie)
+    |> delete_resp_cookie(
+      @remember_me_cookie,
+      Keyword.take(@remember_me_options, [:http_only, :same_site, :secure])
+    )
     |> redirect(to: ~p"/")
   end
 
@@ -117,17 +138,48 @@ defmodule Website45sV3Web.UserAuth do
   end
 
   defp ensure_player_id(conn) do
+    {player_id, conn} = resolve_player_id(conn)
+
+    conn
+    |> put_player_id_in_session(player_id)
+    |> put_player_id_cookie(player_id)
+    |> assign(:user_id, player_id)
+  end
+
+  @doc """
+  Starts the seat cookie's 4 hours again for the player id in the session.
+  A request without one is left alone: it is never given a new id, which
+  would take the place of the one its browser is playing under.
+  """
+  def renew_player_id_cookie(conn) do
     case get_session(conn, :user_id) do
-      nil ->
-        player_id = Ecto.UUID.generate()
-
-        conn
-        |> put_session(:user_id, player_id)
-        |> assign(:user_id, player_id)
-
-      player_id ->
-        assign(conn, :user_id, player_id)
+      id when is_binary(id) and id != "" -> put_player_id_cookie(conn, id)
+      _ -> conn
     end
+  end
+
+  defp put_player_id_cookie(conn, player_id),
+    do: put_resp_cookie(conn, @player_id_cookie, player_id, @player_id_options)
+
+  defp resolve_player_id(conn) do
+    case get_session(conn, :user_id) do
+      id when is_binary(id) and id != "" ->
+        {id, conn}
+
+      _ ->
+        conn = fetch_cookies(conn, signed: [@player_id_cookie])
+
+        case conn.cookies[@player_id_cookie] do
+          id when is_binary(id) and id != "" -> {id, conn}
+          _ -> {Ecto.UUID.generate(), conn}
+        end
+    end
+  end
+
+  defp put_player_id_in_session(conn, player_id) do
+    if get_session(conn, :user_id) == player_id,
+      do: conn,
+      else: put_session(conn, :user_id, player_id)
   end
 
   def assign_canonical_path(conn, _opts) do

@@ -1,0 +1,113 @@
+{
+  "updated_at": "2026-12-18",
+  "notes": "Baselines are the normal band from prod checks 2026-12-03 to 2026-12-16. Count people from tracked visitor ids only (exclude visitor_id LIKE 'a-%'). Times are UTC.",
+  "baselines": {
+    "games_per_day": {"min": 35, "max": 55, "source": "checks 2026-12-03..2026-12-16; higher days (57-105, Dec 7-11 and 15) were one heavy player or the family group"},
+    "tracked_visitors_per_day": {"min": 19, "max": 33, "source": "checks 2026-12-08..2026-12-16; Reddit spike Dec 1-2 excluded"},
+    "max_concurrent_games": {"value": 4, "source": "check 2026-12-16"},
+    "solo_rematch_within_60s_pct": {"value": 46, "source": "Dec 1-16: 280 of 606 solo public games, same player in another game within 60 s (before Play again)"},
+    "newcomer_first_hand_quit_pct": {"value": 36, "source": "Nov 10-Dec 1: 30 of 84 tracked newcomers left during the first hand of their first game"},
+    "dead_tap_rate_pct": {"max": 0.1, "source": "game-page taps; 2/4018, 4/24642, 3/9732 in Dec checks. Lobby 'tap' events are not comparable"},
+    "crashes": {"value": 0},
+    "no_shows": {"value": 0, "source": "any no-show after 2026-10-28T18:19Z is new"},
+    "http_5xx": {"value": 0},
+    "client_errors": {"value": 0, "source": "reporter filtered since v2.0.1.55 (2026-12-08 16:31): any client_error after that is real"}
+  },
+  "watches": [
+    {
+      "id": "ff-seat-lockout",
+      "release": "v2.0.1.70",
+      "added": "2026-12-17",
+      "title": "Closing a phone browser no longer loses the seat (ff_seat cookie, 4 h)",
+      "detector": "site_events: same visitor_id (not a-%), different player_id between the seat's game_view and the game's end, no win score before it; count only after 2026-12-17T19:33:33. 'cannot join game' refusals are a poor signal (Read-Aloud fetches, returns to finished games).",
+      "expect": "0 mid-hand id changes. Baseline: 9 in Nov 17-Dec 17, 4 of them in the 24 h to Dec 17 18:26, all phones/iPad.",
+      "status": "open"
+    },
+    {
+      "id": "public-play-again",
+      "release": "v2.0.1.69",
+      "added": "2026-12-16",
+      "title": "Green Play again beside Back to lobby on public final scores",
+      "detector": "site_events next_game with data.queue='public'; queue_join with data.from='play_again'; rematch rate = replays joined to game_logs by player_id, next start within 60 s of the end. Live from 2026-12-16T21:14:34.",
+      "expect": "Button used; solo rematch-within-60s above the 46% baseline.",
+      "status": "open"
+    },
+    {
+      "id": "friend-leaves-pause",
+      "release": "v2.0.1.68",
+      "added": "2026-12-16",
+      "title": "Friend game pauses when an absent friend's turn runs out; light blue bar resumes with bot",
+      "detector": "game_logs.events pause with \"away\": true and how it ended: unpause with away = they came back, unpause with p = someone tapped Resume with bot, none = game ended paused. Live from 2026-12-16T16:25.",
+      "expect": "Away pauses end by a return or a Resume tap, not by the 30 min limit. If people wait long before the pause, ask the owner about the 30 s turn.",
+      "status": "open"
+    },
+    {
+      "id": "empty-hand-wait",
+      "release": "v2.0.1.66-67",
+      "added": "2026-12-15",
+      "title": "Every game left mid-hand waits up to 30 min (200 public + 200 friend); public final scores stay up",
+      "detector": "game_logs.events pause/unpause with \"empty\": true, skipping t < 5000; journal 'cannot join game' joined to game_logs.game_name; journal 'reopened finished game'. v66 live 2026-12-15T16:17, v67 17:13.",
+      "expect": "Fewer solo games lost to a closed page. Baseline Dec 1-15: 166 of 759 solo games ended without Abandon (50 players back within 30 min, 44 reopened and bounced); 43 finished public games reopened without Back to lobby. First 22 h: 13 went empty, 3 resumed and finished, 2 came back to Abandon, 8 ran out the 30 min.",
+      "status": "open"
+    },
+    {
+      "id": "next-game-3-4-humans",
+      "release": "v2.0.1.59",
+      "added": "2026-12-09",
+      "title": "Ready for next game / Start with bot at friend tables with 3-4 people",
+      "detector": "friend-table games with 3+ humans that have taps (exclude link checkers); win time = inserted_at - (duration_ms - t of the score event with win); compare with next_game / start_now site events and leave/join after the win.",
+      "expect": "Next game dealt within ~15 s of the win, as with 2 humans (8-15 s). No real 3-4 human table played since v2.0.1.53.",
+      "status": "unproven"
+    },
+    {
+      "id": "facebook-link-checker",
+      "release": "v2.0.1.65",
+      "added": "2026-12-14",
+      "title": "Meta's link checker never takes a friend-table seat",
+      "detector": "journal 'opened the link, no seat (checker)' (ends 'page hidden' or 'page on screen'); seat_held site events; a 'joined' with no taps in the same second as facebookexternalhit = a checker that got through. Live from 2026-12-14T21:55.",
+      "expect": "Checker held, never seated. Not yet confirmed with a link really sent through Messenger or Instagram.",
+      "status": "open"
+    },
+    {
+      "id": "signup-errors",
+      "release": "v2.0.1.63",
+      "added": "2026-12-11",
+      "title": "Sign-up form errors and optional email confirmation",
+      "detector": "site_events signup_error (data: field, message, at = typing|submit); email sign-ups (google_uid null) getting confirmed_at; journal 'Could not send confirmation email'. Events exist only from 2026-12-11T04:57.",
+      "expect": "Rare errors, no repeated submit failures, 0 send failures. One seen so far (2026-12-13, username while typing).",
+      "status": "open"
+    }
+  ],
+  "explained_incidents": [
+    {
+      "date": "2026-12-15",
+      "id": "twic-weekly-zerochess",
+      "summary": "Host-check email: failed unit twic-weekly.service. It is the chess site's job (a ZeroChess game it could not parse), not fortyfives; rerun that afternoon passed.",
+      "action": "Do not re-investigate."
+    },
+    {
+      "date": "2026-12-08",
+      "id": "sshd-new-ip-v2.0.1.57",
+      "summary": "fortyfives-login-alert for an SSH login from a new source address, during the v2.0.1.57 deploy (live 2026-12-09 00:30 UTC). The deploy session's own login.",
+      "action": "Do not re-investigate."
+    },
+    {
+      "date": "2026-07-19",
+      "id": "os-reinstall-after-compromise",
+      "summary": "The box was broken into once; OS reinstalled 2026-07-19 00:14Z. Machine-id, host keys, wtmp and journal all start then; no evidence from before survives.",
+      "action": "Do not look again."
+    },
+    {
+      "date": "2026-09-09",
+      "id": "git-history-test-secrets",
+      "summary": "SECRET_KEY_BASE / POSTGRES_PASSWORD values in old commits were test credentials, never production.",
+      "action": "Do not flag again."
+    }
+  ],
+  "known_test_artifacts": [
+    {"what": "friend table HRZZ", "when": "2026-12-15", "why": "v2.0.1.66 release check"},
+    {"what": "friend table SVRF, game A04D8352ECBE", "when": "2026-12-14", "why": "link_checker_check.py on the live site"},
+    {"what": "game 35ADCF35FC40 (0 human moves)", "when": "2026-12-15/16", "why": "probably a headless release check"},
+    {"what": "private games 5976/5977, lobbies XZDK/TNKX", "when": "2026-12-04 18:08", "why": "test runs"}
+  ]
+}

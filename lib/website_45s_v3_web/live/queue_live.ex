@@ -35,6 +35,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3.Game.Matchmaking
   alias Website45sV3.Game.NetworkSeats
   alias Website45sV3.Game.PrivateQueueManager
+  alias Website45sV3.Game.QueueHolders
   alias Website45sV3.Game.QueueStarter
   alias Website45sV3.Game.TableCode
   alias Website45sV3.Game.TableCodes
@@ -75,6 +76,7 @@ defmodule Website45sV3Web.QueueLive do
 
   def mount(params, session, socket) do
     user_id = session_user_id(session)
+    Logger.metadata(player: QueueHolders.short_id(user_id))
     Phoenix.PubSub.subscribe(Website45sV3.PubSub, "user:#{user_id}")
 
     socket =
@@ -206,6 +208,14 @@ defmodule Website45sV3Web.QueueLive do
   # A code written another way (`/play/kwpx`) goes to its proper address.
   defp mount_private(socket, private_id, handoff, rematch) do
     code = TableCode.normalize(private_id)
+
+    Logger.metadata(
+      lobby:
+        if(is_binary(private_id) and byte_size(private_id) in [4, 36],
+          do: lobby_label(private_id)
+        ),
+      code: if(TableCode.valid?(private_id), do: private_id)
+    )
 
     cond do
       code != private_id and TableCode.valid?(code) ->

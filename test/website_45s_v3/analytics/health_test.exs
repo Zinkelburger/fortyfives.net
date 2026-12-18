@@ -249,4 +249,27 @@ defmodule Website45sV3.Analytics.HealthTest do
     assert Health.report(days: 1).games.total == 0
     assert Health.report(days: 7).games.total == 1
   end
+
+  test "until: ends the window, and the days count back from it" do
+    at = fn days -> NaiveDateTime.add(NaiveDateTime.utc_now(), -days, :day) end
+    log = game_log("TWO-AND-A-HALF-DAYS-AGO", "finished", 1, [0])
+    game_log("TODAY", "abandoned", 1, [0])
+    old = NaiveDateTime.add(NaiveDateTime.utc_now(), -60, :hour)
+    Repo.update_all(from(g in GameLog, where: g.id == ^log.id), set: [inserted_at: old])
+
+    until = at.(2)
+    report = Health.report(days: 1, until: until)
+    assert %{total: 1, finished: 1} = report.games
+    assert report.until == NaiveDateTime.truncate(until, :second)
+    assert report.since == NaiveDateTime.truncate(NaiveDateTime.add(until, -1, :day), :second)
+
+    # A DateTime is read as UTC; `now:` still sets where the days start.
+    until = DateTime.utc_now() |> DateTime.add(-1, :day)
+    assert Health.report(days: 7, until: until).games.total == 1
+    assert Health.report(days: 1, now: NaiveDateTime.utc_now(), until: until).games.total == 0
+    assert Health.report(days: 7).games.total == 2
+
+    assert Health.text(days: 1, until: until) =~ ~r/^Health for 1 day\(s\), from .+ to .+ UTC/
+    assert Health.text(days: 1) =~ ~r/^Health for the last 1 day\(s\), since .+ UTC/
+  end
 end

@@ -11,8 +11,6 @@ defmodule Website45sV3Web.AdminController do
   alias Website45sV3.Analytics
   alias Website45sV3.Analytics.Insights
   alias Website45sV3.Analytics.Timeline
-  alias Website45sV3.Analytics.Trail
-  alias Website45sV3.Game.GameEvents
 
   def index(conn, _params) do
     render(conn, :index,
@@ -40,21 +38,9 @@ defmodule Website45sV3Web.AdminController do
     replays = Analytics.list_replays(game_name: log.game_name)
 
     {document, timeline} =
-      case GameEvents.decode(log.events) do
-        {:ok, document} ->
-          started_at = parse_started_at(document)
-
-          clicks =
-            log.game_name
-            |> Analytics.list_clicks()
-            |> Timeline.on_game_clock(started_at)
-
-          notes = Trail.game_notes(log.game_name, document["players"], started_at)
-
-          {document, Timeline.text(document, clicks, notes, Enum.reverse(replays))}
-
-        {:error, _} ->
-          {nil, nil}
+      case Timeline.for_game(log, replays: replays) do
+        {:ok, %{document: document, text: text}} -> {document, text}
+        {:error, _} -> {nil, nil}
       end
 
     render(conn, :game,
@@ -97,13 +83,4 @@ defmodule Website45sV3Web.AdminController do
     |> put_resp_content_type("application/json")
     |> send_resp(200, Analytics.replay_events_json(replay))
   end
-
-  defp parse_started_at(%{"started_at" => iso}) when is_binary(iso) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, dt, _offset} -> dt
-      _ -> nil
-    end
-  end
-
-  defp parse_started_at(_document), do: nil
 end

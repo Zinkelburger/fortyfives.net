@@ -17,6 +17,7 @@ defmodule Website45sV3.Analytics.Insights do
 
   import Ecto.Query
 
+  alias Website45sV3.Analytics.Health
   alias Website45sV3.Analytics.Replay
   alias Website45sV3.Analytics.ReplayClick
   alias Website45sV3.Analytics.SiteEvent
@@ -36,15 +37,20 @@ defmodule Website45sV3.Analytics.Insights do
   @no_clicks %{taps: 0, players: 0, dead: []}
 
   @doc """
-  The report for the last `days` days (default 14).
+  The report for the last `days` days (default 14). `until:` (a
+  `DateTime` or UTC `NaiveDateTime`) ends the period there, the `days`
+  counting back from it unless `now:` is given; without it the period has
+  no end.
   """
   def report(opts \\ []) do
     days = Keyword.get(opts, :days, 14)
-    now = Keyword.get(opts, :now, NaiveDateTime.utc_now())
+    until = Health.naive_utc(Keyword.get(opts, :until))
+    now = Health.naive_utc(Keyword.get(opts, :now)) || until || NaiveDateTime.utc_now()
     since = NaiveDateTime.add(now, -days, :day)
 
     site_events =
       from(e in SiteEvent, where: e.inserted_at >= ^since, order_by: [asc: e.inserted_at])
+      |> before_until(until)
       |> Repo.all()
 
     visitor_ids =
@@ -64,6 +70,7 @@ defmodule Website45sV3.Analytics.Insights do
 
     games =
       from(g in GameLog, where: g.inserted_at >= ^since, order_by: [asc: g.inserted_at])
+      |> before_until(until)
       |> Repo.all()
       |> Enum.flat_map(fn log ->
         case GameEvents.decode(log.events) do
@@ -77,11 +84,13 @@ defmodule Website45sV3.Analytics.Insights do
         where: r.inserted_at >= ^since,
         select: map(r, [:id, :game_name, :player_id, :device, :inserted_at])
       )
+      |> before_until(until)
       |> Repo.all()
 
     # The taps at the table in the period. Only the ones that did nothing
     # are read, with the device each was made on; the rest are counted.
     taps = from(c in ReplayClick, join: r in assoc(c, :replay), where: r.inserted_at >= ^since)
+    taps = if until, do: where(taps, [_c, r], r.inserted_at < ^until), else: taps
 
     clicks =
       taps
@@ -107,6 +116,9 @@ defmodule Website45sV3.Analytics.Insights do
       now: now
     )
   end
+
+  defp before_until(query, nil), do: query
+  defp before_until(query, until), do: where(query, [r], r.inserted_at < ^until)
 
   @doc """
   Builds the report from loaded data. See `report/1`.

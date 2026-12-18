@@ -31,6 +31,7 @@ defmodule Website45sV3.Game.GameController do
   alias Website45sV3.Game.Phase
   alias Website45sV3.Game.Rules
   alias Website45sV3.Game.State
+  alias Website45sV3.Game.TableCode
   alias Website45sV3.Load
   alias Website45sV3.Repo
   alias Website45sV3.Slot
@@ -538,6 +539,8 @@ defmodule Website45sV3.Game.GameController do
     # A supervisor shutdown (deploy, restart) must still reach
     # terminate/2, so the game's log is written instead of lost.
     Process.flag(:trap_exit, true)
+    # Every line this process logs says which game it is about.
+    Logger.metadata(game: game_name)
 
     state =
       player_ids
@@ -1765,7 +1768,39 @@ defmodule Website45sV3.Game.GameController do
 
   ## Event log (see GameEvents)
 
-  defp log(state, type, attrs), do: GameEvents.log(state, type, attrs)
+  # The changes in who is playing a running game, one line each as they
+  # happen: its event log is written only when the game ends.
+  @live_events ~w(pause unpause abandon idle watch resume sit)
+
+  defp log(state, type, attrs) do
+    if type in @live_events, do: log_live(state, type, attrs)
+    GameEvents.log(state, type, attrs)
+  end
+
+  defp log_live(state, type, attrs) do
+    fields = [
+      event: type,
+      reason: if(type in ["pause", "unpause"], do: pause_reason(attrs)),
+      seat: attrs[:p],
+      phase: attrs[:phase]
+    ]
+
+    Logger.info("Game #{state.game_name}: #{key_values(fields)}")
+  end
+
+  defp pause_reason(attrs) do
+    Enum.find(~w(empty away idle)a, "player", &(attrs[&1] == true)) |> to_string()
+  end
+
+  # `key=value ...`, leaving out what is nil.
+  defp key_values(fields) do
+    fields
+    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    |> Enum.map_join(" ", fn {key, value} ->
+      value = to_string(value)
+      "#{key}=#{if String.contains?(value, " "), do: inspect(value), else: value}"
+    end)
+  end
 
   defp log_deal(state) do
     log(state, "deal", %{
@@ -2089,6 +2124,8 @@ defmodule Website45sV3.Game.GameController do
         tally: Map.get(table, :tally, state.tally)
     }
 
+    Logger.metadata(lobby: lobby, code: if(TableCode.valid?(table[:id]), do: table[:id]))
+
     # The link now opens this game (see `table_game/1`).
     if state.table_id do
       Registry.register(Website45sV3.Registry, {:table, state.table_id}, [])
@@ -2160,6 +2197,11 @@ defmodule Website45sV3.Game.GameController do
 
       # Taps on Next game stand: a change of partners takes none back.
       count = if state.partners_changed, do: state.partners_changed.n + 1, else: 1
+
+      Logger.info(
+        "Game #{state.game_name}: " <>
+          key_values(event: "seat_swap", seat: seat, position: position, n: count)
+      )
 
       new_state = %{
         state
@@ -2461,6 +2503,17 @@ defmodule Website45sV3.Game.GameController do
 
     release_link(state)
 
+    Logger.info(
+      "Game #{state.game_name}: " <>
+        key_values(
+          event: "next_game",
+          queue: state.queue,
+          ready: MapSet.size(state.ready),
+          held: length(held),
+          away: length(away)
+        )
+    )
+
     case Matchmaking.start_game(players,
            rematch_id: state.rematch_id,
            queue: state.queue,
@@ -2488,7 +2541,12 @@ defmodule Website45sV3.Game.GameController do
 
         {:stop, :normal, %{state | continued: true}}
 
-      {:error, _reason} ->
+      {:error, reason} ->
+        Logger.info(
+          "Game #{state.game_name}: " <>
+            key_values(event: "next_game_failed", reason: inspect(reason))
+        )
+
         retake_link(state)
 
         # A next game that started and was then stopped took its players'

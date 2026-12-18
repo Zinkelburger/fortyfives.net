@@ -49,24 +49,47 @@ defmodule Website45sV3.Analytics.Health do
   @moves ~w(bid discard play)
 
   @doc """
-  The summary as a map. Options: `days:` (default 1), `now:`.
+  The summary as a map. Options: `days:` (default 1), `now:`, and
+  `until:` (a `DateTime` or UTC `NaiveDateTime`), the end of the period:
+  nothing recorded at or after it counts. Without `now:` the `days` count
+  back from `until`, so `days: 1, until: ~U[2026-12-11 00:00:00Z]` is
+  December 10. Without `until:` the period has no end.
   """
   def report(opts \\ []) do
     days = Keyword.get(opts, :days, 1)
-    now = Keyword.get(opts, :now, NaiveDateTime.utc_now())
+    until = naive_utc(Keyword.get(opts, :until))
+    now = naive_utc(Keyword.get(opts, :now)) || until || NaiveDateTime.utc_now()
     since = NaiveDateTime.add(now, -days, :day)
+    window = {since, until}
 
     %{
       days: days,
       since: NaiveDateTime.truncate(since, :second),
-      visitors: visitors(since),
-      untracked_page_views: untracked_page_views(since),
-      games: games(since),
-      capacity: capacity(since),
-      queue: queue(since),
-      private: private(since),
-      accounts: accounts(since)
+      until: until && NaiveDateTime.truncate(until, :second),
+      visitors: visitors(window),
+      untracked_page_views: untracked_page_views(window),
+      games: games(window),
+      capacity: capacity(window),
+      queue: queue(window),
+      private: private(window),
+      accounts: accounts(window)
     }
+  end
+
+  @doc false
+  # A bound as the columns store it: UTC without a zone (`inserted_at` is
+  # ISO 8601 text in SQLite, so a zoned value would compare as a string).
+  def naive_utc(nil), do: nil
+  def naive_utc(%NaiveDateTime{} = at), do: at
+
+  def naive_utc(%DateTime{} = at),
+    do: at |> DateTime.shift_zone!("Etc/UTC") |> DateTime.to_naive()
+
+  # Rows in the period by `inserted_at`: from `since`, and before `until`
+  # when there is one.
+  defp in_window(query, {since, until}) do
+    query = where(query, [r], r.inserted_at >= ^since)
+    if until, do: where(query, [r], r.inserted_at < ^until), else: query
   end
 
   @doc """
@@ -86,7 +109,7 @@ defmodule Website45sV3.Analytics.Health do
       end
 
     """
-    Health for the last #{report.days} day(s), since #{report.since} UTC
+    #{period(report)}
       visitors: #{report.visitors} (untracked page views: #{report.untracked_page_views})
       games: #{games.total} (finished #{games.finished}, abandoned #{games.abandoned}, crashed #{games.crash})
       no-show seats: #{games.no_show_seats} of #{games.human_seats} human seats#{no_shows}
@@ -97,6 +120,11 @@ defmodule Website45sV3.Analytics.Health do
       accounts: #{accounts.signups} sign-ups (#{accounts.google_signups} Google), #{accounts.confirmed} confirmed by email, #{accounts.sign_ins} sign-ins still active
     """
   end
+
+  defp period(%{until: %NaiveDateTime{} = until} = report),
+    do: "Health for #{report.days} day(s), from #{report.since} to #{until} UTC"
+
+  defp period(report), do: "Health for the last #{report.days} day(s), since #{report.since} UTC"
 
   defp departures(by_reason) when by_reason == %{}, do: "none"
 
@@ -109,38 +137,32 @@ defmodule Website45sV3.Analytics.Health do
   # People who did something: not a page that closed or went to the
   # background by itself (`SiteEvent.unattended/0`). An untracked visitor
   # has a new id on every page, so their ids are not people.
-  defp visitors(since) do
+  defp visitors(window) do
     untracked = SiteEvent.untracked_prefix() <> "%"
 
-    Repo.one(
-      from(e in SiteEvent,
-        where:
-          e.inserted_at >= ^since and e.name not in ^SiteEvent.unattended() and
-            not like(e.visitor_id, ^untracked),
-        select: count(e.visitor_id, :distinct)
-      )
+    from(e in SiteEvent,
+      where: e.name not in ^SiteEvent.unattended() and not like(e.visitor_id, ^untracked),
+      select: count(e.visitor_id, :distinct)
     )
+    |> in_window(window)
+    |> Repo.one()
   end
 
-  defp untracked_page_views(since) do
+  defp untracked_page_views(window) do
     untracked = SiteEvent.untracked_prefix() <> "%"
 
-    Repo.one(
-      from(e in SiteEvent,
-        where:
-          e.inserted_at >= ^since and e.name == "page_view" and
-            like(e.visitor_id, ^untracked),
-        select: count(e.id)
-      )
+    from(e in SiteEvent,
+      where: e.name == "page_view" and like(e.visitor_id, ^untracked),
+      select: count(e.id)
     )
+    |> in_window(window)
+    |> Repo.one()
   end
 
-  defp games(since) do
+  defp games(window) do
     logs =
-      from(g in GameLog,
-        where: g.inserted_at >= ^since,
-        select: map(g, [:game_name, :ended, :events])
-      )
+      from(g in GameLog, select: map(g, [:game_name, :ended, :events]))
+      |> in_window(window)
       |> Repo.all()
 
     seats = Enum.flat_map(logs, &human_seats/1)
@@ -171,12 +193,13 @@ defmodule Website45sV3.Analytics.Health do
   # Each logged game ran from `duration_ms` before its row was written (when
   # its process ended) to then. A game that started before the period and
   # ended in it counts for the time it overlaps.
-  defp capacity(since) do
+  defp capacity(window) do
     games =
       from(g in GameLog,
-        where: g.inserted_at >= ^since and not is_nil(g.duration_ms),
+        where: not is_nil(g.duration_ms),
         select: {g.inserted_at, g.duration_ms, g.human_count}
       )
+      |> in_window(window)
       |> Repo.all()
 
     {peak_games, peak_seated} = peaks(games)
@@ -214,15 +237,20 @@ defmodule Website45sV3.Analytics.Health do
   # pruned or cannot be read say nothing either way.
   defp human_seats(%{events: events} = log) do
     case GameEvents.decode(events) do
-      {:ok, document} ->
-        events = document["events"] || []
-
-        for %{"bot" => false, "seat" => seat} <- document["players"] || [],
-            do: seat(log, events, seat)
-
-      _ ->
-        []
+      {:ok, document} -> seats(log, document)
+      _ -> []
     end
+  end
+
+  @doc false
+  # The human seats of a game from its decoded log, as the report counts
+  # them (also read by `Website45sV3.Analytics.Ops`). `log` needs
+  # `game_name` and `ended`.
+  def seats(log, document) do
+    events = document["events"] || []
+
+    for %{"bot" => false, "seat" => seat} = player <- document["players"] || [],
+        do: seat(log, events, seat) |> Map.merge(%{seat: seat, player_id: player["id"]})
   end
 
   defp seat(log, events, seat) do
@@ -265,12 +293,13 @@ defmodule Website45sV3.Analytics.Health do
   defp joined?(%{"e" => "join"}), do: true
   defp joined?(_last), do: false
 
-  defp queue(since) do
+  defp queue(window) do
     events =
       from(e in SiteEvent,
-        where: e.inserted_at >= ^since and e.name in ["queue_join", "queue_leave"],
+        where: e.name in ["queue_join", "queue_leave"],
         select: {e.name, e.data}
       )
+      |> in_window(window)
       |> Repo.all()
 
     departures =
@@ -281,19 +310,18 @@ defmodule Website45sV3.Analytics.Health do
     %{joins: Enum.count(events, &(elem(&1, 0) == "queue_join")), departures: departures}
   end
 
-  defp private(since) do
+  defp private(window) do
     games =
-      from(g in GameLog,
-        where: g.inserted_at >= ^since and g.queue == "private",
-        select: {g.ended, g.human_count}
-      )
+      from(g in GameLog, where: g.queue == "private", select: {g.ended, g.human_count})
+      |> in_window(window)
       |> Repo.all()
 
     events =
       from(e in SiteEvent,
-        where: e.inserted_at >= ^since and e.name in ["private_created", "refused"],
+        where: e.name in ["private_created", "refused"],
         select: {e.name, e.data}
       )
+      |> in_window(window)
       |> Repo.all()
 
     refused =
@@ -314,24 +342,20 @@ defmodule Website45sV3.Analytics.Health do
     }
   end
 
-  defp accounts(since) do
-    signups = from(u in User, where: u.inserted_at >= ^since)
+  defp accounts({since, until} = window) do
+    signups = in_window(User, window)
+
+    confirmed = from(u in User, where: is_nil(u.google_uid) and u.confirmed_at >= ^since)
+    confirmed = if until, do: where(confirmed, [u], u.confirmed_at < ^until), else: confirmed
 
     %{
       signups: Repo.aggregate(signups, :count),
       google_signups: Repo.aggregate(where(signups, [u], not is_nil(u.google_uid)), :count),
-      confirmed:
-        Repo.aggregate(
-          from(u in User,
-            where: is_nil(u.google_uid) and u.confirmed_at >= ^since
-          ),
-          :count
-        ),
+      confirmed: Repo.aggregate(confirmed, :count),
       sign_ins:
-        Repo.aggregate(
-          from(t in UserToken, where: t.context == "session" and t.inserted_at >= ^since),
-          :count
-        )
+        from(t in UserToken, where: t.context == "session")
+        |> in_window(window)
+        |> Repo.aggregate(:count)
     }
   end
 end

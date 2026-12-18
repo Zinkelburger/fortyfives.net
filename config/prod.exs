@@ -24,8 +24,15 @@ config :website_45s_v3, Website45sV3Web.Endpoint,
 
 config :website_45s_v3, :secure_cookies, true
 
-# Do not print debug messages in production
-config :logger, level: :info
+# Do not print debug messages in production. Times in UTC with the date,
+# as the database stores them, and the ids that say which game, table and
+# player a line is about (`Logger.metadata/1` in the game process, the
+# lobby and the table pages): short ids only, never an email or address.
+config :logger, level: :info, utc_log: true
+
+config :logger, :console,
+  format: "$date $time $metadata[$level] $message\n",
+  metadata: [:request_id, :game, :lobby, :code, :player]
 
 # Runtime production configuration, including reading
 # of environment variables, is done on config/runtime.exs.

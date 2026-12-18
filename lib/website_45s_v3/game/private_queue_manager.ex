@@ -202,6 +202,16 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   """
   def lobby_tag(id) when is_binary(id), do: String.slice(id, 0, 8)
 
+  # The ids a lobby's log line is about, as its metadata (`config/prod.exs`):
+  # this one process serves every lobby, so they go on each line.
+  defp log_ids(id, user_id \\ nil) do
+    [
+      lobby: lobby_tag(id),
+      code: if(TableCode.valid?(id), do: id),
+      player: user_id && QueueHolders.short_id(user_id)
+    ]
+  end
+
   # Server callbacks
   @impl true
   def init(state) do
@@ -228,7 +238,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       true ->
         Logger.info(
           "Private lobby #{lobby_tag(id)}: reopened for another game by " <>
-            QueueHolders.short_id(owner_id)
+            QueueHolders.short_id(owner_id),
+          log_ids(id, owner_id)
         )
 
         {:reply, :ok, put_in(state.queues[id], new_queue(owner_id))}
@@ -344,7 +355,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
       true ->
         Logger.info(
-          "Private lobby #{lobby_tag(id)}: created by #{QueueHolders.short_id(owner_id)}"
+          "Private lobby #{lobby_tag(id)}: created by #{QueueHolders.short_id(owner_id)}",
+          log_ids(id, owner_id)
         )
 
         queue = Map.put(new_queue(owner_id), :owner_seat, seat)
@@ -396,7 +408,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
         Logger.info(
           "Private lobby #{lobby_tag(id)}: #{QueueHolders.short_id(user_id)} joined " <>
-            "(#{length(updated_players)} seated)"
+            "(#{length(updated_players)} seated)",
+          log_ids(id, user_id)
         )
 
         holders = QueueHolders.hold(state.holders, caller, {id, user_id}, opts[:on_drop])
@@ -430,7 +443,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
         for {_name, user_id} <- busy do
           Logger.info(
             "Private lobby #{lobby_tag(id)}: #{QueueHolders.short_id(user_id)} dropped: " <>
-              "seated in another game"
+              "seated in another game",
+            log_ids(id, user_id)
           )
         end
 
@@ -525,7 +539,10 @@ defmodule Website45sV3.Game.PrivateQueueManager do
       end)
 
     for {id, queue} <- expired do
-      Logger.info("Expiring private lobby #{lobby_tag(id)} (#{length(queue.players)} seated)")
+      Logger.info(
+        "Expiring private lobby #{lobby_tag(id)} (#{length(queue.players)} seated)",
+        log_ids(id)
+      )
 
       for {_name, user_id} <- queue.players do
         Phoenix.PubSub.broadcast(Website45sV3.PubSub, "user:#{user_id}", :queue_closed)
@@ -564,7 +581,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
         else
           Logger.info(
             "Private lobby #{lobby_tag(id)}: #{QueueHolders.short_id(user_id)} #{how} " <>
-              "(#{length(updated_players)} seated)"
+              "(#{length(updated_players)} seated)",
+            log_ids(id, user_id)
           )
 
           announce(id)

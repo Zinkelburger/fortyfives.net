@@ -24,6 +24,7 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.Phase
   alias Website45sV3.Game.PrivateQueueManager
+  alias Website45sV3.Game.QueueHolders
   alias Website45sV3.Game.Rules
   alias Website45sV3.Game.TableCodes
   alias Website45sV3.Security.RateLimiter
@@ -65,6 +66,10 @@ defmodule Website45sV3Web.GameLive do
     user_id =
       session["user_id"] ||
         raise "User ID not found in session and no current user assigned."
+
+    # The page's log lines say whose table it is (short ids, as site events
+    # and the game's own lines have them).
+    Logger.metadata(game: game_id, player: QueueHolders.short_id(user_id))
 
     with [{game_pid, _}] <- Registry.lookup(Website45sV3.Registry, game_id),
          {:ok, game_state} <- fetch_view(game_pid, game_id, user_id, socket) do

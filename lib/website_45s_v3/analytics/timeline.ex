@@ -16,15 +16,72 @@ defmodule Website45sV3.Analytics.Timeline do
   top left; `text/4` heads the timeline with each player's screen size.
   """
 
+  alias Website45sV3.Analytics
+  alias Website45sV3.Analytics.Trail
+  alias Website45sV3.Game.GameEvents
+  alias Website45sV3.Game.GameLog
+
   @hesitation_ms 5_000
+
+  @doc """
+  Everything a logged game's timeline is made of, read from the database:
+  its decoded log, the taps at its table on the game's clock, the players'
+  page notes (`Trail.game_notes/3`), and the whole timeline as `text/4`
+  gives it, the way /admin/games/:id shows it.
+
+  Options: `replays:`, the game's tap logs when the caller has them
+  already (`Analytics.list_replays/1`, newest first), and `clock: true`
+  to stamp each line with its UTC time of day as well (see `lines/4`).
+
+  Returns `{:ok, %{document:, started_at:, clicks:, notes:, text:}}`, or
+  `{:error, reason}` when the log was pruned or cannot be read.
+  """
+  def for_game(%GameLog{} = log, opts \\ []) do
+    with {:ok, document} <- GameEvents.decode(log.events) do
+      replays =
+        Keyword.get_lazy(opts, :replays, fn ->
+          Analytics.list_replays(game_name: log.game_name)
+        end)
+
+      started_at = started_at(document)
+      clicks = log.game_name |> Analytics.list_clicks() |> on_game_clock(started_at)
+      notes = Trail.game_notes(log.game_name, document["players"], started_at)
+
+      {:ok,
+       %{
+         document: document,
+         started_at: started_at,
+         clicks: clicks,
+         notes: notes,
+         text:
+           text(document, clicks, notes, Enum.reverse(replays),
+             clock: if(opts[:clock], do: started_at)
+           )
+       }}
+    end
+  end
+
+  @doc "When a decoded game log says the game started, or `nil`."
+  def started_at(%{"started_at" => iso}) when is_binary(iso) do
+    case DateTime.from_iso8601(iso) do
+      {:ok, at, _offset} -> at
+      _ -> nil
+    end
+  end
+
+  def started_at(_document), do: nil
 
   @doc """
   `document` is a decoded game log; `clicks` are `{name, click_map, at_ms}`
   tuples as returned by `on_game_clock/2`; `notes` are `{at_ms, text}`, lines
   from elsewhere to put in their place (`Trail.game_notes/3`: a player's
   page going to the background). Returns a list of strings.
+
+  With `clock: started_at` (a `DateTime`) each line starts with its UTC
+  time of day too, `15:20:36.4  00:04.2  ...`, to set beside server logs
+  and site events.
   """
-  def lines(document, clicks \\ [], notes \\ []) do
+  def lines(document, clicks \\ [], notes \\ [], opts \\ []) do
     players = document["players"] || []
     names = Map.new(players, &{&1["seat"], player_label(&1)})
     bot_seats = for %{"bot" => true, "seat" => seat} <- players, into: MapSet.new(), do: seat
@@ -41,10 +98,16 @@ defmodule Website45sV3.Analytics.Timeline do
     |> Enum.reject(fn {_t, text} -> is_nil(text) end)
     |> Enum.sort_by(&elem(&1, 0))
     |> with_gaps()
-    |> Enum.map(fn {t, gap, text} -> format_time(t) <> "  " <> gap <> text end)
+    |> Enum.map(fn {t, gap, text} ->
+      clock_time(opts[:clock], t) <> format_time(t) <> "  " <> gap <> text
+    end)
   end
 
-  def text(document, clicks \\ [], notes \\ [], screens \\ []) do
+  @doc """
+  The timeline with its header: the game, its seats and, with `screens`,
+  what each player played on. `opts` as for `lines/4`.
+  """
+  def text(document, clicks \\ [], notes \\ [], screens \\ [], opts \\ []) do
     header = [
       "Game #{document["game"]} started #{document["started_at"]}, ended: #{document["ended"]}" <>
         if(document["winner"], do: ", winner: #{document["winner"]}", else: ""),
@@ -54,7 +117,10 @@ defmodule Website45sV3.Analytics.Timeline do
         end)
     ]
 
-    Enum.join(header ++ screen_lines(screens) ++ ["" | lines(document, clicks, notes)], "\n")
+    Enum.join(
+      header ++ screen_lines(screens) ++ ["" | lines(document, clicks, notes, opts)],
+      "\n"
+    )
   end
 
   # `screens` are the tap logs of the game (`Analytics.list_replays/1`):
@@ -243,4 +309,13 @@ defmodule Website45sV3.Analytics.Timeline do
   end
 
   defp format_time(_), do: "??:??.?"
+
+  defp clock_time(%DateTime{} = started_at, ms) when is_integer(ms) do
+    at = DateTime.add(started_at, ms, :millisecond)
+    tenths = div(elem(at.microsecond, 0), 100_000)
+    Calendar.strftime(at, "%H:%M:%S") <> ".#{tenths}  "
+  end
+
+  defp clock_time(%DateTime{}, _ms), do: "??:??:??.?  "
+  defp clock_time(_no_clock, _ms), do: ""
 end

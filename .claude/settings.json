@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(scripts/ff:*)",
+      "Bash(./scripts/ff:*)",
+      "Read",
+      "Grep",
+      "Glob"
+    ],
+    "ask": [
+      "Bash(ssh twic-vps:*)",
+      "Bash(scp:*)"
+    ]
+  }
+}

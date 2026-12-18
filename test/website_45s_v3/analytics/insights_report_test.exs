@@ -6,6 +6,7 @@ defmodule Website45sV3.Analytics.InsightsReportTest do
   alias Website45sV3.Analytics.Insights
   alias Website45sV3.Analytics.Replay
   alias Website45sV3.Analytics.ReplayClick
+  alias Website45sV3.Analytics.SiteEvent
 
   defp replay!(device, inserted_at \\ nil) do
     replay = Repo.insert!(%Replay{game_name: "GAME", player_id: "p", device: device})
@@ -40,6 +41,33 @@ defmodule Website45sV3.Analytics.InsightsReportTest do
 
     assert [%{what: "div.table", phase: "Playing", taps: 2, players: 2, mobile: 1, desktop: 1}] =
              rows
+  end
+
+  test "until: leaves out what was recorded at or after it" do
+    phone = replay!("mobile", ~N[2026-12-10 12:00:00])
+    later = replay!("mobile", ~N[2026-12-12 12:00:00])
+    click!(phone, %{"el" => "div.table", "dead" => true, "phase" => "Playing"})
+    click!(later, %{"el" => "div.table", "dead" => true, "phase" => "Playing"})
+
+    Repo.insert!(%SiteEvent{
+      visitor_id: "v1",
+      name: "page_view",
+      path: "/",
+      inserted_at: ~N[2026-12-10 12:00:00]
+    })
+
+    Repo.insert!(%SiteEvent{
+      visitor_id: "v2",
+      name: "page_view",
+      path: "/",
+      inserted_at: ~N[2026-12-12 12:00:00]
+    })
+
+    report = Insights.report(days: 2, until: ~U[2026-12-11 00:00:00Z])
+    assert %{taps: 1, dead: 1, players: 1} = report.dead_taps
+    assert report.tracking_since == ~N[2026-12-10 12:00:00]
+    assert Insights.report(days: 2, until: ~N[2026-12-13 00:00:00]).dead_taps.taps == 1
+    assert Insights.report(days: 4, until: ~N[2026-12-13 00:00:00]).dead_taps.taps == 2
   end
 
   test "no recordings is no taps" do

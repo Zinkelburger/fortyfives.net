@@ -1,0 +1,653 @@
+"""Pure analysis over rows: traffic, games and the anomaly detectors.
+
+Inputs are plain dicts as SQL returns them (site_events with `data` as JSON
+text, game_logs with `events_hex`), journal key lines from
+`journal.app_summary`, and nginx requests from `nginx.requests_from`. Every
+function here is deterministic and runs the same on the host and locally.
+
+Gotchas built in (from past prod checks):
+* people are tracked visitor ids only: `visitor_id LIKE 'a-%'` is one page
+  view of an untracked (EU/no-header) visitor, never a person;
+* page_leave/page_exit/page_hidden/client_error are sent with nobody at
+  the page and are not a visit;
+* every game logs an `empty` pause at t of a few ms: skipped (t < 5000);
+* `game_logs.inserted_at` is when the game ENDED; it started
+  `duration_ms` before.
+"""
+import json
+from datetime import timedelta
+
+from ff_lib import events as ev
+from ff_lib import timeutil
+
+UNATTENDED = ("page_leave", "page_exit", "page_hidden", "client_error")
+UNTRACKED_PREFIX = "a-"
+TROUBLE = ("client_error", "refused", "signup_error", "seat_held", "no_connect")
+SELF_REFERRERS = ("fortyfives.net", "www.fortyfives.net")
+
+
+def tracked(visitor_id):
+    return bool(visitor_id) and not str(visitor_id).startswith(UNTRACKED_PREFIX)
+
+
+def data_of(row):
+    d = row.get("data")
+    if isinstance(d, dict):
+        return d
+    if not d:
+        return {}
+    try:
+        v = json.loads(d)
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
+def ts_of(row, key="inserted_at"):
+    v = row.get(key)
+    if not v:
+        return None
+    try:
+        return timeutil.parse_iso(v)
+    except ValueError:
+        return None
+
+
+def short(i, n=8):
+    return (i or "")[:n]
+
+
+def _inc(d, k, by=1):
+    d[k] = d.get(k, 0) + by
+
+
+def _top(d, n=15):
+    return [{"key": k, "count": v} for k, v in sorted(d.items(), key=lambda kv: (-kv[1], str(kv[0])))[:n]]
+
+
+# --------------------------------------------------------------------------
+# games
+
+def load_games(rows):
+    """Game dicts from game_logs rows (with `events_hex`)."""
+    out = []
+    for r in rows:
+        doc = ev.decode(r.get("events_hex"))
+        end = ts_of(r)
+        dur = r.get("duration_ms")
+        start = ev.started_at(doc, r.get("inserted_at"), dur) if (doc or dur is not None) else None
+        if start is None and end is not None and dur is not None:
+            start = end - timedelta(milliseconds=int(dur))
+        win = ev.win_ms(doc) if doc else None
+        players = ev.players(doc)
+        out.append({
+            "id": r.get("id"), "name": r.get("game_name"), "ended": r.get("ended"),
+            "duration_ms": dur, "hands": r.get("hands"), "human_count": r.get("human_count"),
+            "queue": r.get("queue"), "lobby": r.get("lobby"), "winner": r.get("winner"),
+            "score": [r.get("team1_score"), r.get("team2_score")],
+            "start": start, "end": end, "doc": doc, "players": players,
+            "human_ids": [p.get("id") for p in players if not p.get("bot")],
+            "win_at": start + timedelta(milliseconds=win) if (start and win is not None) else None,
+            "rematch_lobby": (doc or {}).get("rematch_lobby"),
+        })
+    return out
+
+
+def peaks(games):
+    """(most games at once, most humans seated at once). A game ending as
+    another starts is not counted with it."""
+    points = []
+    for g in games:
+        if g["start"] is None or g["end"] is None:
+            continue
+        h = g["human_count"] or 0
+        points.append((g["start"], 1, 1, h))
+        points.append((g["end"], 0, -1, -h))
+    points.sort(key=lambda p: (p[0], p[1]))
+    n = s = pn = ps = 0
+    for _, _, dg, dh in points:
+        n += dg
+        s += dh
+        pn = max(pn, n)
+        ps = max(ps, s)
+    return pn, ps
+
+
+def games_summary(games, window):
+    inw = [g for g in games if g["end"] and window.contains(g["end"])]
+    ended, queue, humans, per_day = {}, {}, {}, {}
+    no_shows = []
+    human_seats = 0
+    for g in inw:
+        _inc(ended, g["ended"] or "?")
+        _inc(queue, g["queue"] or "unknown")
+        h = g["human_count"] or 0
+        _inc(humans, "0h" if h == 0 else "1h" if h == 1 else "2h" if h == 2 else "3+h")
+        _inc(per_day, g["end"].strftime("%Y-%m-%d"))
+        if g["doc"]:
+            for s in ev.seat_stats(g["doc"]):
+                human_seats += 1
+                if not s["connected"]:
+                    no_shows.append({"game": g["name"], "seat": s["seat"], "name": s["name"]})
+    pn, ps = peaks(inw)
+    return {
+        "total": len(inw), "ended": ended, "queue": queue, "humans": humans,
+        "per_day": dict(sorted(per_day.items())),
+        "per_day_avg": round(len(inw) / max(window.days, 1e-9), 1),
+        "peak_games": pn, "peak_seated": ps,
+        "human_seats": human_seats, "no_show_seats": no_shows,
+        "crashes": [g["name"] for g in inw if g["ended"] == "crash"],
+    }
+
+
+def solo_rematch(games, window, within_s=60):
+    """Solo public finished games in the window, and how many of them were
+    followed by the same player in another game within `within_s`."""
+    by_player = {}
+    for g in games:
+        for pid in g["human_ids"]:
+            if pid:
+                by_player.setdefault(pid, []).append(g)
+    solo = [g for g in games if g["end"] and window.contains(g["end"]) and g["queue"] == "public"
+            and g["ended"] == "finished" and (g["human_count"] or 0) == 1 and len(g["human_ids"]) == 1]
+    again = 0
+    for g in solo:
+        pid = g["human_ids"][0]
+        for other in by_player.get(pid, ()):
+            if other is g or other["start"] is None:
+                continue
+            gap = (other["start"] - g["end"]).total_seconds()
+            if -5 <= gap <= within_s:
+                again += 1
+                break
+    return {"solo_finished": len(solo), "again_within_%ds" % within_s: again,
+            "pct": round(100.0 * again / len(solo), 1) if solo else None}
+
+
+# --------------------------------------------------------------------------
+# traffic
+
+def traffic(site_events, first_seen, users, window, dead_clicks=None, clicks_total=None):
+    people = {}
+    untracked_views = 0
+    names = {}
+    referrers = {}
+    paths = {}
+    devices = {}
+    per_day = {}
+    taps = dead_taps = 0
+    for r in site_events:
+        name = r.get("name")
+        _inc(names, name)
+        vid = r.get("visitor_id")
+        if name == "page_view" and not tracked(vid):
+            untracked_views += 1
+        if name == "tap":
+            taps += 1
+            if data_of(r).get("dead"):
+                dead_taps += 1
+        if not tracked(vid) or name in UNATTENDED:
+            continue
+        t = ts_of(r)
+        people.setdefault(vid, r.get("device"))
+        if t:
+            per_day.setdefault(t.strftime("%Y-%m-%d"), set()).add(vid)
+        if name == "page_view":
+            _inc(paths, r.get("path") or "?")
+    first_ref = {}
+    for r in site_events:
+        vid = r.get("visitor_id")
+        ref = r.get("referrer")
+        if tracked(vid) and vid not in first_ref and ref and ref not in SELF_REFERRERS:
+            first_ref[vid] = ref
+    for vid, ref in first_ref.items():
+        if vid in people:
+            referrers.setdefault(ref, set()).add(vid)
+    for vid, dev in people.items():
+        _inc(devices, dev or "?")
+    new = [v for v in people if first_seen.get(v) and ts_of({"x": first_seen[v]}, "x") >= window.start]
+    signups = [u for u in users if ts_of(u) and window.contains(ts_of(u))]
+    confirmed = [u for u in users if not u.get("google") and ts_of(u, "confirmed_at")
+                 and window.contains(ts_of(u, "confirmed_at"))]
+    full_days = {d: len(v) for d, v in per_day.items()}
+    out = {
+        "tracked_visitors": len(people),
+        "new": len(new), "returning": len(people) - len(new),
+        "untracked_page_views": untracked_views,
+        "devices": devices,
+        "per_day": dict(sorted(full_days.items())),
+        "per_day_avg": round(len(people) / max(window.days, 1.0), 1) if window.days >= 1 else len(people),
+        "referrers": _top({k: len(v) for k, v in referrers.items()}, 12),
+        "paths": _top(paths, 12),
+        "events": dict(sorted(names.items(), key=lambda kv: -kv[1])),
+        "lobby_taps": {"total": taps, "dead": dead_taps},
+        "signups": {
+            "total": len(signups), "google": sum(1 for u in signups if u.get("google")),
+            "email": sum(1 for u in signups if not u.get("google")),
+            "email_confirmed_in_window": len(confirmed),
+            "list": [{"at": u.get("inserted_at"), "username": u.get("username"), "email": u.get("email"),
+                      "google": bool(u.get("google")), "confirmed_at": u.get("confirmed_at")} for u in signups],
+        },
+    }
+    if clicks_total is not None:
+        dead = dead_clicks or []
+        out["game_taps"] = {
+            "total": clicks_total, "dead": len(dead),
+            "dead_pct": round(100.0 * len(dead) / clicks_total, 3) if clicks_total else None,
+            "dead_list": [{"at": timeutil.iso(timeutil.from_epoch_ms(c["at_ms"])), "game": c.get("game_name"),
+                           "who": c.get("display_name"), "device": c.get("device"),
+                           "el": data_of(c).get("el"), "phase": data_of(c).get("phase")}
+                          for c in dead[:30]],
+        }
+    return out
+
+
+# --------------------------------------------------------------------------
+# detectors
+
+def _nginx_near(reqs_by_game, game, when, before_s=6, after_s=3):
+    out = []
+    for r in reqs_by_game.get(game, ()):
+        t = timeutil.parse_iso(r["ts"])
+        if -before_s <= (t - when).total_seconds() <= after_s:
+            out.append(r)
+    return out
+
+
+def index_game_requests(reqs):
+    by = {}
+    for r in reqs:
+        p = r.get("path") or ""
+        if p.startswith("/game/"):
+            g = p[6:18]
+            by.setdefault(g, []).append(r)
+    return by
+
+
+def cannot_join_refusals(key_lines, games_by_name, reqs, site_events=()):
+    """Each "cannot join game" line, classed:
+    read_aloud      Google's Read Aloud fetcher asked for the page (harmless)
+    meta_checker    Meta's link checker / network asked for it (harmless)
+    mid_hand_lockout  the game was still running, this id was not a player
+                    in it, and a tracked visitor who had been seated in it
+                    shows up with this id: someone who lost their player id
+                    (the ff_seat fix should make this 0)
+    running_not_player  the game was running and the id is nobody's seat
+                    and no visitor's known id: a cookieless fetch (a
+                    browser prefetch) or someone else's link
+    closed_game     the game had ended (within a day)
+    old_link        the game ended over a day before, or is not in the log
+    """
+    by_game = index_game_requests(reqs)
+    # player id -> the other ids its tracked visitor used
+    ids_of_visitor = {}
+    visitor_of = {}
+    for r in site_events:
+        vid, pid = r.get("visitor_id"), r.get("player_id")
+        if tracked(vid) and pid:
+            ids_of_visitor.setdefault(vid, set()).add(pid)
+            visitor_of.setdefault(pid, vid)
+    items, counts = [], {}
+    for k in key_lines:
+        if k["kind"] != "cannot_join":
+            continue
+        when = timeutil.parse_iso(k["ts"])
+        gname = (k["fields"] or {}).get("game")
+        user = (k["fields"] or {}).get("user")
+        near = _nginx_near(by_game, gname, when)
+        classes = sorted(set(r["cls"] for r in near))
+        g = games_by_name.get(gname)
+        if "google_read_aloud" in classes:
+            cls = "read_aloud"
+        elif "meta_as32934" in classes:
+            cls = "meta_checker"
+        elif g is None or g.get("end") is None:
+            cls = "old_link"
+        elif g["end"] > when and (g.get("start") is None or g["start"] <= when):
+            if user in g.get("human_ids", ()):
+                cls = "closed_game"
+            else:
+                others = ids_of_visitor.get(visitor_of.get(user), set())
+                cls = "mid_hand_lockout" if others & set(g.get("human_ids", ())) else "running_not_player"
+        elif (when - g["end"]).total_seconds() <= 86400:
+            cls = "closed_game"
+        else:
+            cls = "old_link"
+        _inc(counts, cls)
+        items.append({"ts": k["ts"], "game": gname, "user": short(user), "class": cls,
+                      "game_ended": timeutil.iso(g["end"]) if g and g.get("end") else None,
+                      "game_how": g.get("ended") if g else None,
+                      "nginx": [{"ts": r["ts"], "cls": r["cls"], "ip": r["ip"], "status": r["status"],
+                                 "ua": r["ua"][:90]} for r in near[:4]]})
+    return {"count": len(items), "by_class": counts, "items": items}
+
+
+def _player_games(games):
+    idx = {}
+    for g in games:
+        for pid in g["human_ids"]:
+            if pid:
+                idx.setdefault(pid, []).append(g)
+    return idx
+
+
+def session_id_changes(site_events, games):
+    """Tracked visitors whose player id changed (the ff_seat signal). A
+    change is MID-HAND when the old id was seated in a game that was still
+    running then, with no win before it."""
+    by_v = {}
+    for r in site_events:
+        vid = r.get("visitor_id")
+        if tracked(vid) and r.get("player_id"):
+            by_v.setdefault(vid, []).append(r)
+    pg = _player_games(games)
+    out = []
+    for vid, rows in by_v.items():
+        rows.sort(key=lambda r: (r.get("inserted_at") or "", r.get("id") or 0))
+        ids = []
+        for r in rows:
+            if r["player_id"] not in ids:
+                ids.append(r["player_id"])
+        if len(ids) < 2:
+            continue
+        prev = None
+        for r in rows:
+            pid = r["player_id"]
+            if prev is not None and pid != prev["player_id"]:
+                when = ts_of(r)
+                mid = None
+                for g in pg.get(prev["player_id"], ()):
+                    if g["start"] and g["end"] and g["start"] <= when <= g["end"] and \
+                            (g["win_at"] is None or g["win_at"] > when):
+                        mid = g
+                        break
+                out.append({
+                    "visitor": short(vid), "ts": r.get("inserted_at"), "old": short(prev["player_id"]),
+                    "new": short(pid), "device": r.get("device"), "browser": r.get("browser"),
+                    "os": r.get("os"), "event": r.get("name"), "path": r.get("path"),
+                    "mid_hand": bool(mid), "game": mid["name"] if mid else None,
+                    "game_how": mid["ended"] if mid else None,
+                })
+            prev = r
+    out.sort(key=lambda c: c["ts"] or "")
+    return {"visitors": len(set(c["visitor"] for c in out)), "changes": len(out),
+            "mid_hand": sum(1 for c in out if c["mid_hand"]), "items": out}
+
+
+def bot_heavy_seats(games, window):
+    """Human seats in games that ended in the window that made no move of
+    their own, or where a bot made half or more of their moves."""
+    out = []
+    for g in games:
+        if not (g["end"] and window.contains(g["end"]) and g["doc"]):
+            continue
+        for s in ev.seat_stats(g["doc"]):
+            total = s["own_moves"] + s["bot_moves"]
+            if s["own_moves"] == 0 or (total and s["bot_moves"] >= s["own_moves"] and s["bot_moves"] > 0):
+                out.append({"game": g["name"], "ended": g["ended"], "queue": g["queue"], "lobby": g["lobby"],
+                            "humans": g["human_count"], "seat": s["seat"], "name": s["name"],
+                            "player": short(s["id"]), "own": s["own_moves"], "bot": s["bot_moves"],
+                            "connected": s["connected"], "leaves": s["leaves"], "idles": s["idles"],
+                            "zero_moves": s["own_moves"] == 0,
+                            "end": timeutil.iso(g["end"])})
+    return {"count": len(out), "zero_move": sum(1 for s in out if s["zero_moves"]), "items": out}
+
+
+def _how_abandoned(g):
+    evs = ev.filtered(ev.events_of(g["doc"])) if g["doc"] else []
+    abandons = [e for e in evs if e.get("e") == "abandon"]
+    last_pause = None
+    for e in evs:
+        if e.get("e") == "pause":
+            last_pause = e
+        elif e.get("e") == "unpause":
+            last_pause = None
+    end = next((e for e in reversed(evs) if e.get("e") == "end"), None)
+    if last_pause is not None and last_pause.get("empty"):
+        return "empty wait ran out (%s)" % ev.fmt_clock((end or {}).get("t", 0) - last_pause.get("t", 0))
+    if last_pause is not None and last_pause.get("away"):
+        return "away pause ran out"
+    if abandons:
+        return "abandon by seat %s in %s" % (",".join(str(a.get("p")) for a in abandons),
+                                             abandons[-1].get("phase"))
+    return "ended (%s)" % ((end or {}).get("r") or "?")
+
+
+def abandoned_games(games, window, site_events, later_games):
+    """Abandoned games that ended in the window: how, who, on what, and
+    whether the player came back afterwards."""
+    dev_by_player = {}
+    seen_after = {}
+    visitor_of = {}
+    visitor_seen = {}
+    for r in site_events:
+        pid = r.get("player_id")
+        vid = r.get("visitor_id")
+        t = ts_of(r)
+        if tracked(vid) and t and r.get("name") not in UNATTENDED:
+            visitor_seen.setdefault(vid, []).append((t, pid))
+        if pid:
+            if tracked(vid):
+                visitor_of.setdefault(pid, vid)
+            if r.get("device"):
+                dev_by_player.setdefault(pid, r.get("device"))
+            if t and (pid not in seen_after or t > seen_after[pid]):
+                seen_after[pid] = t
+    pg = _player_games(later_games)
+    out = []
+    for g in games:
+        if not (g["end"] and window.contains(g["end"]) and g["ended"] == "abandoned"):
+            continue
+        humans = [p for p in g["players"] if not p.get("bot")]
+        returned = []
+        for p in humans:
+            pid = p.get("id")
+            again = [o for o in pg.get(pid, ()) if o is not g and o["start"] and o["start"] >= g["end"]]
+            if again:
+                returned.append("%s: next game %s" % (p.get("name"), again[0]["name"]))
+            elif pid in seen_after and seen_after[pid] > g["end"]:
+                returned.append("%s: back on the site" % p.get("name"))
+            else:
+                later = [(t, other) for t, other in visitor_seen.get(visitor_of.get(pid), ()) if t > g["end"]]
+                if later:
+                    new_id = any(other and other != pid for _, other in later)
+                    returned.append("%s: back on the site at %s%s" % (
+                        p.get("name"), timeutil.iso(later[0][0])[11:16], " with a NEW player id" if new_id else ""))
+        out.append({"game": g["name"], "queue": g["queue"], "lobby": g["lobby"], "humans": g["human_count"],
+                    "names": [p.get("name") for p in humans],
+                    "devices": sorted(set(dev_by_player.get(p.get("id")) or "?" for p in humans)),
+                    "duration": ev.fmt_clock(g["duration_ms"] or 0), "hands": g["hands"],
+                    "how": _how_abandoned(g), "returned": returned, "end": timeutil.iso(g["end"])})
+    return {"count": len(out), "returned": sum(1 for a in out if a["returned"]), "items": out}
+
+
+def friend_tables(games, window, site_events):
+    """Friend tables in the window: lobbies, games, waits, Next game taps,
+    and meet-ups that went nowhere."""
+    priv = [g for g in games if g["end"] and window.contains(g["end"]) and g["queue"] == "private"]
+    lobbies = {}
+    for g in priv:
+        lob = lobbies.setdefault(g["lobby"] or "?", {"games": 0, "finished": 0, "max_humans": 0,
+                                                      "names": set(), "visitors": set(), "joins": 0,
+                                                      "untracked": set()})
+        lob["games"] += 1
+        lob["finished"] += 1 if g["ended"] == "finished" else 0
+        lob["max_humans"] = max(lob["max_humans"], g["human_count"] or 0)
+        for p in g["players"]:
+            if not p.get("bot"):
+                lob["names"].add(p.get("name"))
+    created = 0
+    next_game = {"private": 0, "public": 0}
+    start_now = 0
+    for r in site_events:
+        name = r.get("name")
+        d = data_of(r)
+        if name == "private_created":
+            created += 1
+        if name == "next_game":
+            _inc(next_game, d.get("queue") or "private")
+        if name == "start_now":
+            start_now += 1
+        lob_tag = d.get("lobby")
+        if lob_tag:
+            lob = lobbies.setdefault(lob_tag, {"games": 0, "finished": 0, "max_humans": 0, "names": set(),
+                                               "visitors": set(), "joins": 0, "untracked": set()})
+            if tracked(r.get("visitor_id")):
+                lob["visitors"].add(short(r.get("visitor_id")))
+            elif name == "queue_join":
+                # One id per page connection: a join is one page.
+                lob.setdefault("untracked", set()).add(r.get("visitor_id"))
+            if name == "queue_join":
+                lob["joins"] += 1
+    waits = {"empty": 0, "back": 0, "ran_out": 0, "resume": 0}
+    for g in priv:
+        for p in ev.pauses(g["doc"]) if g["doc"] else []:
+            if p["kind"] in ("empty", "away"):
+                waits["empty"] += 1
+                if p["end"] == "back":
+                    waits["back"] += 1
+                elif p["end"] == "resume":
+                    waits["resume"] += 1
+                else:
+                    waits["ran_out"] += 1
+    failed, short_meet = [], []
+    for tag, lob in lobbies.items():
+        if lob["games"] == 0 and len(lob["visitors"]) + len(lob.get("untracked", ())) >= 2:
+            failed.append({"lobby": tag, "visitors": sorted(lob["visitors"]),
+                           "untracked_pages": len(lob.get("untracked", ())), "joins": lob["joins"]})
+    for g in priv:
+        if (g["human_count"] or 0) >= 2 and ((g["duration_ms"] or 0) < 180000 or g["ended"] != "finished"):
+            short_meet.append({"game": g["name"], "lobby": g["lobby"], "humans": g["human_count"],
+                               "ended": g["ended"], "duration": ev.fmt_clock(g["duration_ms"] or 0)})
+    return {
+        "lobbies_created": created,
+        "lobbies": {k: {"games": v["games"], "finished": v["finished"], "max_humans": v["max_humans"],
+                        "names": sorted(n for n in v["names"] if n), "visitors": len(v["visitors"]),
+                        "untracked_joins": len(v.get("untracked", ())), "joins": v["joins"]}
+                    for k, v in sorted(lobbies.items(), key=lambda kv: -kv[1]["games"])},
+        "games": len(priv), "multi_human_games": sum(1 for g in priv if (g["human_count"] or 0) >= 2),
+        "three_plus_human_games": [g["name"] for g in priv if (g["human_count"] or 0) >= 3],
+        "waits": waits, "next_game": next_game, "start_now": start_now,
+        "failed_meetups": failed, "short_or_failed_games": short_meet,
+    }
+
+
+def pause_outcomes(games, window, kind):
+    """Pauses of `kind` (empty/away) after start-up in games ending in the
+    window: how many came back, were resumed, or ran out."""
+    out = {"pauses": 0, "back": 0, "resume": 0, "ran_out": 0, "games": []}
+    for g in games:
+        if not (g["end"] and window.contains(g["end"]) and g["doc"]):
+            continue
+        hit = False
+        for p in ev.pauses(g["doc"]):
+            if p["kind"] != kind:
+                continue
+            hit = True
+            out["pauses"] += 1
+            if p["end"] == "back":
+                out["back"] += 1
+            elif p["end"] == "resume":
+                out["resume"] += 1
+            else:
+                out["ran_out"] += 1
+        if hit:
+            out["games"].append(g["name"])
+    out["games"] = out["games"][:20]
+    return out
+
+
+def trouble_events(site_events, key_lines):
+    by_name = {}
+    items = []
+    for r in site_events:
+        if r.get("name") in TROUBLE:
+            _inc(by_name, r["name"])
+            items.append({"ts": r.get("inserted_at"), "name": r["name"], "visitor": short(r.get("visitor_id")),
+                          "path": r.get("path"), "game": r.get("game_name"), "device": r.get("device"),
+                          "data": data_of(r)})
+    no_shows = [k for k in key_lines if k["kind"] == "no_show"]
+    if no_shows:
+        by_name["no_show (log)"] = len(no_shows)
+        for k in no_shows:
+            items.append({"ts": k["ts"], "name": "no_show", "game": k["fields"].get("game"),
+                          "data": {"seats": k["fields"].get("seats")}})
+    items.sort(key=lambda i: i["ts"] or "")
+    return {"by_name": by_name, "items": items[-60:]}
+
+
+# --------------------------------------------------------------------------
+# watches
+
+def watch_values(report):
+    """Live values for the baselines in docs/ops/watches.json."""
+    g = report.get("games") or {}
+    t = report.get("traffic") or {}
+    n = report.get("nginx") or {}
+    a = report.get("anomalies") or {}
+    fivexx = sum(int(c) for s, c in (n.get("status") or {}).items() if str(s).startswith("5"))
+    gt = t.get("game_taps") or {}
+    tr = (a.get("trouble_events") or {}).get("by_name") or {}
+    return {
+        "games_per_day": g.get("per_day_avg"),
+        "tracked_visitors_per_day": t.get("per_day_avg"),
+        "max_concurrent_games": g.get("peak_games"),
+        "solo_rematch_within_60s_pct": (report.get("rematch") or {}).get("pct"),
+        "newcomer_first_hand_quit_pct": None,
+        "dead_tap_rate_pct": gt.get("dead_pct"),
+        "crashes": len(g.get("crashes") or []),
+        "no_shows": len(g.get("no_show_seats") or []),
+        "http_5xx": fivexx,
+        "client_errors": tr.get("client_error", 0),
+    }
+
+
+def judge(value, baseline):
+    """"ok", "HIGH", "LOW", or "n/a" for a value against a baseline entry."""
+    if value is None or not isinstance(baseline, dict):
+        return "n/a"
+    lo, hi, exact = baseline.get("min"), baseline.get("max"), baseline.get("value")
+    if lo is not None and value < lo:
+        return "LOW"
+    if hi is not None and value > hi:
+        return "HIGH"
+    if exact is not None and lo is None and hi is None:
+        if exact == 0:
+            return "ok" if value == 0 else "HIGH"
+        return "ok" if value <= exact else "HIGH"
+    return "ok"
+
+
+def watch_detectors(report):
+    """A live figure for each known watch id."""
+    a = report.get("anomalies") or {}
+    t = report.get("traffic") or {}
+    ft = a.get("friend_table_summary") or {}
+    keys = (report.get("app") or {}).get("key_counts") or {}
+    ev_counts = t.get("events") or {}
+    sc = a.get("session_id_changes") or {}
+    pa = report.get("pauses") or {}
+    tr = (a.get("trouble_events") or {}).get("by_name") or {}
+    rm = report.get("rematch") or {}
+    return {
+        "ff-seat-lockout": "%s mid-hand id change(s) (%s changes, %s visitors); cannot-join: %s" % (
+            sc.get("mid_hand"), sc.get("changes"), sc.get("visitors"),
+            (a.get("cannot_join_refusals") or {}).get("by_class")),
+        "public-play-again": "next_game public %s; solo rematch within 60 s %s%% of %s" % (
+            (ft.get("next_game") or {}).get("public", 0), rm.get("pct"), rm.get("solo_finished")),
+        "friend-leaves-pause": "away pauses %s: back %s, resume %s, ran out %s" % (
+            (pa.get("away") or {}).get("pauses"), (pa.get("away") or {}).get("back"),
+            (pa.get("away") or {}).get("resume"), (pa.get("away") or {}).get("ran_out")),
+        "empty-hand-wait": "empty pauses %s: back %s, ran out %s; reopened finished %s; cannot join %s" % (
+            (pa.get("empty") or {}).get("pauses"), (pa.get("empty") or {}).get("back"),
+            (pa.get("empty") or {}).get("ran_out"), keys.get("reopened_finished", 0),
+            keys.get("cannot_join", 0)),
+        "next-game-3-4-humans": "3+ human friend games: %s; next_game private %s, start_now %s" % (
+            len(ft.get("three_plus_human_games") or []), (ft.get("next_game") or {}).get("private", 0),
+            ft.get("start_now", 0)),
+        "facebook-link-checker": "no-seat lines %s; seat_held events %s" % (
+            keys.get("no_seat", 0), ev_counts.get("seat_held", 0)),
+        "signup-errors": "signup_error %s; sign-ups %s (email confirmed %s); email send failures %s" % (
+            tr.get("signup_error", 0), (t.get("signups") or {}).get("total"),
+            (t.get("signups") or {}).get("email_confirmed_in_window"), keys.get("email_failed", 0)),
+    }

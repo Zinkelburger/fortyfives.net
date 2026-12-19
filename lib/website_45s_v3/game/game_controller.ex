@@ -200,6 +200,14 @@ defmodule Website45sV3.Game.GameController do
   def get_game_state(pid), do: GenServer.call(pid, :get_game_state)
 
   @doc """
+  Whether `player_id` has been at this game and nobody has its page open
+  now: a game its people walked away from, which waits for them a while
+  and then ends by itself. Read from the full state.
+  """
+  def left_behind?(state, player_id),
+    do: MapSet.member?(state.seen_players, player_id) and not anyone_here?(state)
+
+  @doc """
   The redacted view of the game for one seat. Returns `{:error, :not_seated}`
   if the player is not (or no longer) in the game.
   """

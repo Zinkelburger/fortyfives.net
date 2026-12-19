@@ -2603,6 +2603,155 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert ActiveGames.find_game(busy) == game_name
     end
 
+    # The player has been at their game, and its page is gone.
+    defp walk_away(conn, user, game_name, pid) do
+      {:ok, game, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> user in GameController.get_game_state(pid).active_players end)
+      drop_connection(game)
+      wait_until(fn -> GameController.left_behind?(GameController.get_game_state(pid), user) end)
+    end
+
+    # 2026-12-19, table CHWC: 17 minutes after the host closed a game
+    # against bots, its card kept them out of their own table.
+    test "a friend's link takes a player out of a game they walked away from", %{conn: conn} do
+      host = unique("qlt_user_")
+      {game_name, game_pid} = start_active_game(host)
+      walk_away(conn, host, game_name, game_pid)
+      ref = Process.monitor(game_pid)
+      code = code_lobby(unique("qlt_user_"))
+
+      {:ok, view, _html} = conn |> anon_conn(host) |> live("/play/#{code}")
+
+      assert_receive {:DOWN, ^ref, :process, ^game_pid, :normal}, 500
+      assert has_element?(view, ".seat-mine")
+      refute render(view) =~ "You have a game in progress"
+      assert [{_name, ^host}] = PrivateQueueManager.queue_players(code)
+      assert ActiveGames.find_game(host) == nil
+      assert PrivateQueueManager.table_of(host) == code
+      assert [%{data: %{"from" => "table_link"}}] = site_events(host, "abandon")
+    end
+
+    test "a game with its page still open is not left for a friend's link", %{conn: conn} do
+      busy = unique("qlt_user_")
+      {game_name, game_pid} = start_active_game(busy)
+      {:ok, _game, _html} = conn |> anon_conn(busy) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> busy in GameController.get_game_state(game_pid).active_players end)
+      code = code_lobby(unique("qlt_user_"))
+
+      {:ok, view, html} = conn |> anon_conn(busy) |> live("/play/#{code}")
+
+      assert html =~ "You have a game in progress"
+      refute has_element?(view, ".seat-mine")
+      assert ActiveGames.find_game(busy) == game_name
+    end
+
+    test "a page nobody is looking at leaves no game: it does once it is shown", %{conn: conn} do
+      host = unique("qlt_user_")
+      {game_name, game_pid} = start_active_game(host)
+      walk_away(conn, host, game_name, game_pid)
+      code = code_lobby(unique("qlt_user_"))
+
+      hidden =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> Plug.Conn.put_session(:user_id, host)
+
+      {:ok, view, _html} = live(hidden, "/play/#{code}")
+
+      assert ActiveGames.find_game(host) == game_name
+      assert PrivateQueueManager.queue_players(code) == []
+
+      render_hook(view, "on_screen", %{})
+
+      assert has_element?(view, ".seat-mine")
+      assert ActiveGames.find_game(host) == nil
+    end
+
+    test "a held page shown after its player went back to the game leaves it alone",
+         %{conn: conn} do
+      host = unique("qlt_user_")
+      {game_name, game_pid} = start_active_game(host)
+      walk_away(conn, host, game_name, game_pid)
+      code = code_lobby(unique("qlt_user_"))
+
+      hidden =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> Plug.Conn.put_session(:user_id, host)
+
+      {:ok, view, _html} = live(hidden, "/play/#{code}")
+      {:ok, _game, _html} = conn |> anon_conn(host) |> live(~p"/game/#{game_name}")
+      wait_until(fn -> host in GameController.get_game_state(game_pid).active_players end)
+
+      html = render_hook(view, "on_screen", %{})
+
+      assert html =~ "You have a game in progress"
+      refute html =~ "Rejoin or abandon your current game first"
+      refute has_element?(view, ".seat-mine")
+      assert ActiveGames.find_game(host) == game_name
+    end
+
+    test "a public game with another person in it goes on with a bot in the seat",
+         %{conn: conn} do
+      mover = unique("qlt_user_")
+      other = unique("qlt_user_")
+      n = System.unique_integer([:positive])
+      game_name = "qlt_game_#{n}"
+      players = [{"Me", mover}, {"Ann", "bot_#{n}_a"}, {"Other", other}, {"Cat", "bot_#{n}_c"}]
+      {:ok, pid} = GameSupervisor.start_game(game_name, players)
+      on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+      walk_away(conn, mover, game_name, pid)
+      code = code_lobby(unique("qlt_user_"))
+
+      {:ok, view, _html} = conn |> anon_conn(mover) |> live("/play/#{code}")
+
+      assert has_element?(view, ".seat-mine")
+      assert Process.alive?(pid)
+      state = GameController.get_game_state(pid)
+      assert MapSet.member?(state.abandoned_players, mover)
+      refute MapSet.member?(state.abandoned_players, other)
+      assert ActiveGames.find_game(other) == game_name
+    end
+
+    # 2026-12-19, table CHWC: the host played bots while a friend was on
+    # the way, came back to the table's link, abandoned from its card and
+    # was left unseated beside the friend. They made another table.
+    test "Abandon on a friend's lobby page sits the player down at it", %{conn: conn} do
+      host = unique("qlt_user_")
+      friend = unique("qlt_user_")
+      {_game_name, game_pid} = start_active_game(host)
+      ref = Process.monitor(game_pid)
+      code = code_lobby(unique("qlt_user_"))
+      {:ok, _waiting, _html} = conn |> anon_conn(friend) |> live("/play/#{code}")
+
+      {:ok, view, _html} = conn |> anon_conn(host) |> live("/play/#{code}")
+      refute has_element?(view, ".seat-mine")
+
+      html = view |> element("#abandon-game-button") |> render_click()
+
+      assert_receive {:DOWN, ^ref, :process, ^game_pid, :normal}, 500
+      refute html =~ "You have a game in progress"
+      assert has_element?(view, ".seat-mine")
+      assert has_element?(view, "#add-bot-button")
+      ids = for {_name, id} <- PrivateQueueManager.queue_players(code), do: id
+      assert Enum.sort(ids) == Enum.sort([host, friend])
+      # Play leads back to this table.
+      assert PrivateQueueManager.table_of(host) == code
+    end
+
+    test "Abandon on the page of a table that is playing seats nobody", %{conn: conn} do
+      {private_id, pid} = start_table(unique("qlt_user_"))
+      busy = unique("qlt_user_")
+      start_active_game(busy)
+
+      {:ok, view, _html} = conn |> anon_conn(busy) |> live(~p"/play/private/#{private_id}")
+      html = render_click(view, "abandon_game")
+
+      refute html =~ "You have a game in progress"
+      refute busy in GameController.get_game_state(pid).player_ids
+      refute view |> element("#seat-1") |> render() =~ "disabled"
+    end
+
     test "a player with a game elsewhere cannot take a seat", %{conn: conn} do
       {private_id, pid} = start_table(unique("qlt_user_"))
       busy = unique("qlt_user_")

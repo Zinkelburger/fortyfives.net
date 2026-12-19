@@ -706,9 +706,47 @@ defmodule Website45sV3Web.QueueLive do
 
   defp sit_down(socket) do
     from = friend_table_id(socket)
-    socket = socket |> leave_friend_table() |> join_queue()
-    if socket.assigns.in_queue, do: socket, else: back_to_table(socket, from)
+    socket = socket |> leave_friend_table() |> leave_game_behind()
+
+    if blocked?(socket.assigns.active_game) do
+      socket
+    else
+      socket = join_queue(socket)
+      if socket.assigns.in_queue, do: socket, else: back_to_table(socket, from)
+    end
   end
+
+  # A public game the player walked away from ends for them when they come
+  # to a friend's table: nobody is at it, and it would only wait out its
+  # time. On 2026-12-19 (CHWC) a host played bots while a friend was on the
+  # way, closed that page, and 17 minutes later its card kept them out of
+  # their own table.
+  #
+  # Read again here, not from the card: a held page sits down later
+  # (`"on_screen"`), and the player may be back at the game by then. A
+  # table with no seat left takes nobody, so the game is kept for it.
+  defp leave_game_behind(%{assigns: %{active_game: %{private: false}}} = socket) do
+    %{user_id: user_id, private_id: id} = socket.assigns
+
+    case ActiveGame.fetch(user_id) do
+      %{private: false, left_behind: true} = game ->
+        if length(PrivateQueueManager.queue_players(id)) < 4 do
+          Logger.info(
+            "Private lobby #{lobby_label(id)}: #{String.slice(user_id, 0, 8)} " <>
+              "left game #{game.id}, which nobody was at, for this table"
+          )
+
+          socket |> assign(active_game: game) |> abandon("table_link")
+        else
+          assign(socket, active_game: game)
+        end
+
+      game ->
+        assign(socket, active_game: game)
+    end
+  end
+
+  defp leave_game_behind(socket), do: socket
 
   # Why nobody can be looking at this page, or `nil` when someone is:
   #
@@ -759,14 +797,19 @@ defmodule Website45sV3Web.QueueLive do
          LinkCheckers.fetcher?(get_connect_info(socket, :user_agent)))
   end
 
-  # No game holds the player back: they have none, or a friend table's,
-  # which a page they just opened moves them from. A page that only
+  # No game holds the player back: they have none, a friend table's, which
+  # a page they just opened moves them from, or one they left behind, which
+  # it ends for them. A page that only
   # reconnected (another table's old tab, back with the network) takes
   # nobody out of their game: it shows the game's card.
   defp free_to_sit?(%{assigns: %{active_game: nil}}), do: true
 
   defp free_to_sit?(%{assigns: %{active_game: game, returning: returning}}),
-    do: not blocked?(game) and not returning
+    do: (not blocked?(game) or left_behind?(game)) and not returning
+
+  # A public game its player has been at and nobody is at now
+  # (`leave_game_behind/1`).
+  defp left_behind?(game), do: Map.get(game, :left_behind, false)
 
   # A page whose connection dropped and came back, rather than one the
   # player opened (the test client always joins for the first time).
@@ -1086,9 +1129,24 @@ defmodule Website45sV3Web.QueueLive do
         {:noreply, socket}
 
       _game ->
-        {:noreply, abandon(socket, "lobby")}
+        {:noreply, socket |> abandon("lobby") |> sit_after_abandon()}
     end
   end
+
+  # Abandon on the page of a friend table that is filling: the game was all
+  # that kept its link from seating them (`sit_on_arrival/1`), so they sit
+  # down now. A host who abandoned here was left standing beside the table
+  # with a friend in it, and made another. The tap is a person's, whatever
+  # the page said when it opened. A table that is playing has its open
+  # seats to choose from.
+  defp sit_after_abandon(%{assigns: %{private_id: id, table: nil, in_queue: false}} = socket)
+       when is_binary(id) do
+    if Slot.draining?(),
+      do: hand_off(socket, true),
+      else: socket |> assign(seat_held: nil) |> join_queue()
+  end
+
+  defp sit_after_abandon(socket), do: socket
 
   # A bot is added to the table of whoever asks for it, so asking takes a
   # seat first. Bots added from outside the table used to fill it and start

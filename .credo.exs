@@ -145,7 +145,10 @@
           {Credo.Check.Warning.ExpensiveEmptyEnumCheck, []},
           {Credo.Check.Warning.IExPry, []},
           {Credo.Check.Warning.IoInspect, []},
-          {Credo.Check.Warning.MissedMetadataKeyInLoggerConfig, []},
+          # The keys production prints (config/prod.exs); the check itself
+          # only reads config/config.exs.
+          {Credo.Check.Warning.MissedMetadataKeyInLoggerConfig,
+           [metadata_keys: [:request_id, :game, :lobby, :code, :player]]},
           {Credo.Check.Warning.OperationOnSameValues, []},
           {Credo.Check.Warning.OperationWithConstantResult, []},
           {Credo.Check.Warning.RaiseInsideRescue, []},

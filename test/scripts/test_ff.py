@@ -222,18 +222,20 @@ def journal_lines():
         jline("2026-12-17T10:05:02", APP, "10:05:02.120 [info] User %s cannot join game %s, redirecting to /play" % (P2B, GB)),
         jline("2026-12-17T11:45:00", APP, "11:45:00.000 [info] User %s cannot join game %s, redirecting to /play" % (P5, GA)),
         jline("2026-12-17T12:00:01", APP, "12:00:01.500 [info] User %s cannot join game %s, redirecting to /play" % (P4, GA)),
-        jline("2026-12-17T12:10:00", APP, "12:10:00.000 [info] User %s cannot join game ABCDEF123456, redirecting to /play" % P4),
+        jline("2026-12-17T12:10:00", APP, "2026-12-17 12:10:00.000 player=%s [info] User %s cannot join game ABCDEF123456, "
+                                          "redirecting to /play" % (P4[:8], P4)),
         jline("2026-12-17T13:59:00", APP, "13:59:00.000 [info] Private lobby KWPX: 44444444 opened the link, no seat (hidden)"),
         jline("2026-12-17T11:00:00", APP, "11:00:00.000 request_id=F1abc [info] GET /rules"),
-        jline("2026-12-17T11:00:01", APP, "11:00:01.000 request_id=F1abc [info] Sent 200 in 812ms"),
+        jline("2026-12-17T11:00:01", APP, "2026-12-17 11:00:01.000 request_id=F1abc player=11111111 [info] Sent 200 in 812ms"),
         jline("2026-12-17T11:00:02", APP, "11:00:02.000 request_id=F2abc [info] Sent 200 in 912µs"),
-        jline("2026-12-17T15:00:00", APP, "15:00:00.000 [warning] Game %s: human seat(s) 0 not connected 30s after the start" % GD, 4),
+        jline("2026-12-17T15:00:00", APP, "2026-12-17 15:00:00.000 game=%s [warning] Game %s: human seat(s) 0 not connected "
+                                          "30s after the start" % (GD, GD), 4),
         jline("2026-12-17T15:00:00", APP, "  continuation of the warning"),
         jline("2026-12-17T15:10:00", APP, "15:10:00.000 [error] Could not send confirmation email to user 7: "
                                           "{:error, \"bob.jones@example.org from 192.0.2.44\"}", 3),
         jline("2026-12-17T15:20:00", APP, "15:20:00.000 [error] Could not send confirmation email to user 8: "
                                           "{:error, \"carol@example.org from 192.0.2.45\"}", 3),
-        jline("2026-12-17T14:00:00", APP, "14:00:00.000 [info] Game %s starting from the private queue KWPX: 2 human(s) "
+        jline("2026-12-17T14:00:00", APP, "2026-12-17 14:00:00.000 lobby=KWPX [info] Game %s starting from the private queue KWPX: 2 human(s) "
                                           "[33333333, 44444444], 2 bot(s)" % GC),
         jline("2026-12-17T14:20:00", APP, "14:20:00.000 [info] Game %s (private KWPX) ended: finished after 5 hand(s), "
                                           "1200s, 2 human(s)" % GC),
@@ -444,6 +446,12 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(journal.app_parts("11:00:00.000 request_id=F1abc [info] GET /rules"),
                          ("info", "F1abc", "GET /rules"))
         self.assertEqual(journal.app_parts("11:00:00.000 [warning] x")[0], "warning")
+        # What production prints since v2.0.1.71: the date first, more metadata.
+        self.assertEqual(
+            journal.app_parts("2026-12-20 13:13:21.614 request_id=GPL4 game=25853D40E05D player=38c3da69 [info] Sent 200 in 2ms"),
+            ("info", "GPL4", "Sent 200 in 2ms"))
+        self.assertEqual(journal.app_parts("2026-12-20 13:13:20.075 [info] Queue: 38c3da69 joined (1 waiting)")[2],
+                         "Queue: 38c3da69 joined (1 waiting)")
         self.assertEqual(journal.app_parts("  Parameters: %{}"), (None, None, "  Parameters: %{}"))
 
     def test_normalize(self):
@@ -463,6 +471,8 @@ class JournalTests(unittest.TestCase):
         k, f = journal.key_line("Private lobby QTRH: 1234abcd opened the link, no seat (checker), page hidden")
         self.assertEqual((k, f["lobby"], f["why"], f["said"]), ("no_seat", "QTRH", "checker", ", page hidden"))
         self.assertEqual(journal.key_line("User u reopened finished game 41B9C69BBE72")[1]["game"], "41B9C69BBE72")
+        k, f = journal.key_line("Private lobby FCXC: d55925c9 left game 1E4609168958, which nobody was at, for this table")
+        self.assertEqual((k, f["lobby"], f["game"]), ("left_behind", "FCXC", "1E4609168958"))
         self.assertEqual(journal.duration_ms("Sent 200 in 812ms"), 812)
         self.assertEqual(journal.duration_ms("Replied in 912µs"), 0.912)
         self.assertEqual(journal.duration_ms("CONNECTED TO Phoenix.LiveView.Socket in 158µs"), 0.158)
@@ -744,6 +754,33 @@ class AnalysisTests(unittest.TestCase):
         pa = self.report["pauses"]
         self.assertEqual((pa["away"]["pauses"], pa["away"]["back"]), (1, 1))
         self.assertEqual((pa["empty"]["pauses"], pa["empty"]["ran_out"]), (1, 1))  # startup pauses skipped
+
+    def test_public_queue(self):
+        def ev(vid, pid, name, at, **data):
+            return {"visitor_id": vid, "player_id": pid, "name": name, "inserted_at": at,
+                    "data": json.dumps(dict(data, queue="public")) if name != "game_view" else "{}"}
+        events = [
+            # A newcomer leaves after 3 s, joins again and plays.
+            ev("v-new", "p1", "queue_join", "2026-12-17T10:00:00", waiting=0),
+            ev("v-new", "p1", "queue_leave", "2026-12-17T10:00:03", waited_ms=3000, hinted=False, reason="explicit"),
+            ev("v-new", "p1", "queue_join", "2026-12-17T10:01:00", waiting=0),
+            ev("v-new", "p1", "game_view", "2026-12-17T10:01:08"),
+            # A returning visitor waits 40 s beside the hint and goes.
+            ev("v-old", "p2", "queue_join", "2026-12-17T11:00:00", waiting=1),
+            ev("v-old", "p2", "queue_leave", "2026-12-17T11:00:40", waited_ms=40000, hinted=True, reason="disconnect"),
+            # A friend table's join and an untracked visitor's are not people here.
+            {"visitor_id": "v-old", "player_id": "p2", "name": "queue_join", "inserted_at": "2026-12-17T12:00:00",
+             "data": json.dumps({"queue": "private"})},
+            ev("a-1", "p3", "queue_join", "2026-12-17T12:30:00", waiting=0),
+        ]
+        first = {"v-new": "2026-12-17T09:59:00", "v-old": "2026-12-01T00:00:00"}
+        pq = analysis.public_queue(events, first, self.f.window)
+        self.assertEqual((pq["joins"], pq["found_waiting"], pq["people"]), (4, 1, 2))
+        self.assertEqual((pq["leaves"], pq["leaves_under_10s"], pq["leaves_hinted"]), (2, 1, 1))
+        self.assertEqual((pq["people_left"], pq["people_no_game"]), (2, 1))
+        self.assertEqual(pq["newcomers"], {"joined": 1, "no_game": 0, "left": 1})
+        self.assertEqual(pq["join_to_game_median_s"], 8.0)
+        self.assertIn("public queue:", render.brief(self.report, {}))
 
     def test_trouble(self):
         te = self.report["anomalies"]["trouble_events"]

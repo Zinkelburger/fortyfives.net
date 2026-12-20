@@ -100,6 +100,7 @@ def brief(source, window, health=True):
                                          clicks_total=(clicks_total[0]["n"] if clicks_total else 0))
     report["games"] = analysis.games_summary(games, window)
     report["rematch"] = analysis.solo_rematch(games, window)
+    report["public_queue"] = analysis.public_queue(se, first_seen, window)
     report["pauses"] = {"empty": analysis.pause_outcomes(games, window, "empty"),
                         "away": analysis.pause_outcomes(games, window, "away")}
     report["anomalies"] = {
@@ -359,7 +360,8 @@ def logs(source, window, which=("app",), grep=None, normalize=False, limit=500):
 
 
 def _strip_clock(msg):
-    return re.sub(r"^\d\d:\d\d:\d\d(\.\d+)?\s+(request_id=\S+\s+)?", "", msg or "")
+    # The date, the time and the metadata (request_id=, game=, player=, ...).
+    return re.sub(r"^(\d{4}-\d\d-\d\d\s+)?\d\d:\d\d:\d\d(\.\d+)?\s+([a-z_]+=\S+\s+)*", "", msg or "")
 
 
 def nginx_report(source, window, mode="summary", needle=None, limit=300):

@@ -576,6 +576,54 @@ def trouble_events(site_events, key_lines):
     return {"by_name": by_name, "items": items[-60:]}
 
 
+def public_queue(site_events, first_seen, window):
+    """How waits in the public queue ended. A `queue_leave` is always a wait
+    that ended without a game (a matched player is taken out before any
+    departure is recorded); a `game_view` after a join is the game. People
+    are tracked visitors; a newcomer was first seen inside the window."""
+    joins = found_waiting = leaves = under_10s = hinted = 0
+    waiting_since = {}
+    to_game = []
+    joined, left, played = {}, set(), set()
+    for r in site_events:
+        name = r.get("name")
+        if name not in ("queue_join", "queue_leave", "game_view"):
+            continue
+        d = data_of(r)
+        if name != "game_view" and d.get("queue") != "public":
+            continue
+        pid, vid, at = r.get("player_id"), r.get("visitor_id"), ts_of(r)
+        if name == "queue_join":
+            joins += 1
+            found_waiting += 1 if (d.get("waiting") or 0) > 0 else 0
+            waiting_since[pid] = at
+            if tracked(vid):
+                joined.setdefault(vid, at)
+        elif name == "queue_leave":
+            leaves += 1
+            under_10s += 1 if (d.get("waited_ms") or 0) < 10000 else 0
+            hinted += 1 if d.get("hinted") else 0
+            waiting_since.pop(pid, None)
+            if tracked(vid):
+                left.add(vid)
+        else:
+            since = waiting_since.pop(pid, None)
+            if since and at:
+                to_game.append((at - since).total_seconds())
+            if vid in joined and at and at >= joined[vid]:
+                played.add(vid)
+    newcomers = [v for v in joined if first_seen.get(v) and ts_of({"x": first_seen[v]}, "x") >= window.start]
+    to_game.sort()
+    return {
+        "joins": joins, "found_waiting": found_waiting, "people": len(joined),
+        "leaves": leaves, "leaves_under_10s": under_10s, "leaves_hinted": hinted,
+        "people_left": len(left & set(joined)), "people_no_game": len(set(joined) - played),
+        "newcomers": {"joined": len(newcomers), "no_game": len([v for v in newcomers if v not in played]),
+                      "left": len([v for v in newcomers if v in left])},
+        "join_to_game_median_s": round(to_game[len(to_game) // 2], 1) if to_game else None,
+    }
+
+
 # --------------------------------------------------------------------------
 # watches
 
@@ -629,7 +677,14 @@ def watch_detectors(report):
     pa = report.get("pauses") or {}
     tr = (a.get("trouble_events") or {}).get("by_name") or {}
     rm = report.get("rematch") or {}
+    pq = report.get("public_queue") or {}
     return {
+        "bot-hint-at-once": "public joins %s by %s people; left without a game %s (%s under 10 s); "
+                            "never played %s; newcomers %s: %s never played" % (
+            pq.get("joins"), pq.get("people"), pq.get("leaves"), pq.get("leaves_under_10s"),
+            pq.get("people_no_game"), (pq.get("newcomers") or {}).get("joined"),
+            (pq.get("newcomers") or {}).get("no_game")),
+        "left-behind-game": "games left for a friend table: %s" % keys.get("left_behind", 0),
         "ff-seat-lockout": "%s mid-hand id change(s) (%s changes, %s visitors); cannot-join: %s" % (
             sc.get("mid_hand"), sc.get("changes"), sc.get("visitors"),
             (a.get("cannot_join_refusals") or {}).get("by_class")),

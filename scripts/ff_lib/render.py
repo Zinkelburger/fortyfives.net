@@ -150,6 +150,14 @@ def brief(report, watches=None, extra=None):
     rm = report.get("rematch") or {}
     pa = report.get("pauses") or {}
     out.append("  solo rematch within 60 s: %s of %s (%s%%)" % (rm.get("again_within_60s"), rm.get("solo_finished"), rm.get("pct")))
+    pq = report.get("public_queue") or {}
+    nc = pq.get("newcomers") or {}
+    out.append("  public queue: %s joins by %s people, %s found someone waiting; join to game median %s s" % (
+        pq.get("joins"), pq.get("people"), pq.get("found_waiting"), pq.get("join_to_game_median_s")))
+    out.append("    left without a game: %s times (%s under 10 s) by %s people; never played: %s people; "
+               "newcomers %s joined, %s left once, %s never played" % (
+        pq.get("leaves"), pq.get("leaves_under_10s"), pq.get("people_left"), pq.get("people_no_game"),
+        nc.get("joined"), nc.get("left"), nc.get("no_game")))
     for kind in ("empty", "away"):
         p = pa.get(kind) or {}
         out.append("  %s pauses: %s (back %s, resume %s, ran out %s)" % (

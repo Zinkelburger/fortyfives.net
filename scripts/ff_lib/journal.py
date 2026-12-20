@@ -22,8 +22,11 @@ HOST_UNIT_WORDS = ("fortyfives-", "reboot", "Reboot", "Failed", "failed")
 
 LEVELS = ("debug", "info", "notice", "warning", "warn", "error", "critical", "alert", "emergency")
 _LEVEL_RANK = {l: i for i, l in enumerate(LEVELS)}
+# Production prints `$date $time $metadata[$level] $message` since v2.0.1.71;
+# before that the line began at the time.
 _APP_LINE = re.compile(
-    r"^(?P<clock>\d\d:\d\d:\d\d(?:\.\d+)?)\s+(?P<meta>(?:[a-z_]+=\S+\s+)*)\[(?P<level>[a-z]+)\]\s?(?P<text>.*)$",
+    r"^(?:\d{4}-\d\d-\d\d\s+)?(?P<clock>\d\d:\d\d:\d\d(?:\.\d+)?)\s+(?P<meta>(?:[a-z_]+=\S+\s+)*)"
+    r"\[(?P<level>[a-z]+)\]\s?(?P<text>.*)$",
     re.S)
 _REQUEST_ID = re.compile(r"request_id=(\S+)")
 
@@ -174,6 +177,7 @@ KEY_LINES = OrderedDict([
     ("cannot_join", re.compile(r"User (?P<user>\S+) cannot join game (?P<game>\S+?),")),
     ("no_seat", re.compile(r"Private lobby (?P<lobby>\S+): (?P<user>\S+) opened the link, no seat \((?P<why>[^)]*)\)(?P<said>.*)")),
     ("reopened_finished", re.compile(r"User (?P<user>\S+) reopened finished game (?P<game>\S+)")),
+    ("left_behind", re.compile(r"Private lobby (?P<lobby>\S+): (?P<user>\S+) left game (?P<game>\S+), which nobody was at")),
     ("link_opened_no_table", re.compile(r"Private lobby (?P<lobby>\S+): link opened but (?P<status>.*)")),
     ("no_show", re.compile(r"Game (?P<game>\S+): human seat\(s\) (?P<seats>[\d, ]+) not connected")),
     ("left_empty", re.compile(r"Game (?P<game>\S+): left empty, no place to wait")),

@@ -15,6 +15,15 @@
   },
   "watches": [
     {
+      "id": "bot-hint-at-once",
+      "release": "unreleased",
+      "added": "2026-12-20",
+      "title": "\"Add 3 bots to start\" shows the moment you join the public queue (was after 10 s)",
+      "detector": "ff brief 'public queue' lines: site_events queue_leave with data.queue='public' (every one is a wait that ended without a game; data.waited_ms), people = tracked visitors with a public queue_join, never played = no game_view after it. data.hinted is true on every public leave and bot_added from this release on, so it no longer separates anything.",
+      "expect": "Fewer waits ending without a game, above all under 10 s, and fewer newcomers who never play. Baseline 2026-12-08..12-20 15:35 (hint after 10 s): 729 public joins by 96 people, 1 found someone waiting; 72 left without a game (40 under 10 s) by 38 people; 11 people never played; newcomers 70 joined, 30 left once, 9 never played. Leaves under about 1 s are double taps on Join (Leave takes its place) and will stay.",
+      "status": "open"
+    },
+    {
       "id": "left-behind-game",
       "release": "v2.0.1.71",
       "added": "2026-12-20",

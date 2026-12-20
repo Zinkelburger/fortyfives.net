@@ -19,7 +19,7 @@
       "release": "v2.0.1.72",
       "added": "2026-12-20",
       "title": "\"Add 3 bots to start\" shows 5 s after you join the public queue (was 10 s)",
-      "detector": "ff brief 'public queue' lines: site_events queue_leave with data.queue='public' (every one is a wait that ended without a game; data.waited_ms), people = tracked visitors with a public queue_join, never played = no game_view after it. data.hinted says whether the hint was up (after 5 s from this release on).",
+      "detector": "ff brief 'public queue' lines: site_events queue_leave with data.queue='public' (every one is a wait that ended without a game; data.waited_ms), people = tracked visitors with a public queue_join, never played = no game_view after it. data.hinted says whether the hint was up (after 5 s from this release on). Live from 2026-12-20T18:40:43.",
       "expect": "Fewer waits ending without a game between 5 and 10 s (19 of the 72 in the baseline; 21 ended under 5 s and are not expected to change), more bots added with the hint up, fewer newcomers who never play. Baseline 2026-12-08..12-20 15:35 (hint after 10 s): 729 public joins by 96 people, 1 found someone waiting; 72 left without a game (40 under 10 s) by 38 people; 11 people never played; newcomers 70 joined, 30 left once, 9 never played. Owner chose 5 s over showing it at once: those who give up in the first seconds were not going to play.",
       "status": "open"
     },

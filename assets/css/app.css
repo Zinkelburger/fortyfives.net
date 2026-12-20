@@ -4966,10 +4966,11 @@ span.seat-status { display: inline-flex; align-items: baseline; gap: 6px; min-wi
 .selection-summary { min-height: 20px; text-align: center; font-size: .875rem; color: var(--muted); overflow-wrap: anywhere; }
 .hand-action { width: 100%; }
 /* Redeal, while the lone player at a table of bots has yet to bid: beside
-   Confirm, and outside the hand, to its right, where the screen has room. */
+   Confirm, and outside the hand, to its right, where the screen has room.
+   A short wide window has none: there the hand is at the right edge. */
 .hand-actions { display: grid; }
 .hand-actions.with-redeal { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
-@media (min-width: 900px) {
+@media (min-width: 900px) and (min-height: 600.01px) {
   .hand-actions.with-redeal { grid-template-columns: minmax(0, 1fr); }
   .hand-actions .redeal-button { position: absolute; left: calc(100% + 16px); bottom: 16px; }
 }

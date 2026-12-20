@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-18",
+  "updated_at": "2026-12-20",
   "notes": "Baselines are the normal band from prod checks 2026-12-03 to 2026-12-16. Count people from tracked visitor ids only (exclude visitor_id LIKE 'a-%'). Times are UTC.",
   "baselines": {
     "games_per_day": {"min": 35, "max": 55, "source": "checks 2026-12-03..2026-12-16; higher days (57-105, Dec 7-11 and 15) were one heavy player or the family group"},
@@ -14,6 +14,15 @@
     "client_errors": {"value": 0, "source": "reporter filtered since v2.0.1.55 (2026-12-08 16:31): any client_error after that is real"}
   },
   "watches": [
+    {
+      "id": "left-behind-game",
+      "release": "v2.0.1.71",
+      "added": "2026-12-20",
+      "title": "A game left behind does not keep its player out of a friend table; Abandon on a table's page seats them",
+      "detector": "journal 'left game <id>, which nobody was at, for this table'; site_events abandon with data.from='table_link' (no tap), or from='lobby' on a table page followed at once by a private queue_join (Abandon seats). Live from 2026-12-20T00:18:02.",
+      "expect": "No host with a leftover game makes a second table, as at CHWC on 2026-12-19. The card still shows while the game is open in another tab, and at a table that is already playing.",
+      "status": "open"
+    },
     {
       "id": "ff-seat-lockout",
       "release": "v2.0.1.70",
@@ -80,6 +89,12 @@
   ],
   "explained_incidents": [
     {
+      "date": "2026-12-19",
+      "id": "failed-meetups-rckt-chwc",
+      "summary": "Two 'failed meet-ups' whose pairs played minutes later at a second table. CHWC: the host's leftover bots game put the Rejoin/Abandon card on their own table and Abandon left them unseated (fixed in v2.0.1.71); they made BDWH. RCKT: the host tabbed to the public queue, which forgets the friend table, and made JGTL; the two were talking.",
+      "action": "Do not re-investigate."
+    },
+    {
       "date": "2026-12-15",
       "id": "twic-weekly-zerochess",
       "summary": "Host-check email: failed unit twic-weekly.service. It is the chess site's job (a ZeroChess game it could not parse), not fortyfives; rerun that afternoon passed.",
@@ -105,6 +120,7 @@
     }
   ],
   "known_test_artifacts": [
+    {"what": "friend table FCXC, games 1E4609168958 and 9528227B84D2 (abandoned, 0 hands)", "when": "2026-12-20 00:18", "why": "v2.0.1.71 release check"},
     {"what": "friend table HRZZ", "when": "2026-12-15", "why": "v2.0.1.66 release check"},
     {"what": "friend table SVRF, game A04D8352ECBE", "when": "2026-12-14", "why": "link_checker_check.py on the live site"},
     {"what": "game 35ADCF35FC40 (0 human moves)", "when": "2026-12-15/16", "why": "probably a headless release check"},

@@ -56,8 +56,10 @@ defmodule Website45sV3Web.QueueLive do
 
   # Most of the time nobody else is on their way to the public queue, and a
   # player who does not know that waits and then leaves. After this long in
-  # the queue the page points at "Add a bot".
-  @bot_hint_after_ms 10_000
+  # the queue the page points at "Add a bot". It was 10 s, and more than
+  # half of those who left without a game had gone by then; a wait given up
+  # in the first seconds was not going to be a game (owner, 2026-12-20).
+  @bot_hint_after_ms 5_000
 
   # How long after finding no table under a link the page looks again
   # before taking it as closed.

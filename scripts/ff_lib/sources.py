@@ -241,6 +241,28 @@ class LocalSource(object):
             self.hasher = sanitize.Hasher(os.urandom(32))
         return self.hasher
 
+    def copy_ends(self):
+        """Where the local copies stop (UTC ISO, or None): the database's
+        newest row and the journal index's newest line. They are pulled at
+        different times, so the two usually differ."""
+        ends = {"database_to": None, "journal_to": None}
+        try:
+            rows = self.db().query("SELECT MAX(t) AS t FROM (SELECT MAX(inserted_at) AS t FROM site_events "
+                                   "UNION ALL SELECT MAX(inserted_at) FROM game_logs)")
+            ends["database_to"] = (rows[0]["t"] or "")[:19] or None
+        except dbmod.SQLError:
+            pass
+        if os.path.exists(self.logs_db):
+            conn = sqlite3.connect("file:%s?mode=ro" % self.logs_db, uri=True)
+            try:
+                us = conn.execute("SELECT MAX(ts_us) FROM entries").fetchone()[0]
+                ends["journal_to"] = timeutil.iso(timeutil.from_epoch_us(us)) if us else None
+            except sqlite3.Error:
+                pass
+            finally:
+                conn.close()
+        return ends
+
     def slots(self):
         return {"note": "local copy: no slot information"}
 

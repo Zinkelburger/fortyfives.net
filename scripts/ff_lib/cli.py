@@ -115,8 +115,28 @@ def window_of(a):
 
 def call(a, args):
     if getattr(a, "local", False):
-        return remote.run_local(args, sources.LocalSource())
+        source = sources.LocalSource()
+        r = remote.run_local(args, source)
+        r["local_copy"] = local_copy(source.copy_ends(), (args.get("window") or {}).get("to"))
+        # The brief prints them in its header instead.
+        for line in r["local_copy"]["lines"] if args.get("cmd") != "brief" else ():
+            print("ff: " + line, file=sys.stderr)
+        return r
     return remote.run(args, host=a.host)
+
+
+def local_copy(ends, window_to=None):
+    """Where the laptop's copies stop, and a warning when the window asked
+    for runs past them: what happened after that is missing, not zero."""
+    db_to, journal_to = ends.get("database_to"), ends.get("journal_to")
+    lines = ["local copy: database to %s, journal to %s UTC" % (db_to or "(none)", journal_to or "(none)")]
+    short = [name for name, to in (("database", db_to), ("journal", journal_to))
+             if window_to and (to is None or to < window_to[:19])]
+    if short:
+        lines.append("WARNING: the window runs to %s, past the local %s: later events are missing and "
+                     "per-day figures are low. Run `ff local sync`, end the window earlier, or drop --local."
+                     % (window_to[:19], " and ".join(short)))
+    return dict(ends, short=short, lines=lines)
 
 
 def emit(a, report, text_fn):
@@ -195,7 +215,7 @@ def cmd_state(a):
 def cmd_brief(a):
     w = window_of(a)
     r = call(a, {"cmd": "brief", "window": w.as_dict(), "health": not a.no_health})
-    extra = []
+    extra = list((r.get("local_copy") or {}).get("lines") or [])
     ri = release_info()
     extra.append("latest release %s live from %s; %d unshipped commit(s) on main" % (
         ri.get("latest_release"), ri.get("live_from"), len(ri.get("unshipped_commits") or [])))

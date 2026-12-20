@@ -34,7 +34,11 @@ script is right; fix the table.
 Laptop copies (no prod access needed): restic repo
 `~/Backups/fortyfives.net/restic` (daily DB, `--insecure-no-password`) and
 `~/Backups/fortyfives.net/logs/journal-*.jsonl.gz` (daily journal pull). Both
-are only as fresh as the last day the laptop was on.
+are only as fresh as the last day the laptop was on. Every `--local` command
+says where its copies end (`local copy: database to …, journal to …`) and
+warns when the window asked for runs past them: what came later is missing,
+not zero. For a closed window the local and prod reports match line for line,
+except host status and the address hashes (a different key on each machine).
 
 Never: hardcode `fortyfives-web-blue-1`/`-green-1`, copy throwaway scripts into
 a container, pull raw IPs or emails into a report, read `/proc/*/cmdline`.

@@ -954,6 +954,22 @@ class CommandTests(unittest.TestCase):
         with self.assertRaises(db.SQLError):
             self.run_cmd({"cmd": "sql", "sql": "DELETE FROM users"})
 
+    def test_local_copy_ends_and_warning(self):
+        from ff_lib import cli
+        ends = self.f.source.copy_ends()
+        self.assertRegex(ends["database_to"], r"^2026-12-\d\dT\d\d:\d\d:\d\d$")
+        self.assertRegex(ends["journal_to"], r"^2026-12-\d\dT")
+        inside = cli.local_copy({"database_to": "2026-12-20T00:55:30", "journal_to": "2026-12-20T05:15:01"},
+                                "2026-12-20T00:00:00")
+        self.assertEqual((inside["short"], len(inside["lines"])), ([], 1))
+        past = cli.local_copy({"database_to": "2026-12-20T00:55:30", "journal_to": "2026-12-20T05:15:01"},
+                              "2026-12-20T03:00:00")
+        self.assertEqual(past["short"], ["database"])
+        self.assertIn("WARNING", past["lines"][1])
+        none = cli.local_copy({"database_to": None, "journal_to": None}, "2026-12-20T03:00:00")
+        self.assertEqual(none["short"], ["database", "journal"])
+        self.assertEqual(cli.local_copy({"database_to": None, "journal_to": None})["short"], [])  # no window: ff sql
+
     def test_state_local(self):
         r = self.run_cmd({"cmd": "state"})
         self.assertEqual(r["mode"], "local")

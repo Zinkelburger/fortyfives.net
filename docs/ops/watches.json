@@ -16,7 +16,7 @@
   "watches": [
     {
       "id": "bot-hint-at-once",
-      "release": "unreleased",
+      "release": "v2.0.1.72",
       "added": "2026-12-20",
       "title": "\"Add 3 bots to start\" shows 5 s after you join the public queue (was 10 s)",
       "detector": "ff brief 'public queue' lines: site_events queue_leave with data.queue='public' (every one is a wait that ended without a game; data.waited_ms), people = tracked visitors with a public queue_join, never played = no game_view after it. data.hinted says whether the hint was up (after 5 s from this release on).",
@@ -129,6 +129,7 @@
     }
   ],
   "known_test_artifacts": [
+    {"what": "bots game 4E7545513733 (0 human moves, empty wait ran out)", "when": "2026-12-20 18:41", "why": "v2.0.1.72 release check: a headless /play?start=bots game, page closed without Abandon"},
     {"what": "friend table FCXC, games 1E4609168958 and 9528227B84D2 (abandoned, 0 hands)", "when": "2026-12-20 00:18", "why": "v2.0.1.71 release check"},
     {"what": "friend table HRZZ", "when": "2026-12-15", "why": "v2.0.1.66 release check"},
     {"what": "friend table SVRF, game A04D8352ECBE", "when": "2026-12-14", "why": "link_checker_check.py on the live site"},

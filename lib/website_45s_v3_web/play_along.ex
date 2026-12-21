@@ -225,8 +225,8 @@ defmodule Website45sV3Web.PlayAlong do
   defp act(key, _state, "reset", _arg), do: Map.fetch!(new(), key)
 
   # Bidding: a number (or Pass) and a suit, then Confirm Bid.
-  defp act(:bidding, %{stage: :turn} = state, "bid", arg) do
-    case Integer.parse(arg || "") do
+  defp act(:bidding, %{stage: :turn} = state, "bid", arg) when is_binary(arg) do
+    case Integer.parse(arg) do
       {0, ""} -> %{state | bid: 0, suit: nil, hint: nil}
       {bid, ""} -> if bid_allowed?(bid), do: %{state | bid: bid, hint: nil}, else: state
       _ -> state

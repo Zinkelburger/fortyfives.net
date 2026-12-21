@@ -81,6 +81,8 @@ defmodule Website45sV3.Analytics do
   @click_numbers ~w(x y)
   @click_string_max 120
   @click_number_max 20_000
+  # The largest whole number a browser's clock can say (2^53 - 1).
+  @max_client_ms 9_007_199_254_740_991
 
   @defaults [
     record_replays: true,
@@ -317,13 +319,13 @@ defmodule Website45sV3.Analytics do
   def clicks_from_client(clicks, client_now, server_now \\ System.os_time(:millisecond))
 
   def clicks_from_client(clicks, client_now, server_now)
-      when is_list(clicks) and is_integer(client_now) do
+      when is_list(clicks) and client_now in 0..@max_client_ms do
     offset = server_now - client_now
 
     clicks
     |> Enum.take(@max_clicks_per_batch)
     |> Enum.flat_map(fn
-      %{"ts" => ts} = click when is_integer(ts) ->
+      %{"ts" => ts} = click when ts in 0..@max_client_ms ->
         [%{at_ms: ts + offset, data: sanitize_click(click)}]
 
       _ ->

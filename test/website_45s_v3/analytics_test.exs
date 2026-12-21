@@ -339,6 +339,12 @@ defmodule Website45sV3.AnalyticsTest do
       assert length(Analytics.clicks_from_client(many, 0, 0)) == 500
     end
 
+    test "times no browser's clock can say are dropped" do
+      taps = for ts <- [10 ** 30, -1, 9_000_000_000_000_000_000], do: %{"ts" => ts}
+      assert Analytics.clicks_from_client(taps, 0, 0) == []
+      assert Analytics.clicks_from_client([%{"ts" => 1}], 10 ** 30, 0) == []
+    end
+
     test "garbage from the client is an empty list" do
       assert Analytics.clicks_from_client(nil, nil) == []
       assert Analytics.clicks_from_client("[]", 5) == []

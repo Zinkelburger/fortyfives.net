@@ -42,6 +42,15 @@ defmodule Website45sV3Web.PlayAlongTest do
       assert scenes.bidding.stage == :done
     end
 
+    test "a bid that is not text is ignored" do
+      scenes = PlayAlong.new()
+
+      for arg <- [%{"a" => 1}, ["20"], 20, nil] do
+        params = %{"scene" => "bidding", "do" => "bid", "arg" => arg}
+        assert PlayAlong.handle(scenes, params) == scenes
+      end
+    end
+
     test "a pass or another bid is answered with a hint" do
       scenes = PlayAlong.new() |> tap(:bidding, "bid", 0) |> tap(:bidding, "confirm")
       assert scenes.bidding.stage == :turn and scenes.bidding.hint =~ "You may pass"

@@ -27,8 +27,9 @@ defmodule Website45sV3.Analytics.Health do
     and every time a lobby turned someone down (`refused` site events), by
     action and reason. Games from before `game_logs.queue` existed are not
     counted.
-  * accounts — sign-ups, email confirmations, and sign-ins that are still
-    active (signing out deletes its token, so this undercounts a little).
+  * accounts — sign-ups, email confirmations, and the accounts that signed
+    in or had their sign-in renewed by a visit (`UserAuth`: once a week).
+    Signing out deletes the token, so this undercounts a little.
 
   Errors that never reach the database (a LiveView crash, a failed email)
   are only in the logs: `journalctl -t fortyfives-web-blue-1 -t fortyfives-web-green-1 --since -7d | grep -E
@@ -117,7 +118,7 @@ defmodule Website45sV3.Analytics.Health do
       capacity: at most #{capacity.peak_games} game(s) and #{capacity.peak_seated} seated at once (limits #{capacity.max_games} and #{capacity.max_seated}); now #{capacity.now} game(s)
       queue: #{queue.joins} joins, departures: #{departures(queue.departures)}
       private: #{private.lobbies} lobbies, #{private.games} games (finished #{private.finished}, abandoned #{private.abandoned}, #{private.multi_human} with 2+ humans), refused: #{departures(private.refused)}
-      accounts: #{accounts.signups} sign-ups (#{accounts.google_signups} Google), #{accounts.confirmed} confirmed by email, #{accounts.sign_ins} sign-ins still active
+      accounts: #{accounts.signups} sign-ups (#{accounts.google_signups} Google), #{accounts.confirmed} confirmed by email, #{accounts.sign_ins} signed in or renewed
     """
   end
 
@@ -355,7 +356,8 @@ defmodule Website45sV3.Analytics.Health do
       sign_ins:
         from(t in UserToken, where: t.context == "session")
         |> in_window(window)
-        |> Repo.aggregate(:count)
+        |> select([t], count(t.user_id, :distinct))
+        |> Repo.one()
     }
   end
 end

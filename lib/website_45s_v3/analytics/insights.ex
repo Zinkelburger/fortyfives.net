@@ -124,6 +124,7 @@ defmodule Website45sV3.Analytics.Insights do
   Builds the report from loaded data. See `report/1`.
   """
   def build(data, opts) do
+    data = Map.merge(data, %{views: views(data.site_events), screens: screens(data.replays)})
     seats = Enum.flat_map(data.games, &human_seats(&1, data))
     # A page closing, or going to the background, is not something the
     # visitor did: a tab left open overnight must not read as a visit the
@@ -190,7 +191,7 @@ defmodule Website45sV3.Analytics.Insights do
         seat: seat,
         player_id: player_id,
         device: device_for(log.game_name, player_id, data),
-        visitor_id: visitor_for(log.game_name, player_id, data.site_events),
+        visitor_id: visitor_for(log.game_name, player_id, data),
         moves: length(mine),
         left_at_ms: left && left["t"],
         left_hand: left && hand_at(events, left["t"]),
@@ -246,37 +247,35 @@ defmodule Website45sV3.Analytics.Insights do
 
   defp hand_at(events, t), do: Enum.count(events, &(&1["e"] == "deal" and &1["t"] <= t))
 
-  # The site event that opened this game in this player's browser.
-  defp game_view(game_name, player_id, site_events) do
-    Enum.find(site_events, fn e ->
-      e.name == "game_view" and e.game_name == game_name and
-        (player_id == :only_human or e.player_id == player_id)
-    end)
+  # The first "game_view" of each game by each player, and of each game by
+  # anyone (`:only_human`): what opened a game in a player's browser.
+  defp views(site_events) do
+    for %{name: "game_view"} = e <- site_events,
+        key <- [{e.game_name, e.player_id}, {e.game_name, :only_human}],
+        reduce: %{},
+        do: (acc -> Map.put_new(acc, key, e))
   end
 
-  defp visitor_for(game_name, player_id, site_events) do
-    case game_view(game_name, player_id, site_events) do
+  # The device each player's taps at a game were made on.
+  defp screens(replays) do
+    for %{device: device} = r when is_binary(device) <- replays,
+        key <- [{r.game_name, r.player_id}, {r.game_name, :only_human}],
+        reduce: %{},
+        do: (acc -> Map.put_new(acc, key, device))
+  end
+
+  defp visitor_for(game_name, player_id, data) do
+    case data.views[{game_name, player_id}] do
       %{visitor_id: visitor_id} -> visitor_id
       nil -> nil
     end
   end
 
   defp device_for(game_name, player_id, data) do
-    case game_view(game_name, player_id, data.site_events) do
-      %{device: device} when is_binary(device) ->
-        device
-
-      _ ->
-        case Enum.find(data.replays, &replay_of?(&1, game_name, player_id)) do
-          %{device: device} -> device
-          nil -> "unknown"
-        end
+    case data.views[{game_name, player_id}] do
+      %{device: device} when is_binary(device) -> device
+      _ -> Map.get(data.screens, {game_name, player_id}, "unknown")
     end
-  end
-
-  defp replay_of?(replay, game_name, player_id) do
-    replay.game_name == game_name and is_binary(replay.device) and
-      (player_id == :only_human or replay.player_id == player_id)
   end
 
   # How long each of this seat's own moves took: from the moment it became

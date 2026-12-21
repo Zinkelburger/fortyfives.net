@@ -7,7 +7,8 @@ defmodule Website45sV3Web.PageSignalController do
   The answer is always an empty 204: a beacon's sender is gone or cannot
   use it. The visitor is the one in the session cookie, and the post must
   carry the page's CSRF token (`_csrf_token`); one without a visitor or a
-  good token is dropped.
+  good token is dropped. So is one sent from where visitors are not tracked
+  (`TrackingRegion`), wherever the page was loaded.
   """
   use Website45sV3Web, :controller
 
@@ -15,9 +16,11 @@ defmodule Website45sV3Web.PageSignalController do
   alias Website45sV3.Turnstile
   alias Website45sV3Web.PageSignals
   alias Website45sV3Web.SiteTracking
+  alias Website45sV3Web.TrackingRegion
 
   def create(conn, params) do
-    with %{} = context <- context(conn, params),
+    with true <- TrackingRegion.tracked?(conn),
+         %{} = context <- context(conn, params),
          :ok <- RateLimiter.check_signal(context.visitor_id) do
       PageSignals.beacon(context, conn.private.phoenix_router, params)
     end

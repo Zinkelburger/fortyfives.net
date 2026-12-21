@@ -198,4 +198,16 @@ defmodule Website45sV3Web.TrackingRegionTest do
       assert html =~ ~s(data-taps="true")
     end
   end
+
+  test "a page loaded in the US that says it closed from Germany leaves nothing", %{conn: conn} do
+    us = conn |> from_country("US") |> get(~p"/rules") |> recycle()
+    closed = %{"name" => "page_exit", "path" => "/play", "how" => "closed"}
+    count = fn -> Enum.count(events(), &(&1.name == "page_exit")) end
+
+    assert us |> from_country("DE") |> post(~p"/site/signal", closed) |> response(204)
+    assert count.() == 0
+
+    assert us |> from_country("US") |> post(~p"/site/signal", closed) |> response(204)
+    assert count.() == 1
+  end
 end

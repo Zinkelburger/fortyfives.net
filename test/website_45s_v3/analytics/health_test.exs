@@ -272,4 +272,11 @@ defmodule Website45sV3.Analytics.HealthTest do
     assert Health.text(days: 1, until: until) =~ ~r/^Health for 1 day\(s\), from .+ to .+ UTC/
     assert Health.text(days: 1) =~ ~r/^Health for the last 1 day\(s\), since .+ UTC/
   end
+
+  test "an account that signs in twice is one account" do
+    user = Website45sV3.AccountsFixtures.user_fixture()
+    before = Health.report(days: 1).accounts.sign_ins
+    for _ <- 1..2, do: Website45sV3.Accounts.generate_user_session_token(user)
+    assert Health.report(days: 1).accounts.sign_ins == before + 1
+  end
 end

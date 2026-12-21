@@ -44,7 +44,9 @@ defmodule Website45sV3.MixProject do
       {:bcrypt_elixir, "~> 4.0"},
       {:phoenix, "~> 1.8.15"},
       {:phoenix_ecto, "~> 4.7.0"},
-      {:ecto_sql, "~> 3.14"},
+      # ecto_sql 3.15 goes in together with ecto 3.15 and ecto_sqlite3 0.27:
+      # with 0.26 it breaks every page of someone signed in.
+      {:ecto_sql, "~> 3.14.0"},
       {:ecto_sqlite3, "~> 0.26.0"},
       # Only the one-off PostgreSQL importer needs this driver.
       {:postgrex, "~> 0.23.0", only: :dev, runtime: false},

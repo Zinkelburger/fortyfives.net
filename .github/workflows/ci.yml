@@ -59,6 +59,9 @@ jobs:
       - name: Test browser recording lifecycle
         run: node --test assets/test/*.test.mjs
 
+      - name: Test scripts/ff
+        run: python3 -m unittest test/scripts/test_ff.py
+
       - name: Run tests
         run: mix test
 

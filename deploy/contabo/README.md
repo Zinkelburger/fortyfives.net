@@ -265,7 +265,7 @@ slots.sh retire             # stop it once it says it has no games (--force: eve
 ```
 
 Take a backup first:
-`docker exec fortyfives-db_backup-1 sh -c 'sqlite3 "$DATABASE_PATH" ".timeout 30000" ".backup /backups/fortyfives-pre-vX.db" && sqlite3 /backups/fortyfives-pre-vX.db "PRAGMA integrity_check"'`
+`docker exec fortyfives-db_backup-1 sh -c 'sqlite3 "$DATABASE_PATH" ".timeout 30000" "BEGIN; SELECT count(*) FROM sqlite_master;" ".backup /backups/fortyfives-pre-vX.db" >/dev/null && sqlite3 /backups/fortyfives-pre-vX.db "PRAGMA integrity_check"'`
 should print `ok`. Then copy `docker-compose.yml` and `nginx/slot/live.conf`
 back here and add `docs/releases/vX.md`.
 
@@ -513,11 +513,52 @@ compose file does. To pick up security fixes:
 4. Check `/healthz`, `docker compose exec -T certbot certbot renew --dry-run`,
    and copy `docker-compose.yml` back here.
 
+## Restoring a backup over the live database
+
+For a release whose migrations the old image cannot run on, or a damaged
+database. Everything since the backup is lost: games, accounts, settings.
+The site is down from step 2 to step 5, and running games end.
+
+Never copy a backup over `fortyfives.db` while its `-wal` file is beside it:
+SQLite applies the old log to the new file and corrupts it. Move all three
+files aside together, with nothing running that has them open.
+
+1. In `/home/fortyfives`, note the live slot (`# live=` in
+   `nginx/slot/live.conf`) and pick the backup:
+   `docker run --rm -v fortyfives_sqlite_backups:/backups alpine ls -la /backups`
+   (`fortyfives-pre-vX.db` is the one a deploy made before it switched).
+2. Stop everything that opens the database:
+   `docker compose stop web-blue web-green db_backup`.
+3. Swap the files. `IMAGE` is the live slot's `image:` line, `BACKUP` the file:
+
+   ```sh
+   docker run --rm --user root --entrypoint sh \
+     -v fortyfives_app_data:/data -v fortyfives_sqlite_backups:/backups IMAGE -c '
+       set -eu
+       test "$(sqlite3 /backups/BACKUP "PRAGMA integrity_check")" = ok
+       old=/data/replaced-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$old"
+       for f in /data/fortyfives.db /data/fortyfives.db-wal /data/fortyfives.db-shm; do
+         [ ! -e "$f" ] || mv "$f" "$old"/
+       done
+       cp /backups/BACKUP /data/fortyfives.db
+       chown 100:101 /data/fortyfives.db'
+   ```
+
+4. To go back to an older image too, put it in the live slot's `image:` line
+   now (`backups/release-vX/previous-image` names it).
+5. Start the live slot and the backups:
+   `docker compose up -d --no-deps web-<live> db_backup`, then check
+   `curl https://fortyfives.net/healthz` (`ok`) and `/healthz/auth`.
+6. Once the site is right, delete `/data/replaced-*`: it is as big as the
+   database. Copy `docker-compose.yml` back here if step 4 changed it.
+
 ## Rebuilding the host
 
 1. Install Docker with the Compose plugin. Create `/home/fortyfives` with
-   `docker-compose.yml`, `nginx/conf.d/site.conf`, `nginx/slot/live.conf`,
-   `scripts/backup-sqlite.sh` from this repo and an empty `certbot/www/`.
+   `docker-compose.yml`, `nginx/nginx.conf`, `nginx/conf.d/site.conf`,
+   `nginx/slot/live.conf`, `scripts/backup-sqlite.sh` from this repo and an
+   empty `certbot/www/`. Copy every file before the first `up`: Docker makes
+   a directory in the place of one that is missing, and nginx will not start.
    The slot that `live.conf` names live must have scale 1 in the compose
    file, the other scale 0.
 2. Write `.env` (mode 600) with the keys in `env.keys`. The values are in

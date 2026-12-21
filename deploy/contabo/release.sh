@@ -297,6 +297,12 @@ migrations_since() { # <old image> <version>: migration files vX adds over the o
   git diff --name-only --diff-filter=A "$old" "$2" -- priv/repo/migrations
 }
 
+without_slot_state() { # <compose file>: without the lines slots.sh rewrites
+  awk '/^  [^ #][^:]*:/ { slot = ($1 == "web-blue:" || $1 == "web-green:" || $1 == "db_backup:") }
+    slot && /^    (image|scale):/ { next }
+    { print }' "$1"
+}
+
 record() { ssh "$host" "R=$remote/backups/release-$1; $2"; }
 
 cmd_deploy() {
@@ -348,7 +354,11 @@ cmd_deploy() {
   # afterwards would lose repo edits.
   ssh "$host" "cat $remote/docker-compose.yml" > "$tmp/compose.before" && [ -s "$tmp/compose.before" ] ||
     die "could not read the host's docker-compose.yml"
-  if ! diff -u --label host --label repo "$tmp/compose.before" "$compose"; then
+  # Not the slots' images and scales: a deploy cut off after starting the
+  # idle slot has changed those on the host already.
+  without_slot_state "$tmp/compose.before" > "$tmp/compose.host"
+  without_slot_state "$compose" > "$tmp/compose.repo"
+  if ! diff -u --label host --label repo "$tmp/compose.host" "$tmp/compose.repo"; then
     [ $push = 1 ] || die "deploy/contabo/docker-compose.yml differs from the host (diff above). Pass --push-compose to upload the repo's version (the host's images and scales are kept), or copy the host's back first."
   elif [ $push = 1 ]; then
     echo "repo and host compose files already match; --push-compose not needed"
@@ -389,7 +399,8 @@ cp -p .env "$R/env.before"
 echo "$CUR" > "$R/previous-image"
 echo "$SLOT" > "$R/previous-slot"
 echo "$NEW" > "$R/new-image"
-ok=$(docker exec fortyfives-db_backup-1 sh -c "sqlite3 \"\$DATABASE_PATH\" '.timeout 30000' '.backup /backups/fortyfives-pre-$V.db' && sqlite3 /backups/fortyfives-pre-$V.db 'PRAGMA integrity_check'" </dev/null)
+# BEGIN and a read: one snapshot, or the backup starts over at every write.
+ok=$(docker exec fortyfives-db_backup-1 sh -c "sqlite3 \"\$DATABASE_PATH\" '.timeout 30000' 'BEGIN; SELECT count(*) FROM sqlite_master;' '.backup /backups/fortyfives-pre-$V.db' > /dev/null && sqlite3 /backups/fortyfives-pre-$V.db 'PRAGMA integrity_check'" </dev/null)
 [ "$ok" = ok ] || { echo "backup integrity check: $ok"; exit 1; }
 date -u +%Y-%m-%dT%H:%M:%SZ > "$R/started"
 chmod 600 "$R"/*
@@ -550,7 +561,8 @@ cmd_rollback() {
   site_check "$slot" --direct || echo "not every check passed (FAIL above)"
   copy_back
   echo "Database migrations from $v are not undone. If the old image cannot run on"
-  echo "the new schema, restore /backups/fortyfives-pre-$v.db (see deploy/contabo/README.md)."
+  echo "the new schema, restore /backups/fortyfives-pre-$v.db: deploy/contabo/README.md,"
+  echo "\"Restoring a backup over the live database\"."
   echo "Commit deploy/contabo/docker-compose.yml and nginx/slot/live.conf, and note the rollback in docs/releases/$v.md."
 }
 

@@ -243,6 +243,12 @@ cmd_wait() {
     s=$(slot_status "$d")
     if [ -n "$s" ]; then
       fails=0
+      # A switch cut off after nginx moved never told the old slot to drain:
+      # it would go on starting games for the browsers its cookie holds.
+      if [ "${s##* }" != draining ]; then
+        echo "$d was not told to drain; telling it now"
+        s=$(rpc "$d" 'IO.write(Website45sV3.Slot.drain())') || die "$d did not take the drain call"
+      fi
       [ "${s%% *}" = 0 ] && { echo "$d has no games left"; return; }
       [ "${s%% *}" = "$last" ] || echo "$(date -u +%H:%M:%S) $d: ${s%% *} game(s) still running"
       last=${s%% *}

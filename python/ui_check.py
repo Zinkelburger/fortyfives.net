@@ -137,7 +137,9 @@ class UiCheck:
             };
             """,
         )
-        if header["header"] is not None and header["header"] > MAX_HEADER_HEIGHT:
+        if header["header"] is None:
+            self.fail(where, "no site header (an error page?)")
+        elif header["header"] > MAX_HEADER_HEIGHT:
             self.fail(where, f"header is {header['header']:.0f}px tall (max {MAX_HEADER_HEIGHT})")
         if header["logo"] is not None:
             low, high = LOGO_WIDTH_RANGE

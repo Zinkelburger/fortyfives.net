@@ -1083,6 +1083,8 @@ defmodule Website45sV3Web.QueueLiveTest do
       lobby |> form("#name-form", %{name: "Bot2"}) |> render_submit()
       # Refused, the field stays open with the reason.
       assert has_element?(lobby, "#name-error", "Taken")
+      # The refused name stays in the field, to be changed and not retyped.
+      assert has_element?(lobby, "#name-input[value=Bot2]")
       # A site name is nobody's account: no sign-in offered.
       refute has_element?(lobby, "#name-error a")
       assert [{"Mom", ^user}] = PrivateQueueManager.queue_players(private_id)
@@ -1091,6 +1093,7 @@ defmodule Website45sV3Web.QueueLiveTest do
       Website45sV3.AccountsFixtures.user_fixture(%{username: "Grandpa"})
       lobby |> form("#name-form", %{name: "grandpa"}) |> render_submit()
       assert has_element?(lobby, "#name-error", "Taken · Sign in")
+      assert has_element?(lobby, "#name-input[value=grandpa]")
 
       href = "/users/log_in?" <> URI.encode_query(return_to: path, username: "grandpa")
       assert has_element?(lobby, ~s(#name-error a[href="#{href}"]), "Sign in")
@@ -1104,6 +1107,8 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       # Emptied, it is Anonymous again.
       lobby |> element("#edit-name-button") |> render_click()
+      # Reopened, the field holds the name in use, not the refused one.
+      assert has_element?(lobby, "#name-input[value=Mom]")
       lobby |> form("#name-form", %{name: " "}) |> render_submit()
       assert_push_event(lobby, "store-name", %{name: ""})
       refute has_element?(lobby, "#name-error")

@@ -88,6 +88,7 @@ defmodule Website45sV3Web.QueueLive do
         guest_name: guest_name(socket),
         name_error: nil,
         name_taken: nil,
+        name_typed: nil,
         editing_name: false,
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
@@ -1071,17 +1072,20 @@ defmodule Website45sV3Web.QueueLive do
 
     case result do
       {:ok, name} when name == socket.assigns.guest_name ->
-        {:noreply, assign(socket, name_error: nil, name_taken: nil, editing_name: false)}
+        {:noreply,
+         assign(socket, name_error: nil, name_taken: nil, name_typed: nil, editing_name: false)}
 
       {:ok, name} ->
         if RateLimiter.check_seat_move(socket.assigns.user_id) == :ok,
           do: {:noreply, rename(socket, name)},
           else: {:noreply, socket}
 
+      # The refused name stays in the field, to be changed and not retyped.
       # An account's name may be the guest's own: the refusal offers sign-in.
       {:error, message} ->
         taken = if Accounts.registered_name?(name), do: String.trim(name)
-        {:noreply, assign(socket, name_error: message, name_taken: taken)}
+        typed = String.slice(name, 0, User.max_name_length())
+        {:noreply, assign(socket, name_error: message, name_taken: taken, name_typed: typed)}
     end
   end
 
@@ -1092,7 +1096,9 @@ defmodule Website45sV3Web.QueueLive do
     do: {:noreply, assign(socket, editing_name: true)}
 
   def handle_event("cancel_name", _params, socket),
-    do: {:noreply, assign(socket, editing_name: false, name_error: nil, name_taken: nil)}
+    do:
+      {:noreply,
+       assign(socket, editing_name: false, name_error: nil, name_taken: nil, name_typed: nil)}
 
   def handle_event("join_code", %{"code" => input}, socket) when is_binary(input) do
     if blocked?(socket.assigns.active_game),
@@ -1612,7 +1618,7 @@ defmodule Website45sV3Web.QueueLive do
 
     socket
     |> assign(guest_name: name, display_name: display_name, editing_name: false)
-    |> assign(name_error: nil, name_taken: nil)
+    |> assign(name_error: nil, name_taken: nil, name_typed: nil)
     |> push_event("store-name", %{name: name || ""})
   end
 
@@ -2069,6 +2075,7 @@ defmodule Website45sV3Web.QueueLive do
   attr :guest, :boolean, default: false
   attr :guest_name, :string, default: nil
   attr :error, :string, default: nil
+  attr :typed, :string, default: nil
   attr :sign_in, :string, default: nil
   attr :editing, :boolean, default: false
 
@@ -2080,6 +2087,7 @@ defmodule Website45sV3Web.QueueLive do
         :if={@guest}
         guest_name={@guest_name}
         error={@error}
+        typed={@typed}
         sign_in={@sign_in}
         editing={@editing}
       />
@@ -2093,6 +2101,7 @@ defmodule Website45sV3Web.QueueLive do
       guest: assigns.current_user == nil,
       guest_name: assigns.guest_name,
       error: assigns.name_error,
+      typed: assigns.name_typed,
       sign_in: sign_in_path(assigns.name_taken, assigns[:lobby_path]),
       editing: assigns.editing_name
     }
@@ -2112,6 +2121,7 @@ defmodule Website45sV3Web.QueueLive do
   # the field has closed.
   attr :guest_name, :string, default: nil
   attr :error, :string, default: nil
+  attr :typed, :string, default: nil
   attr :sign_in, :string, default: nil
   attr :editing, :boolean, default: false
 
@@ -2148,7 +2158,7 @@ defmodule Website45sV3Web.QueueLive do
           id="name-input"
           name="name"
           type="text"
-          value={@guest_name}
+          value={@typed || @guest_name}
           placeholder="Anonymous"
           maxlength={@max}
           autocomplete="nickname"

@@ -93,15 +93,11 @@ defmodule Website45sV3Web.LobbyReturnTest do
   defp queued, do: QueueStarter.players() |> elem(1) |> Enum.map(&elem(&1, 1))
   defp queued?(id), do: id in queued()
 
-  # Kills a named process and waits for the one its supervisor starts.
+  # Through the supervisor: killed, it would count toward the restarts after
+  # which the supervisor gives up and takes the app down.
   defp restart(name) do
-    old = Process.whereis(name)
-
-    capture_log(fn ->
-      Process.exit(old, :kill)
-      wait_until(fn -> Process.whereis(name) not in [nil, old] end)
-      :sys.get_state(name)
-    end)
+    :ok = Supervisor.terminate_child(Website45sV3.Supervisor, name)
+    {:ok, _pid} = Supervisor.restart_child(Website45sV3.Supervisor, name)
   end
 
   defp lobby(owner) do

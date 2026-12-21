@@ -95,7 +95,7 @@ defmodule Website45sV3Web.TableTapsTest do
     _ = GameController.get_game_state(pid)
     render_click(brians, "start_now")
     second = next_game(brian, first)
-    assert render(jos) =~ "Join game"
+    wait_until(fn -> render(jos) =~ "Join game" end)
 
     brians = open(conn, second, brian)
     finish(pid_of(second))

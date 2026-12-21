@@ -12,7 +12,7 @@ permissions:
 env:
   MIX_ENV: test
   ELIXIR_VERSION: "1.20.5"
-  OTP_VERSION: "29.1"
+  OTP_VERSION: "29.2"
 
 jobs:
   test:

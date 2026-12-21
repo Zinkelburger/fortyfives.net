@@ -1,4 +1,4 @@
-FROM docker.io/hexpm/elixir:1.20.5-erlang-29.1.3-alpine-3.24.4@sha256:f6f8f3ee86a523d4e97d8bbb584ff625a831c1258cbac1b97f6735696373f93d
+FROM docker.io/hexpm/elixir:1.20.5-erlang-29.2.1-alpine-3.24.4@sha256:e67d3c48981145f562c620791a160c1b641a079d7d7fbe39ba79c14a4d370649
 
 # Install build dependencies
 RUN apk update && \

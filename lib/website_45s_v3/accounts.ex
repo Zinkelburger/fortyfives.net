@@ -12,6 +12,7 @@ defmodule Website45sV3.Accounts do
   alias Website45sV3.Analytics.Replay
   alias Website45sV3.Game.{GameController, GameEvents, GameLog}
   alias Website45sV3.Repo
+  alias Website45sV3.Security.RateLimiter
 
   # Account changes are logged by user id, never by email or username, so
   # the logs say what happened to an account without holding personal data.
@@ -65,6 +66,12 @@ defmodule Website45sV3.Accounts do
   def get_user_by_username_and_password(username, password)
       when is_binary(username) and is_binary(password) do
     user = Repo.get_by(User, username: username)
+    if User.valid_password?(user, password), do: user
+  end
+
+  @doc "The user with this id, if the password is theirs."
+  def get_user_by_id_and_password(id, password) when is_integer(id) and is_binary(password) do
+    user = Repo.get(User, id)
     if User.valid_password?(user, password), do: user
   end
 
@@ -173,14 +180,13 @@ defmodule Website45sV3.Accounts do
   """
   def guest_name(name) when is_binary(name) do
     name = String.trim(name)
-    lower = String.downcase(name)
 
     cond do
+      User.reserved_name?(name) ->
+        {:error, "Taken"}
+
       error = User.name_error(name) ->
         {:error, error}
-
-      Regex.match?(~r/\A(anonymous|bot)\d*\z/, lower) ->
-        {:error, "Taken"}
 
       registered_name?(name) ->
         {:error, "Taken"}
@@ -197,8 +203,15 @@ defmodule Website45sV3.Accounts do
   refused such a name may be its owner, signed out.
   """
   def registered_name?(name) when is_binary(name) do
-    lower = name |> String.trim() |> String.downcase()
-    Repo.exists?(from u in User, where: fragment("lower(?)", u.username) == ^lower)
+    name = String.trim(name)
+    lower = String.downcase(name)
+
+    # SQLite's `lower` leaves "É" alone and Elixir's does not, so the name as
+    # it was typed is compared too.
+    Repo.exists?(
+      from u in User,
+        where: fragment("lower(?)", u.username) == ^lower or u.username == ^name
+    )
   end
 
   @doc """
@@ -338,6 +351,8 @@ defmodule Website45sV3.Accounts do
     |> case do
       {:ok, %{user: user, sessions: sessions}} ->
         disconnect_sessions(sessions, Keyword.get(opts, :keep_session))
+        # The wrong guesses were at the old password.
+        RateLimiter.reset_login_account({:user, user.id})
         log_change({:ok, user}, "Password changed")
 
       {:error, :user, changeset, _} ->
@@ -682,7 +697,13 @@ defmodule Website45sV3.Accounts do
 
   @doc """
   Resets the user password, revoking every session and disconnecting their
-  open LiveView sockets.
+  open LiveView sockets, except the one of the session token given as
+  `keep_session:` (the page asking, which then sends the browser away itself).
+
+  The link came to the account's address, so a reset also confirms the
+  account: signing in with Google can link to it from then on
+  (`get_or_create_google_user/1`). Wrong guesses at the old password no
+  longer count against signing in.
 
   ## Examples
 
@@ -693,14 +714,18 @@ defmodule Website45sV3.Accounts do
       {:error, %Ecto.Changeset{}}
 
   """
-  def reset_user_password(user, attrs) do
+  def reset_user_password(user, attrs, opts \\ []) do
+    changeset = User.password_changeset(user, attrs)
+    changeset = if user.confirmed_at, do: changeset, else: User.confirm_changeset(changeset)
+
     Ecto.Multi.new()
-    |> Ecto.Multi.update(:user, User.password_changeset(user, attrs))
+    |> Ecto.Multi.update(:user, changeset)
     |> revoke_all_tokens(user)
     |> Repo.transaction()
     |> case do
       {:ok, %{user: user, sessions: sessions}} ->
-        disconnect_sessions(sessions, nil)
+        disconnect_sessions(sessions, Keyword.get(opts, :keep_session))
+        RateLimiter.reset_login_account({:user, user.id})
         log_change({:ok, user}, "Password reset")
 
       {:error, :user, changeset, _} ->

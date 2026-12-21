@@ -45,8 +45,11 @@ defmodule Website45sV3Web.UserResetPasswordLive do
     """
   end
 
-  def mount(params, _session, socket) do
-    socket = assign_user_and_token(socket, params)
+  def mount(params, session, socket) do
+    socket =
+      socket
+      |> assign(:session_token, session["user_token"])
+      |> assign_user_and_token(params)
 
     form_source =
       case socket.assigns do
@@ -72,7 +75,9 @@ defmodule Website45sV3Web.UserResetPasswordLive do
         {:noreply, expired_token(socket)}
 
       user ->
-        case Accounts.reset_user_password(user, user_params) do
+        case Accounts.reset_user_password(user, user_params,
+               keep_session: socket.assigns.session_token
+             ) do
           {:ok, _} ->
             {:noreply,
              socket

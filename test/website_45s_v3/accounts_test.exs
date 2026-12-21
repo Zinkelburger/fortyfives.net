@@ -652,6 +652,32 @@ defmodule Website45sV3.AccountsTest do
     end
   end
 
+  test "a bot's name, or Anonymous, is no account's" do
+    for name <- ~w(Bot1 bot22 BOT Anonymous anonymous7) do
+      assert {:error, changeset} = Accounts.register_user(valid_user_attributes(username: name))
+      assert "has already been taken" in errors_on(changeset).username
+      assert Accounts.guest_name(name) == {:error, "Taken"}
+    end
+
+    assert {:ok, _} = Accounts.register_user(valid_user_attributes(username: "Botany1"))
+  end
+
+  test "a password reset confirms the address, and leaves the page it was done on connected" do
+    user = user_fixture()
+    refute user.confirmed_at
+    [here, elsewhere] = for _ <- 1..2, do: Accounts.generate_user_session_token(user)
+    [mine, other] = topics = Enum.map([here, elsewhere], &Accounts.live_socket_id/1)
+    for topic <- topics, do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, topic)
+
+    {:ok, user} =
+      Accounts.reset_user_password(user, %{password: "new valid password"}, keep_session: here)
+
+    assert user.confirmed_at
+    refute Accounts.get_user_by_session_token(here)
+    assert_receive %Phoenix.Socket.Broadcast{topic: ^other, event: "disconnect"}
+    refute_received %Phoenix.Socket.Broadcast{topic: ^mine}
+  end
+
   describe "reset_user_password/2" do
     setup do
       %{user: user_fixture()}

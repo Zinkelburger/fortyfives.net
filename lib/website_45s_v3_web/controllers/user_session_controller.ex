@@ -49,31 +49,32 @@ defmodule Website45sV3Web.UserSessionController do
     end
   end
 
-  # Submitted automatically right after registration (see the registration
-  # LiveView's `phx-trigger-action`), so a failure here means the account
-  # exists but the browser could not be signed in to it.
+  # Submitted automatically right after registration or a password change
+  # (`phx-trigger-action`). The token says which account it is: the page's own
+  # idea of its email may be out of date. After registration, a failure here
+  # means the account exists but the browser could not be signed in to it.
   defp check_credentials(
          conn,
-         %{"user" => %{"username" => username, "password" => password}},
+         %{"user" => %{"password" => password}} = params,
          identifier,
          info,
          expected_user_id,
          account_key
        )
-       when is_integer(expected_user_id) and is_binary(username) and is_binary(password) do
-    user = Accounts.get_user_by_username_and_password(username, password)
-
-    if authorized_user?(user, expected_user_id) do
+       when is_integer(expected_user_id) and is_binary(password) do
+    if user = Accounts.get_user_by_id_and_password(expected_user_id, password) do
       succeed(conn, user, info, account_key)
     else
       RateLimiter.record_login_failure(account_key)
 
-      login_error(
-        conn,
-        identifier,
-        "Your account was created, but we could not sign you in automatically. " <>
-          "Please log in with your new password."
-      )
+      message =
+        if params["_action"] == "registered",
+          do:
+            "Your account was created, but we could not sign you in automatically. " <>
+              "Please log in with your new password.",
+          else: invalid_credentials_message(identifier)
+
+      login_error(conn, identifier, message)
     end
   end
 
@@ -82,13 +83,11 @@ defmodule Website45sV3Web.UserSessionController do
          %{"user" => %{"password" => password}},
          identifier,
          info,
-         expected_user_id,
+         nil,
          account_key
        )
        when is_binary(identifier) and is_binary(password) do
-    user = get_user_by_login_identifier(identifier, password)
-
-    if authorized_user?(user, expected_user_id) do
+    if user = get_user_by_login_identifier(identifier, password) do
       succeed(conn, user, info, account_key)
     else
       RateLimiter.record_login_failure(account_key)
@@ -155,20 +154,15 @@ defmodule Website45sV3Web.UserSessionController do
       "You can request a new one from the Resend confirmation page (/users/confirm)."
   end
 
-  defp authorized_user?(nil, _expected_user_id), do: false
-  defp authorized_user?(_user, nil), do: true
-  defp authorized_user?(user, expected_user_id), do: user.id == expected_user_id
-
   # The identifier the visitor typed, or nil when it is absent or not a
   # string (a repeated `[]` param arrives as a list).
-  defp login_identifier(params) do
+  defp login_identifier(%{"user" => %{} = user}) do
     Enum.find_value(["username_or_email", "username", "email"], fn key ->
-      case get_in(params, ["user", key]) do
-        value when is_binary(value) -> value
-        _ -> nil
-      end
+      if is_binary(user[key]), do: user[key]
     end)
   end
+
+  defp login_identifier(_params), do: nil
 
   defp login_account_key(identifier) when is_binary(identifier) do
     user =

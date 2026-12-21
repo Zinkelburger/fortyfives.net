@@ -3,10 +3,22 @@ defmodule Website45sV3Web.AuthController do
 
   require Logger
 
-  plug Ueberauth
+  @ueberauth Ueberauth.init([])
+
+  plug :ueberauth
 
   alias Website45sV3.Accounts
   alias Website45sV3Web.UserAuth
+
+  # The strategy raises on answers it does not expect: Google down, or an
+  # error page in place of a token.
+  defp ueberauth(conn, _opts) do
+    Ueberauth.call(conn, @ueberauth)
+  rescue
+    error ->
+      Logger.warning("Google sign-in raised: #{inspect(error.__struct__)}")
+      conn |> authentication_failed() |> halt()
+  end
 
   def request(conn, _params), do: redirect(conn, to: "/")
 
@@ -28,6 +40,10 @@ defmodule Website45sV3Web.AuthController do
   def callback(%{assigns: %{ueberauth_failure: failure}} = conn, _params) do
     Logger.info("Google sign-in failed: #{inspect(failure.errors)}")
 
+    authentication_failed(conn)
+  end
+
+  defp authentication_failed(conn) do
     conn
     |> put_flash(:error, "Authentication failed")
     |> redirect(to: ~p"/users/log_in")

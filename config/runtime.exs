@@ -169,7 +169,15 @@ if config_env() == :prod do
     adapter: Bamboo.SesAdapter,
     access_key_id: System.fetch_env!("AWS_ACCESS_KEY_ID"),
     secret_access_key: System.fetch_env!("AWS_SECRET_ACCESS_KEY"),
-    region: System.get_env("AWS_SES_REGION", "us-east-1")
+    region: System.get_env("AWS_SES_REGION", "us-east-1"),
+    # Mail is sent while the player waits for the page to answer: two tries,
+    # not ExAws's ten.
+    ex_aws: [retries: [max_attempts: 2, base_backoff_in_ms: 10, max_backoff_in_ms: 1_000]]
+
+  config :ex_aws, :hackney_opts, connect_timeout: 4_000, recv_timeout: 8_000
+
+  # Google's token and profile answers, waited for in the sign-in request.
+  config :oauth2, adapter: {Tesla.Adapter.Httpc, connect_timeout: 4_000, timeout: 8_000}
 
   config :ueberauth, Ueberauth.Strategy.Google.OAuth,
     client_id: System.fetch_env!("GOOGLE_CLIENT_ID"),

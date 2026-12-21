@@ -29,6 +29,55 @@ defmodule Website45sV3Web.AuthControllerTest do
     end
   end
 
+  defmodule GoogleErrorPage do
+    @moduledoc false
+    @behaviour Tesla.Adapter
+
+    def call(env, _opts) do
+      {:ok, %{env | status: 502, headers: [{"content-type", "text/html"}], body: "<html>"}}
+    end
+  end
+
+  describe "Google answering with an error page" do
+    setup do
+      oauth = Ueberauth.Strategy.Google.OAuth
+      changes = [{:oauth2, :adapter, GoogleErrorPage}]
+      changes = [{:ueberauth, oauth, [client_id: "a", client_secret: "b"]} | changes]
+
+      for {app, key, value} <- changes do
+        previous = Application.fetch_env(app, key)
+        Application.put_env(app, key, value)
+
+        on_exit(fn ->
+          case previous do
+            {:ok, value} -> Application.put_env(app, key, value)
+            :error -> Application.delete_env(app, key)
+          end
+        end)
+      end
+
+      :ok
+    end
+
+    test "is a failed sign-in, not an error page of ours", %{conn: conn} do
+      conn = get(conn, ~p"/auth/google")
+      query = conn |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          conn =
+            conn
+            |> recycle()
+            |> get(~p"/auth/google/callback?#{[code: "x", state: query["state"]]}")
+
+          assert redirected_to(conn) == ~p"/users/log_in"
+          assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Authentication failed"
+        end)
+
+      assert log =~ "Google sign-in raised"
+    end
+  end
+
   describe "callback/2 with a Google identity" do
     test "creates and signs in a new user", %{conn: conn} do
       conn = callback_with(conn, google_auth(email: "brand.new@example.com"))

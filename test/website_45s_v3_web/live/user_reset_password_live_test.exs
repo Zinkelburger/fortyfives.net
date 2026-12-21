@@ -78,6 +78,34 @@ defmodule Website45sV3Web.UserResetPasswordLiveTest do
       assert Accounts.get_user_by_email_and_password(user.email, "new valid password")
     end
 
+    # Settings asks for the password they have forgotten.
+    test "works in a signed-in browser, which it signs out", %{
+      conn: conn,
+      token: token,
+      user: user
+    } do
+      conn = log_in_user(conn, user)
+      session = get_session(conn, :user_token)
+      Website45sV3Web.Endpoint.subscribe(Accounts.live_socket_id(session))
+      {:ok, lv, _html} = live(conn, ~p"/users/reset_password/#{token}")
+
+      {:ok, conn} =
+        lv
+        |> form("#reset_password_form",
+          user: %{
+            "password" => "new valid password",
+            "password_confirmation" => "new valid password"
+          }
+        )
+        |> render_submit()
+        |> follow_redirect(conn, ~p"/users/log_in")
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "Password reset successfully"
+      refute Accounts.get_user_by_session_token(session)
+      # Closing this page's own socket would lose the redirect.
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+    end
+
     test "refuses a token that expired after the page was opened",
          %{conn: conn, token: token, user: user} do
       {:ok, lv, _html} = live(conn, ~p"/users/reset_password/#{token}")

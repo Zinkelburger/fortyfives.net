@@ -188,6 +188,14 @@ defmodule Website45sV3.Accounts.User do
     end
   end
 
+  @doc """
+  Whether `name` is one the site gives bots and players who have not picked
+  one ("Bot1", "Anonymous12"). Nobody else may have it: deleting an account
+  takes its name out of past games, and would take the bots' with it.
+  """
+  def reserved_name?(name) when is_binary(name),
+    do: Regex.match?(~r/\A(anonymous|bot)\d*\z/i, name)
+
   @doc "The longest a name may be, an account's or a guest's."
   def max_name_length, do: @max_name_length
 
@@ -242,6 +250,9 @@ defmodule Website45sV3.Accounts.User do
     |> validate_length(:username, min: 3)
     |> validate_length(:username, max: @max_name_length)
     |> validate_banned_words()
+    |> validate_change(:username, fn :username, name ->
+      if reserved_name?(name), do: [username: "has already been taken"], else: []
+    end)
     # \A and \z, not ^ and $: `$` also matches before a trailing newline, so
     # the line anchors would let "name\n" through the control-character screen.
     |> validate_format(:username, ~r/\A[\p{L}\p{N}_.-]+\z/u,

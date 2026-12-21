@@ -149,7 +149,6 @@ defmodule Website45sV3Web.Router do
       live "/users/register", UserRegistrationLive, :new
       live "/users/log_in", UserLoginLive, :new
       live "/users/reset_password", UserForgotPasswordLive, :new
-      live "/users/reset_password/:token", UserResetPasswordLive, :edit
     end
 
     post "/users/log_in", UserSessionController, :create
@@ -234,6 +233,9 @@ defmodule Website45sV3Web.Router do
         {Website45sV3Web.ClientEvents, :default},
         {Website45sV3Web.SlotRouting, :default}
       ] do
+      # Works signed in too: changing the password in Settings asks for the
+      # one the player has forgotten.
+      live "/users/reset_password/:token", UserResetPasswordLive, :edit
       live "/users/confirm/:token", UserConfirmationLive, :edit
       live "/users/confirm", UserConfirmationInstructionsLive, :new
     end

@@ -9,6 +9,11 @@ defmodule Website45sV3Web.UserSessionControllerTest do
     %{user: user_fixture()}
   end
 
+  test "a sign-in with no form in it is refused", %{conn: conn} do
+    assert conn |> post(~p"/users/log_in", %{"user" => "abc"}) |> redirected_to() ==
+             ~p"/users/log_in"
+  end
+
   describe "POST /users/log_in" do
     test "logs the user in", %{conn: conn, user: user} do
       conn =
@@ -139,6 +144,63 @@ defmodule Website45sV3Web.UserSessionControllerTest do
                conn.resp_cookies["_website45s_v3_web_user_remember_me"]
 
       assert new_cookie != old_cookie
+    end
+
+    # The settings page was opened before the address changed in another tab.
+    test "a password update signs in with an out-of-date address", %{conn: conn, user: user} do
+      conn =
+        post(conn, ~p"/users/log_in", %{
+          "_action" => "password_updated",
+          "post_auth_token" => post_auth_token(:password_updated, user),
+          "user" => %{"email" => "old@example.com", "password" => valid_user_password()}
+        })
+
+      assert redirected_to(conn) == ~p"/users/settings"
+      assert get_session(conn, :user_token)
+    end
+
+    test "a password update's token signs in to its own account only", %{conn: conn, user: user} do
+      other = user_fixture(%{password: "another valid password"})
+
+      conn =
+        post(conn, ~p"/users/log_in", %{
+          "_action" => "password_updated",
+          "post_auth_token" => post_auth_token(:password_updated, user),
+          "user" => %{"email" => other.email, "password" => "another valid password"}
+        })
+
+      refute get_session(conn, :user_token)
+      assert Phoenix.Flash.get(conn.assigns.flash, :login_error) == "Invalid email or password"
+    end
+
+    for change <- [:reset, :settings] do
+      test "a new password (#{change}) lifts the wrong-guess lock", %{conn: conn, user: user} do
+        guess = fn password ->
+          post(conn, ~p"/users/log_in", %{
+            "user" => %{"username_or_email" => user.email, "password" => password}
+          })
+        end
+
+        locked =
+          Enum.find_value(1..50, fn _ ->
+            refused = guess.("wrong password")
+            Phoenix.Flash.get(refused.assigns.flash, :login_error) =~ "Too many failed attempts"
+          end)
+
+        assert locked
+        new = %{password: "a new valid password", password_confirmation: "a new valid password"}
+
+        {:ok, _} =
+          case unquote(change) do
+            :reset ->
+              Website45sV3.Accounts.reset_user_password(user, new)
+
+            :settings ->
+              Website45sV3.Accounts.update_user_password(user, valid_user_password(), new)
+          end
+
+        assert get_session(guess.("a new valid password"), :user_token)
+      end
     end
 
     test "redirects to login page with invalid credentials", %{conn: conn} do

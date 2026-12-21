@@ -40,10 +40,14 @@ defmodule Website45sV3Web.UserAuth do
   # A sign-in lasts 60 days from its last renewal, not from the day of signing
   # in: once its token is this old, the next page load swaps it for a new one
   # (and a new 60-day cookie). Someone who plays every week is never signed
-  # out. The old token is left to expire: another tab may still be loading
-  # with it. Page loads only, so signing out (a DELETE) deletes the token the
-  # browser holds, not one minted a moment before.
+  # out. The old token stays good, since another tab may still be open or
+  # loading with it, and the session remembers it: logging out ends every
+  # token this browser has had, so no tab is left signed in. Page loads only,
+  # so signing out (a DELETE) deletes the token the browser holds, not one
+  # minted a moment before.
   @session_reissue_age_in_days 7
+  # As many as can still be good: one a week for 60 days.
+  @max_earlier_tokens 9
 
   # Separate from the session cookie so closing a mobile browser or in-app
   # webview doesn't orphan a seat in a running or paused game (which waits 30
@@ -109,11 +113,9 @@ defmodule Website45sV3Web.UserAuth do
   It clears all session data for safety. See renew_session.
   """
   def log_out_user(conn) do
-    user_token = get_session(conn, :user_token)
-    user_token && Accounts.delete_user_session_token(user_token)
-
-    if live_socket_id = get_session(conn, :live_socket_id) do
-      Website45sV3Web.Endpoint.broadcast(live_socket_id, "disconnect", %{})
+    for token <- [get_session(conn, :user_token) | earlier_tokens(conn)], token do
+      Accounts.delete_user_session_token(token)
+      Website45sV3Web.Endpoint.broadcast(Accounts.live_socket_id(token), "disconnect", %{})
     end
 
     conn
@@ -151,13 +153,22 @@ defmodule Website45sV3Web.UserAuth do
     if NaiveDateTime.diff(NaiveDateTime.utc_now(), issued_at, :day) >=
          @session_reissue_age_in_days do
       token = Accounts.generate_user_session_token(user)
-      conn |> put_token_in_session(token) |> put_remember_me_cookie(token)
+
+      earlier =
+        Enum.take([get_session(conn, :user_token) | earlier_tokens(conn)], @max_earlier_tokens)
+
+      conn
+      |> put_token_in_session(token)
+      |> put_session(:earlier_user_tokens, earlier)
+      |> put_remember_me_cookie(token)
     else
       conn
     end
   end
 
   defp maybe_reissue_token(conn, _user, _issued_at), do: conn
+
+  defp earlier_tokens(conn), do: get_session(conn, :earlier_user_tokens) || []
 
   defp ensure_player_id(conn) do
     {player_id, conn} = resolve_player_id(conn)

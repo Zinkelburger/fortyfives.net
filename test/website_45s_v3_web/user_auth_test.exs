@@ -128,15 +128,39 @@ defmodule Website45sV3Web.UserAuthTest do
       refute Accounts.get_user_by_session_token(user_token)
     end
 
-    test "broadcasts to the given live_socket_id", %{conn: conn} do
-      live_socket_id = "users_sessions:abcdef-token"
+    test "closes the open pages of the sign-in", %{conn: conn, user: user} do
+      token = Accounts.generate_user_session_token(user)
+      live_socket_id = Accounts.live_socket_id(token)
       Website45sV3Web.Endpoint.subscribe(live_socket_id)
 
       conn
-      |> put_session(:live_socket_id, live_socket_id)
+      |> put_session(:user_token, token)
       |> UserAuth.log_out_user()
 
       assert_receive %Phoenix.Socket.Broadcast{event: "disconnect", topic: ^live_socket_id}
+    end
+
+    # The weekly renewal gives the browser a new token; a tab opened before it
+    # is still on the old one.
+    test "signs out the tabs opened before a renewal", %{conn: conn, user: user} do
+      first = aged_session_token(user, 16)
+      conn = conn |> put_session(:user_token, first) |> UserAuth.fetch_current_user([])
+      second = get_session(conn, :user_token)
+      age_session_token(second, 8)
+      conn = UserAuth.fetch_current_user(conn, [])
+      third = get_session(conn, :user_token)
+      assert length(Enum.uniq([first, second, third])) == 3
+
+      topics = Enum.map([first, second, third], &Accounts.live_socket_id/1)
+      Enum.each(topics, &Website45sV3Web.Endpoint.subscribe/1)
+
+      conn = UserAuth.log_out_user(conn)
+
+      for topic <- topics,
+          do: assert_receive(%Phoenix.Socket.Broadcast{event: "disconnect", topic: ^topic})
+
+      for token <- [first, second, third], do: refute(Accounts.get_user_by_session_token(token))
+      refute get_session(conn, :earlier_user_tokens)
     end
 
     test "works even if user is already logged out", %{conn: conn} do
@@ -175,6 +199,11 @@ defmodule Website45sV3Web.UserAuthTest do
     # never signed out.
     defp aged_session_token(user, days) do
       token = Accounts.generate_user_session_token(user)
+      age_session_token(token, days)
+      token
+    end
+
+    defp age_session_token(token, days) do
       issued_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -days * 86_400)
 
       {1, _} =
@@ -182,8 +211,6 @@ defmodule Website45sV3Web.UserAuthTest do
           from(t in Website45sV3.Accounts.UserToken, where: t.token == ^token),
           set: [inserted_at: NaiveDateTime.truncate(issued_at, :second)]
         )
-
-      token
     end
 
     defp signed_remember_cookie(conn, token) do

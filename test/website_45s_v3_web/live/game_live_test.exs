@@ -496,16 +496,21 @@ defmodule Website45sV3Web.GameLiveTest do
       {game_name, _pid} = start_game(user)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
 
-      # Forty at once are let through; the rest of the hundred are not
-      # handled, so the batch among them opens no tap log.
+      # Forty at once are let through, and events nothing handles use them up.
+      # After that twenty a second are, so how many of the batches are stored
+      # depends on how long it all took: on a busy machine, one or two.
+      started = System.monotonic_time(:millisecond)
+
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          for _ <- 1..100, do: render_hook(view, "toggle_score_overlay", %{})
-          render_hook(view, "taps", tap_batch())
+          for _ <- 1..100, do: render_hook(view, "nothing", %{})
+          for _ <- 1..20, do: render_hook(view, "taps", tap_batch())
         end)
 
+      elapsed = System.monotonic_time(:millisecond) - started
+
       assert log =~ "events over 20 a second dropped"
-      assert Analytics.list_replays(game_name: game_name) == []
+      assert length(Analytics.list_clicks(game_name)) <= 1 + elapsed * 20 / 1000
       assert Process.alive?(view.pid)
     end
 

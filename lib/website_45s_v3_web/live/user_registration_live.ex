@@ -60,6 +60,7 @@ defmodule Website45sV3Web.UserRegistrationLive do
             field={@form[:username]}
             type="text"
             label="Username"
+            autocomplete="username"
             required
             phx-debounce="400"
             background_color="071f31"
@@ -69,6 +70,7 @@ defmodule Website45sV3Web.UserRegistrationLive do
           field={@form[:email]}
           type="email"
           label="Email"
+          autocomplete="email"
           required
           phx-debounce="400"
           background_color="071f31"

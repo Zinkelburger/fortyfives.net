@@ -526,6 +526,19 @@ defmodule Website45sV3.Accounts do
   end
 
   @doc """
+  The user with the given signed token and when that token was issued, as
+  `{user, inserted_at}`, or nil. One query: it runs on every page load.
+  """
+  def get_user_and_issue_time_by_session_token(token) do
+    {:ok, query} = UserToken.verify_session_token_query(token)
+
+    query
+    |> Ecto.Query.exclude(:select)
+    |> select([token, user], {user, token.inserted_at})
+    |> Repo.one()
+  end
+
+  @doc """
   Deletes the signed token with the given context.
   """
   def delete_user_session_token(token) do

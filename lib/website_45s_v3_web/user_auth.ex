@@ -36,6 +36,14 @@ defmodule Website45sV3Web.UserAuth do
     http_only: true
   ]
 
+  # A sign-in lasts 60 days from its last renewal, not from the day of signing
+  # in: once its token is this old, the next page load swaps it for a new one
+  # (and a new 60-day cookie, if the browser has one). Someone who plays every
+  # week is never signed out. The old token is left to expire: another tab may
+  # still be loading with it. Page loads only, so signing out (a DELETE)
+  # deletes the token the browser holds, not one minted a moment before.
+  @session_reissue_age_in_days 7
+
   # Separate from the session cookie so closing a mobile browser or in-app
   # webview doesn't orphan a seat in a running or paused game (which waits 30
   # minutes) without extending non-remember-me logins. Every page load renews
@@ -80,6 +88,15 @@ defmodule Website45sV3Web.UserAuth do
 
   defp maybe_write_remember_me_cookie(conn, _token, _params) do
     conn
+  end
+
+  @doc """
+  Whether this browser carries the 60-day remember-me cookie. It says what
+  the browser was given, not that its token is still good.
+  """
+  def remembered?(conn) do
+    conn = fetch_cookies(conn, signed: [@remember_me_cookie])
+    is_binary(conn.cookies[@remember_me_cookie])
   end
 
   # Renews the session ID and erases the whole session to avoid fixation
@@ -130,12 +147,33 @@ defmodule Website45sV3Web.UserAuth do
   """
   def fetch_current_user(conn, _opts) do
     {user_token, conn} = ensure_user_token(conn)
-    user = user_token && Accounts.get_user_by_session_token(user_token)
+
+    {user, conn} =
+      case user_token && Accounts.get_user_and_issue_time_by_session_token(user_token) do
+        {user, issued_at} -> {user, maybe_reissue_token(conn, user, issued_at)}
+        _ -> {nil, conn}
+      end
 
     conn
     |> assign(:current_user, user)
     |> ensure_player_id()
   end
+
+  defp maybe_reissue_token(%{method: "GET"} = conn, user, issued_at) do
+    if NaiveDateTime.diff(NaiveDateTime.utc_now(), issued_at, :day) >=
+         @session_reissue_age_in_days do
+      token = Accounts.generate_user_session_token(user)
+      conn = put_token_in_session(conn, token)
+
+      if remembered?(conn),
+        do: put_resp_cookie(conn, @remember_me_cookie, token, @remember_me_options),
+        else: conn
+    else
+      conn
+    end
+  end
+
+  defp maybe_reissue_token(conn, _user, _issued_at), do: conn
 
   defp ensure_player_id(conn) do
     {player_id, conn} = resolve_player_id(conn)

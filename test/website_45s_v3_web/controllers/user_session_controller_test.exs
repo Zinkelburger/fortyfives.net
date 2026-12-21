@@ -104,6 +104,44 @@ defmodule Website45sV3Web.UserSessionControllerTest do
       assert redirected_to(conn) == ~p"/users/settings"
       assert get_session(conn, :user_token)
       refute Phoenix.Flash.get(conn.assigns.flash, :info)
+      # This browser had no 60-day sign-in, so it is not given one.
+      refute conn.resp_cookies["_website45s_v3_web_user_remember_me"]
+    end
+
+    test "a password update keeps the browser's 60-day sign-in", %{conn: conn, user: user} do
+      remembered =
+        post(conn, ~p"/users/log_in", %{
+          "user" => %{
+            "username_or_email" => user.email,
+            "password" => valid_user_password(),
+            "remember_me" => "true"
+          }
+        })
+
+      %{value: old_cookie} = remembered.resp_cookies["_website45s_v3_web_user_remember_me"]
+
+      # The change revokes every sign-in of the account, that cookie's too.
+      {:ok, _} =
+        Website45sV3.Accounts.update_user_password(user, valid_user_password(), %{
+          "password" => "a new valid password",
+          "password_confirmation" => "a new valid password"
+        })
+
+      conn =
+        build_conn()
+        |> put_req_cookie("_website45s_v3_web_user_remember_me", old_cookie)
+        |> post(~p"/users/log_in", %{
+          "_action" => "password_updated",
+          "post_auth_token" => post_auth_token(:password_updated, user),
+          "user" => %{"email" => user.email, "password" => "a new valid password"}
+        })
+
+      assert redirected_to(conn) == ~p"/users/settings"
+
+      assert %{value: new_cookie, max_age: 5_184_000} =
+               conn.resp_cookies["_website45s_v3_web_user_remember_me"]
+
+      assert new_cookie != old_cookie
     end
 
     test "redirects to login page with invalid credentials", %{conn: conn} do

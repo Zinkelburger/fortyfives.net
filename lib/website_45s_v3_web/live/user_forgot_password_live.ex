@@ -26,6 +26,7 @@ defmodule Website45sV3Web.UserForgotPasswordLive do
           field={@form[:email]}
           type="email"
           placeholder="Email"
+          autocomplete="email"
           required
           background_color="041624"
         />

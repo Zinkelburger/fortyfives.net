@@ -1,4 +1,5 @@
 """Sign up, sign out and sign in again with a password, through Turnstile.
+Both sign-ins must outlast the browser closing (the session cookie going).
 
     python python/auth_e2e.py --url http://localhost:4000
 
@@ -51,6 +52,15 @@ def token_ready(d):
         "return (document.querySelector('[name=cf-turnstile-response]') || {}).value")
 
 
+def close_browser(d, base):
+    """What closing the browser does to the sign-in: the session cookie goes,
+    the 60-day one stays. Returns whether the next page load is signed in."""
+    d.delete_cookie("_website_45s_v3_key")
+    d.get(f"{base}/")
+    wait_for(lambda: "Log out" in page_text(d) or "Log in" in page_text(d), "home page")
+    return "Log out" in page_text(d)
+
+
 def submit(d, label):
     d.find_element(By.XPATH, f"//form//button[contains(., '{label}')]").click()
 
@@ -75,6 +85,9 @@ def main():
         submit(d, "Create an account")
         wait_for(lambda: "Log out" in page_text(d), "registration")
         print("PASS  registration signed the new account in")
+        if not close_browser(d, base):
+            raise AssertionError("signed out after sign-up once the session cookie was gone")
+        print("PASS  still signed in after the browser closes")
 
         d.find_element(By.LINK_TEXT, "Log out").click()
         wait_for(lambda: "Log in" in page_text(d), "sign-out")
@@ -94,6 +107,10 @@ def main():
             if expected not in text:
                 raise AssertionError(f"expected {expected!r}, page said: {text[:300]!r}")
             print(f"PASS  password sign-in: {expected}")
+        # "Keep me logged in" starts ticked.
+        if not close_browser(d, base):
+            raise AssertionError("signed out after sign-in once the session cookie was gone")
+        print("PASS  still signed in after the browser closes")
     except Exception as exc:
         print(f"FAIL  {exc}")
         d.save_screenshot("auth_e2e_failure.png")

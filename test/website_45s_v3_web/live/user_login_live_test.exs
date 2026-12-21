@@ -13,6 +13,13 @@ defmodule Website45sV3Web.UserLoginLiveTest do
       assert html =~ "Forgot your password?"
     end
 
+    test "Keep me logged in starts ticked", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/users/log_in")
+
+      assert has_element?(lv, ~s(input[type=checkbox][name="user[remember_me]"][checked]))
+      assert has_element?(lv, ~s(input[name="user[username_or_email]"][autocomplete=username]))
+    end
+
     test "redirects if already logged in", %{conn: conn} do
       result =
         conn

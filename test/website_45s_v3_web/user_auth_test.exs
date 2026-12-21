@@ -7,6 +7,7 @@ defmodule Website45sV3Web.UserAuthTest do
   alias Website45sV3Web.UserAuth
   import Phoenix.LiveViewTest
   import Website45sV3.AccountsFixtures
+  import Ecto.Query, only: [from: 2]
 
   @remember_me_cookie "_website45s_v3_web_user_remember_me"
   @player_id_cookie "ff_seat"
@@ -171,6 +172,92 @@ defmodule Website45sV3Web.UserAuthTest do
       user_token = Accounts.generate_user_session_token(user)
       conn = conn |> put_session(:user_token, user_token) |> UserAuth.fetch_current_user([])
       assert conn.assigns.current_user.id == user.id
+      # A fresh sign-in is left as it is.
+      assert get_session(conn, :user_token) == user_token
+      refute conn.resp_cookies[@remember_me_cookie]
+    end
+
+    # A sign-in lasts 60 days from its last renewal, so a regular player is
+    # never signed out.
+    defp aged_session_token(user, days) do
+      token = Accounts.generate_user_session_token(user)
+      issued_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -days * 86_400)
+
+      {1, _} =
+        Website45sV3.Repo.update_all(
+          from(t in Website45sV3.Accounts.UserToken, where: t.token == ^token),
+          set: [inserted_at: NaiveDateTime.truncate(issued_at, :second)]
+        )
+
+      token
+    end
+
+    defp signed_remember_cookie(conn, token) do
+      signed = put_resp_cookie(conn, @remember_me_cookie, token, sign: true)
+      signed.resp_cookies[@remember_me_cookie].value
+    end
+
+    test "renews a week-old sign-in and its 60-day cookie on a page load", %{
+      conn: conn,
+      user: user
+    } do
+      old_token = aged_session_token(user, 8)
+      signed = signed_remember_cookie(conn, old_token)
+
+      conn =
+        conn
+        |> put_session(:user_token, old_token)
+        |> put_req_cookie(@remember_me_cookie, signed)
+        |> UserAuth.fetch_current_user([])
+
+      assert conn.assigns.current_user.id == user.id
+      new_token = get_session(conn, :user_token)
+      assert new_token != old_token
+      assert Accounts.get_user_by_session_token(new_token).id == user.id
+      assert get_session(conn, :live_socket_id) == Accounts.live_socket_id(new_token)
+      assert %{value: renewed, max_age: 5_184_000} = conn.resp_cookies[@remember_me_cookie]
+      assert renewed != signed
+      # Another tab may still be loading with the old one.
+      assert Accounts.get_user_by_session_token(old_token)
+    end
+
+    test "renews a week-old sign-in found only in the 60-day cookie", %{conn: conn, user: user} do
+      old_token = aged_session_token(user, 30)
+      signed = signed_remember_cookie(conn, old_token)
+
+      conn =
+        conn |> put_req_cookie(@remember_me_cookie, signed) |> UserAuth.fetch_current_user([])
+
+      assert conn.assigns.current_user.id == user.id
+      assert get_session(conn, :user_token) != old_token
+      assert %{max_age: 5_184_000} = conn.resp_cookies[@remember_me_cookie]
+    end
+
+    test "a renewed sign-in without the 60-day cookie is not given one", %{conn: conn, user: user} do
+      old_token = aged_session_token(user, 8)
+      conn = conn |> put_session(:user_token, old_token) |> UserAuth.fetch_current_user([])
+
+      assert get_session(conn, :user_token) != old_token
+      refute conn.resp_cookies[@remember_me_cookie]
+    end
+
+    test "a sign-in under a week old, or a request that is not a page load, is not renewed", %{
+      conn: conn,
+      user: user
+    } do
+      young = aged_session_token(user, 6)
+      conn1 = conn |> put_session(:user_token, young) |> UserAuth.fetch_current_user([])
+      assert get_session(conn1, :user_token) == young
+
+      old = aged_session_token(user, 8)
+
+      conn2 =
+        %{conn | method: "DELETE"}
+        |> put_session(:user_token, old)
+        |> UserAuth.fetch_current_user([])
+
+      assert conn2.assigns.current_user.id == user.id
+      assert get_session(conn2, :user_token) == old
     end
 
     test "mints an anonymous player id and stores it in the session and signed cookie", %{

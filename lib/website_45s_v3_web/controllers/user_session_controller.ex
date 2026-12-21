@@ -91,6 +91,7 @@ defmodule Website45sV3Web.UserSessionController do
     user = get_user_by_login_identifier(identifier, password)
 
     if authorized_user?(user, expected_user_id) do
+      user_params = keep_remembered(conn, user_params, expected_user_id)
       succeed(conn, user, user_params, info, account_key)
     else
       RateLimiter.record_login_failure(account_key)
@@ -106,6 +107,17 @@ defmodule Website45sV3Web.UserSessionController do
   defp check_credentials(conn, _params, identifier, _info, _expected_user_id, _account_key) do
     login_error(conn, identifier, invalid_credentials_message(identifier))
   end
+
+  # Changing a password revokes every sign-in of the account, this browser's
+  # 60-day one included. The sign-in that follows has no "Keep me logged in"
+  # box, so a browser that had the 60-day sign-in gets it back.
+  defp keep_remembered(conn, user_params, expected_user_id) when is_integer(expected_user_id) do
+    if UserAuth.remembered?(conn),
+      do: Map.put(user_params, "remember_me", "true"),
+      else: user_params
+  end
+
+  defp keep_remembered(_conn, user_params, _expected_user_id), do: user_params
 
   defp succeed(conn, user, user_params, info, account_key) do
     RateLimiter.reset_login_account(account_key)

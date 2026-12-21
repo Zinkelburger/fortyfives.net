@@ -5936,9 +5936,9 @@ button.seat-chip:focus-visible { outline: 3px solid var(--accent); outline-offse
 @media (prefers-reduced-motion: reduce) {
         /* The countdown keeps running: it is what closes the notice. */
         .flash-notice, .flash-spin { animation: none; }
+        .flash-notice .progress-bar { animation-duration: 6s !important; }
         .flash-close { transition: none; }
 }
-        .flash-notice .progress-bar { animation-duration: 6s !important; }
 
 /* A refused sign-in, in the form above the button, never also as a notice. */
 .login-error {

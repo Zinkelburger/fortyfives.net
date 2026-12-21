@@ -14,8 +14,7 @@ defmodule Website45sV3Web.AuthController do
     case Accounts.get_or_create_google_user(auth) do
       {:ok, user} ->
         Logger.info("Google sign-in ok: user #{user.id}")
-        # Google's button has no "Keep me logged in" box: keep them signed in.
-        UserAuth.log_in_user(conn, user, %{"remember_me" => "true"})
+        UserAuth.log_in_user(conn, user)
 
       {:error, reason} ->
         Logger.info("Google sign-in refused: #{inspect(reason)}")

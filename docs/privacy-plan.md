@@ -11,7 +11,7 @@ Reviewers: please check the reasoning in "Approach", the open questions at the e
 | Data | Where | Kept for | Notes |
 |---|---|---|---|
 | Session cookie `_website_45s_v3_key` | browser | browser session | Signed. Holds the anonymous seat id (`:user_id`, a random UUID), the login token and a copy of the visitor id. Needed for play and login. |
-| Remember-me cookie | browser | 60 days | Only when the user ticks "remember me" at sign-in. |
+| Remember-me cookie | browser | 60 days | Set at every sign-in (no box to tick since 2026-12-21), renewed weekly on a visit, deleted on log out. |
 | Visitor cookie `ff_vid` | browser | 1 year | Random UUID, for analytics only (returning vs new visitors). `lib/website_45s_v3_web/visitor_id.ex`. |
 | localStorage `ff_name`, replay speed, a page-restore flag | browser | until cleared | Preferences the user set. Never sent for tracking, except the guest name, which is shown at the table. |
 | Accounts: email, username, password hash or Google id, confirmed-at | `users`, `users_tokens` | forever | No self-service deletion. |

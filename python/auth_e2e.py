@@ -107,7 +107,6 @@ def main():
             if expected not in text:
                 raise AssertionError(f"expected {expected!r}, page said: {text[:300]!r}")
             print(f"PASS  password sign-in: {expected}")
-        # "Keep me logged in" starts ticked.
         if not close_browser(d, base):
             raise AssertionError("signed out after sign-in once the session cookie was gone")
         print("PASS  still signed in after the browser closes")

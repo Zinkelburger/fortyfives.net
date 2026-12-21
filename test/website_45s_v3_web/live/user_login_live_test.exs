@@ -13,10 +13,10 @@ defmodule Website45sV3Web.UserLoginLiveTest do
       assert html =~ "Forgot your password?"
     end
 
-    test "Keep me logged in starts ticked", %{conn: conn} do
+    test "no Keep me logged in box: every sign-in lasts", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/users/log_in")
 
-      assert has_element?(lv, ~s(input[type=checkbox][name="user[remember_me]"][checked]))
+      refute has_element?(lv, ~s(input[name="user[remember_me]"]))
       assert has_element?(lv, ~s(input[name="user[username_or_email]"][autocomplete=username]))
     end
 
@@ -91,9 +91,7 @@ defmodule Website45sV3Web.UserLoginLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/users/log_in")
 
       form =
-        form(lv, "#login_form",
-          user: %{username_or_email: user.email, password: password, remember_me: true}
-        )
+        form(lv, "#login_form", user: %{username_or_email: user.email, password: password})
 
       conn = submit_form(form, conn)
 
@@ -106,9 +104,7 @@ defmodule Website45sV3Web.UserLoginLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/users/log_in")
 
       form =
-        form(lv, "#login_form",
-          user: %{username_or_email: "test@email.com", password: "123456", remember_me: true}
-        )
+        form(lv, "#login_form", user: %{username_or_email: "test@email.com", password: "123456"})
 
       conn = submit_form(form, conn)
 

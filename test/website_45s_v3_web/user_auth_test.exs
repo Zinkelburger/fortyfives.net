@@ -76,8 +76,8 @@ defmodule Website45sV3Web.UserAuthTest do
       assert redirected_to(conn) == "/hello"
     end
 
-    test "writes a cookie if remember_me is configured", %{conn: conn, user: user} do
-      conn = conn |> fetch_cookies() |> UserAuth.log_in_user(user, %{"remember_me" => "true"})
+    test "writes the 60-day cookie", %{conn: conn, user: user} do
+      conn = conn |> fetch_cookies() |> UserAuth.log_in_user(user)
       assert get_session(conn, :user_token) == conn.cookies[@remember_me_cookie]
 
       assert %{value: signed_token, max_age: max_age} = conn.resp_cookies[@remember_me_cookie]
@@ -87,18 +87,12 @@ defmodule Website45sV3Web.UserAuthTest do
 
     test "the remember-me cookie is HttpOnly, SameSite=Lax and follows the secure setting",
          %{conn: conn, user: user} do
-      conn = conn |> fetch_cookies() |> UserAuth.log_in_user(user, %{"remember_me" => "true"})
+      conn = conn |> fetch_cookies() |> UserAuth.log_in_user(user)
 
       assert %{http_only: true, same_site: "Lax", secure: secure} =
                conn.resp_cookies[@remember_me_cookie]
 
       assert secure == Application.get_env(:website_45s_v3, :secure_cookies, false)
-    end
-
-    test "does not write a cookie for a remember_me value other than \"true\"",
-         %{conn: conn, user: user} do
-      conn = conn |> fetch_cookies() |> UserAuth.log_in_user(user, %{"remember_me" => ["true"]})
-      refute conn.resp_cookies[@remember_me_cookie]
     end
 
     test "keeps the anonymous player id across the session renewal", %{conn: conn, user: user} do
@@ -233,12 +227,12 @@ defmodule Website45sV3Web.UserAuthTest do
       assert %{max_age: 5_184_000} = conn.resp_cookies[@remember_me_cookie]
     end
 
-    test "a renewed sign-in without the 60-day cookie is not given one", %{conn: conn, user: user} do
+    test "a renewed sign-in without the 60-day cookie is given one", %{conn: conn, user: user} do
       old_token = aged_session_token(user, 8)
       conn = conn |> put_session(:user_token, old_token) |> UserAuth.fetch_current_user([])
 
       assert get_session(conn, :user_token) != old_token
-      refute conn.resp_cookies[@remember_me_cookie]
+      assert %{max_age: 5_184_000} = conn.resp_cookies[@remember_me_cookie]
     end
 
     test "a sign-in under a week old, or a request that is not a page load, is not renewed", %{
@@ -305,7 +299,7 @@ defmodule Website45sV3Web.UserAuthTest do
       initial =
         conn
         |> UserAuth.fetch_current_user([])
-        |> UserAuth.log_in_user(user, %{"remember_me" => "true"})
+        |> UserAuth.log_in_user(user)
 
       player_id = initial.assigns.user_id
       %{value: signed_seat} = initial.resp_cookies[@player_id_cookie]
@@ -384,7 +378,7 @@ defmodule Website45sV3Web.UserAuthTest do
 
     test "authenticates user from cookies", %{conn: conn, user: user} do
       logged_in_conn =
-        conn |> fetch_cookies() |> UserAuth.log_in_user(user, %{"remember_me" => "true"})
+        conn |> fetch_cookies() |> UserAuth.log_in_user(user)
 
       user_token = logged_in_conn.cookies[@remember_me_cookie]
       %{value: signed_token} = logged_in_conn.resp_cookies[@remember_me_cookie]

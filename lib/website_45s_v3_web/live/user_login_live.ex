@@ -42,7 +42,6 @@ defmodule Website45sV3Web.UserLoginLive do
           <.turnstile id="login-turnstile" />
           <p :if={@error} id="login-error" class="login-error" role="alert">{@error}</p>
           <:actions>
-            <.input field={@form[:remember_me]} type="checkbox" label="Keep me logged in" />
             <.link
               href={~p"/users/reset_password"}
               class="text-sm font-semibold"
@@ -85,11 +84,7 @@ defmodule Website45sV3Web.UserLoginLive do
     username_or_email =
       Phoenix.Flash.get(socket.assigns.flash, :username_or_email) || username_param(params)
 
-    # "Keep me logged in" starts ticked: left unticked, the sign-in ends when
-    # the browser closes, which on a phone is most days.
-    form =
-      to_form(%{"username_or_email" => username_or_email, "remember_me" => "true"}, as: "user")
-
+    form = to_form(%{"username_or_email" => username_or_email}, as: "user")
     error = Phoenix.Flash.get(socket.assigns.flash, :login_error)
     socket = if connected?(socket), do: clear_flash(socket, :login_error), else: socket
 

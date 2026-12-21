@@ -51,12 +51,10 @@ defmodule Website45sV3Web.UserSessionController do
 
   # Submitted automatically right after registration (see the registration
   # LiveView's `phx-trigger-action`), so a failure here means the account
-  # exists but the browser could not be signed in to it. That form has no
-  # "Keep me logged in" box, so a new account is kept signed in: without it
-  # the sign-in ends when the browser closes, and the player returns a guest.
+  # exists but the browser could not be signed in to it.
   defp check_credentials(
          conn,
-         %{"user" => %{"username" => username, "password" => password} = user_params},
+         %{"user" => %{"username" => username, "password" => password}},
          identifier,
          info,
          expected_user_id,
@@ -66,7 +64,7 @@ defmodule Website45sV3Web.UserSessionController do
     user = Accounts.get_user_by_username_and_password(username, password)
 
     if authorized_user?(user, expected_user_id) do
-      succeed(conn, user, Map.put(user_params, "remember_me", "true"), info, account_key)
+      succeed(conn, user, info, account_key)
     else
       RateLimiter.record_login_failure(account_key)
 
@@ -81,7 +79,7 @@ defmodule Website45sV3Web.UserSessionController do
 
   defp check_credentials(
          conn,
-         %{"user" => %{"password" => password} = user_params},
+         %{"user" => %{"password" => password}},
          identifier,
          info,
          expected_user_id,
@@ -91,8 +89,7 @@ defmodule Website45sV3Web.UserSessionController do
     user = get_user_by_login_identifier(identifier, password)
 
     if authorized_user?(user, expected_user_id) do
-      user_params = keep_remembered(conn, user_params, expected_user_id)
-      succeed(conn, user, user_params, info, account_key)
+      succeed(conn, user, info, account_key)
     else
       RateLimiter.record_login_failure(account_key)
       # In order to prevent user enumeration attacks, don't disclose whether
@@ -108,24 +105,13 @@ defmodule Website45sV3Web.UserSessionController do
     login_error(conn, identifier, invalid_credentials_message(identifier))
   end
 
-  # Changing a password revokes every sign-in of the account, this browser's
-  # 60-day one included. The sign-in that follows has no "Keep me logged in"
-  # box, so a browser that had the 60-day sign-in gets it back.
-  defp keep_remembered(conn, user_params, expected_user_id) when is_integer(expected_user_id) do
-    if UserAuth.remembered?(conn),
-      do: Map.put(user_params, "remember_me", "true"),
-      else: user_params
-  end
-
-  defp keep_remembered(_conn, user_params, _expected_user_id), do: user_params
-
-  defp succeed(conn, user, user_params, info, account_key) do
+  defp succeed(conn, user, info, account_key) do
     RateLimiter.reset_login_account(account_key)
     Logger.info("Password sign-in ok: user #{user.id}")
 
     conn
     |> maybe_put_info(info)
-    |> UserAuth.log_in_user(user, user_params)
+    |> UserAuth.log_in_user(user)
   end
 
   defp authorize_login(conn, %{"_action" => action, "post_auth_token" => token}, _remote_ip)

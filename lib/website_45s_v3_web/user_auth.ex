@@ -23,7 +23,8 @@ defmodule Website45sV3Web.UserAuth do
 
   alias Website45sV3.Accounts
 
-  # Make the remember me cookie valid for 60 days.
+  # Every sign-in writes this cookie, so it outlasts the browser closing.
+  # There is no "Keep me logged in" box; logging out deletes it.
   # If you want bump or reduce this value, also change
   # the token expiry itself in UserToken.
   @max_age 60 * 60 * 24 * 60
@@ -38,15 +39,15 @@ defmodule Website45sV3Web.UserAuth do
 
   # A sign-in lasts 60 days from its last renewal, not from the day of signing
   # in: once its token is this old, the next page load swaps it for a new one
-  # (and a new 60-day cookie, if the browser has one). Someone who plays every
-  # week is never signed out. The old token is left to expire: another tab may
-  # still be loading with it. Page loads only, so signing out (a DELETE)
-  # deletes the token the browser holds, not one minted a moment before.
+  # (and a new 60-day cookie). Someone who plays every week is never signed
+  # out. The old token is left to expire: another tab may still be loading
+  # with it. Page loads only, so signing out (a DELETE) deletes the token the
+  # browser holds, not one minted a moment before.
   @session_reissue_age_in_days 7
 
   # Separate from the session cookie so closing a mobile browser or in-app
   # webview doesn't orphan a seat in a running or paused game (which waits 30
-  # minutes) without extending non-remember-me logins. Every page load renews
+  # minutes) without extending the session itself. Every page load renews
   # it, and so does a game table as it opens (`renew_player_id_cookie/1`):
   # moving to a table's next game is a live navigation, not a page load.
   @player_id_max_age 60 * 60 * 4
@@ -71,32 +72,19 @@ defmodule Website45sV3Web.UserAuth do
   disconnected on log out. The line can be safely removed
   if you are not using LiveView.
   """
-  def log_in_user(conn, user, params \\ %{}) do
+  def log_in_user(conn, user) do
     token = Accounts.generate_user_session_token(user)
     user_return_to = get_session(conn, :user_return_to)
 
     conn
     |> renew_session()
     |> put_token_in_session(token)
-    |> maybe_write_remember_me_cookie(token, params)
+    |> put_remember_me_cookie(token)
     |> redirect(to: user_return_to || signed_in_path(conn))
   end
 
-  defp maybe_write_remember_me_cookie(conn, token, %{"remember_me" => "true"}) do
+  defp put_remember_me_cookie(conn, token) do
     put_resp_cookie(conn, @remember_me_cookie, token, @remember_me_options)
-  end
-
-  defp maybe_write_remember_me_cookie(conn, _token, _params) do
-    conn
-  end
-
-  @doc """
-  Whether this browser carries the 60-day remember-me cookie. It says what
-  the browser was given, not that its token is still good.
-  """
-  def remembered?(conn) do
-    conn = fetch_cookies(conn, signed: [@remember_me_cookie])
-    is_binary(conn.cookies[@remember_me_cookie])
   end
 
   # Renews the session ID and erases the whole session to avoid fixation
@@ -163,11 +151,7 @@ defmodule Website45sV3Web.UserAuth do
     if NaiveDateTime.diff(NaiveDateTime.utc_now(), issued_at, :day) >=
          @session_reissue_age_in_days do
       token = Accounts.generate_user_session_token(user)
-      conn = put_token_in_session(conn, token)
-
-      if remembered?(conn),
-        do: put_resp_cookie(conn, @remember_me_cookie, token, @remember_me_options),
-        else: conn
+      conn |> put_token_in_session(token) |> put_remember_me_cookie(token)
     else
       conn
     end

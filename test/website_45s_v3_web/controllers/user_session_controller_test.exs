@@ -26,17 +26,17 @@ defmodule Website45sV3Web.UserSessionControllerTest do
       assert response =~ ~p"/users/log_out"
     end
 
-    test "logs the user in with remember me", %{conn: conn, user: user} do
+    test "a sign-in lasts 60 days, whatever an older page's box says", %{conn: conn, user: user} do
       conn =
         post(conn, ~p"/users/log_in", %{
           "user" => %{
             "username_or_email" => user.email,
             "password" => valid_user_password(),
-            "remember_me" => "true"
+            "remember_me" => "false"
           }
         })
 
-      assert conn.resp_cookies["_website45s_v3_web_user_remember_me"]
+      assert %{max_age: 5_184_000} = conn.resp_cookies["_website45s_v3_web_user_remember_me"]
       assert redirected_to(conn) == ~p"/"
     end
 
@@ -72,8 +72,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
       assert token = get_session(conn, :user_token)
       refute Phoenix.Flash.get(conn.assigns.flash, :info)
 
-      # The sign-up form has no "Keep me logged in" box: a new account stays
-      # signed in after the browser closes (session cookie gone).
+      # A new account stays signed in after the browser closes (session cookie gone).
       assert %{max_age: max_age} = conn.resp_cookies["_website45s_v3_web_user_remember_me"]
       assert max_age == 60 * 60 * 24 * 60
 
@@ -104,8 +103,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
       assert redirected_to(conn) == ~p"/users/settings"
       assert get_session(conn, :user_token)
       refute Phoenix.Flash.get(conn.assigns.flash, :info)
-      # This browser had no 60-day sign-in, so it is not given one.
-      refute conn.resp_cookies["_website45s_v3_web_user_remember_me"]
+      assert %{max_age: 5_184_000} = conn.resp_cookies["_website45s_v3_web_user_remember_me"]
     end
 
     test "a password update keeps the browser's 60-day sign-in", %{conn: conn, user: user} do
@@ -113,8 +111,7 @@ defmodule Website45sV3Web.UserSessionControllerTest do
         post(conn, ~p"/users/log_in", %{
           "user" => %{
             "username_or_email" => user.email,
-            "password" => valid_user_password(),
-            "remember_me" => "true"
+            "password" => valid_user_password()
           }
         })
 

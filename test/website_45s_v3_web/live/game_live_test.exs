@@ -2326,8 +2326,8 @@ defmodule Website45sV3Web.GameLiveTest do
     end
 
     test "a second tap on Pause straight after the first does not resume", %{conn: conn} do
-      Application.put_env(:website_45s_v3, :pause_double_tap_ms, 60_000)
-      on_exit(fn -> Application.put_env(:website_45s_v3, :pause_double_tap_ms, 0) end)
+      Application.put_env(:website_45s_v3, :double_tap_ms, 60_000)
+      on_exit(fn -> Application.put_env(:website_45s_v3, :double_tap_ms, 0) end)
       user = unique("pause_user_")
       {game_name, pid} = start_solo_game(user)
       {:ok, view, _html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")

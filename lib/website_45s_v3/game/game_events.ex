@@ -127,6 +127,8 @@ defmodule Website45sV3.Game.GameEvents do
   """
   def ended(_state, {:error, _}), do: "crash"
   def ended(%{phase: :final_scoring}, _reason), do: "finished"
+  # Won, and everyone left before the final scores came up.
+  def ended(%{winning_team: team}, _reason) when team in [:team1, :team2], do: "finished"
   def ended(_state, _reason), do: "abandoned"
 
   @doc """
@@ -145,12 +147,10 @@ defmodule Website45sV3.Game.GameEvents do
   # The game decides the winner (`Rules.score_round/4`: when both teams
   # cross the line in one hand the bidders win, whatever the scores say),
   # so the log reports what it decided rather than re-deriving it.
-  defp winner(%{phase: :final_scoring} = state) do
+  defp winner(state) do
     case Map.get(state, :winning_team) do
       team when team in [:team1, :team2] -> Atom.to_string(team)
       _ -> nil
     end
   end
-
-  defp winner(_state), do: nil
 end

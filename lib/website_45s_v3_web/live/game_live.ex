@@ -50,7 +50,7 @@ defmodule Website45sV3Web.GameLive do
   @rank_letters %{1 => "A", 11 => "J", 12 => "Q", 13 => "K"}
   # Longer than the gap in a double tap, shorter than anyone takes to pause
   # and then mean to resume.
-  @pause_double_tap_ms 300
+  @double_tap_ms 300
 
   # Hands are shown trump first, then the other suits alternating colour.
   @suit_display_order %{
@@ -185,6 +185,8 @@ defmodule Website45sV3Web.GameLive do
       selected_bid: nil,
       bid_error: nil,
       started_without: false,
+      # When each button that ignores a double tap was last tapped (`once/3`).
+      tapped: %{},
       # The game's process is gone and its final scores are still up.
       closed: false,
       overlay_visible: false,
@@ -520,6 +522,15 @@ defmodule Website45sV3Web.GameLive do
   @impl true
   # Views are sent to the player, not the page: one of another game (a
   # table left with a page still open) is not this table's.
+  #
+  # They gave up their seat in another tab: the table is not theirs any more,
+  # and would take none of their taps.
+  def handle_info(
+        {:update_state, %{game_name: game, abandoned: true}},
+        %{assigns: %{game_id: game}} = socket
+      ),
+      do: {:noreply, redirect(socket, to: ~p"/play")}
+
   def handle_info({:update_state, %{game_name: game} = new_state}, socket)
       when game == socket.assigns.game_id do
     {:noreply, assign_game_state(socket, new_state)}
@@ -567,6 +578,12 @@ defmodule Website45sV3Web.GameLive do
   # Lobby notices can still arrive on "user:<id>" after the player moved to
   # the table (a private lobby they were in expiring, a late redirect).
   def handle_info(:queue_closed, socket), do: {:noreply, socket}
+
+  # The game started without this player is over and its table is on the one
+  # after: the final scores stay until they tap Join game.
+  def handle_info({:redirect, _url}, %{assigns: %{started_without: true}} = socket),
+    do: {:noreply, socket}
+
   # A finished private table sends its players on to its next game.
   def handle_info({:redirect, "/game/" <> _ = url}, socket) do
     if socket.assigns.game_state.phase == :final_scoring,
@@ -670,19 +687,22 @@ defmodule Website45sV3Web.GameLive do
   end
 
   def handle_event("toggle_score_overlay", _params, socket) do
-    {:noreply, show_dialog(socket, :overlay_visible)}
+    {:noreply, once(socket, :scores, &show_dialog(&1, :overlay_visible))}
   end
 
   # Help opens on the part of the hand being played.
   def handle_event("toggle_rules_overlay", _params, socket) do
-    socket = show_dialog(socket, :rules_visible)
+    {:noreply,
+     once(socket, :help, fn socket ->
+       socket = show_dialog(socket, :rules_visible)
 
-    if socket.assigns.rules_visible do
-      tab = TableHelp.tab_for(socket.assigns.game_state.phase)
-      {:noreply, socket |> assign(help_tab: tab) |> ask_coach()}
-    else
-      {:noreply, socket}
-    end
+       if socket.assigns.rules_visible do
+         tab = TableHelp.tab_for(socket.assigns.game_state.phase)
+         socket |> assign(help_tab: tab) |> ask_coach()
+       else
+         socket
+       end
+     end)}
   end
 
   # Help's own way back to the table: what closing it does, said on a button.
@@ -719,35 +739,19 @@ defmodule Website45sV3Web.GameLive do
     {:noreply, show_reported_steps(socket, seen)}
   end
 
+  # The second half of a double tap on Scores or Help lands beside the dialog
+  # the first half opened, which is a tap to close it.
   def handle_event("close_game_dialog", _params, socket) do
-    {:noreply,
-     socket
-     |> assign(overlay_visible: false, rules_visible: false)}
+    if just_tapped?(socket, :scores) or just_tapped?(socket, :help),
+      do: {:noreply, socket},
+      else: {:noreply, assign(socket, overlay_visible: false, rules_visible: false)}
   end
 
   # Trades places with whoever is at `position` in the next game's seats.
   # `overwrote`: another player had changed them in the last 3 seconds.
   def handle_event("swap_seat", %{"position" => position}, socket)
-      when position in ["0", "1", "2", "3"] do
-    %{game_id: game_id, user_id: user_id} = socket.assigns
-
-    if RateLimiter.check_seat_move(user_id) == :ok do
-      GameController.swap_seat(game_id, user_id, String.to_integer(position))
-
-      overwrote =
-        case socket.assigns.game_state[:partners_changed] do
-          %{by: by, at: at} when by != user_id -> System.system_time(:millisecond) - at < 3_000
-          _ -> false
-        end
-
-      SiteTracking.track(socket, "partners_changed", %{
-        game_name: game_id,
-        data: %{overwrote: overwrote}
-      })
-    end
-
-    {:noreply, socket}
-  end
+      when position in ["0", "1", "2", "3"],
+      do: {:noreply, once(socket, :swap, &swap_seat(&1, String.to_integer(position)))}
 
   def handle_event("swap_seat", _params, socket), do: {:noreply, socket}
 
@@ -787,29 +791,18 @@ defmodule Website45sV3Web.GameLive do
   end
 
   def handle_event("not_ready", _params, socket) do
-    %{game_id: game_id, user_id: user_id} = socket.assigns
-    GameController.dispatch(game_id, {:not_ready, user_id})
-    {:noreply, socket}
+    {:noreply,
+     once(socket, :ready, fn socket ->
+       %{game_id: game_id, user_id: user_id} = socket.assigns
+       GameController.dispatch(game_id, {:not_ready, user_id})
+       socket
+     end)}
   end
 
   # Another player's tap can start the next game first: this page's
   # redirect to it may still be on its way when the old game is gone.
-  def handle_event("next_game", _params, socket) do
-    %{game_id: game_id, user_id: user_id, game_state: state} = socket.assigns
-
-    SiteTracking.track(socket, "next_game", %{
-      game_name: game_id,
-      data: %{
-        partners_changed: state[:partners_changed] != nil,
-        queue: if(state[:rematch_id], do: "private", else: "public")
-      }
-    })
-
-    # A slot being replaced starts no games: the live one does.
-    if Slot.draining?() and not socket.assigns.closed and alone_with_bots?(socket.assigns),
-      do: {:noreply, leave_table(socket, ~p"/play?start=again", "play_again")},
-      else: {:noreply, to_next_game(socket, {:next_game, user_id})}
-  end
+  def handle_event("next_game", _params, socket),
+    do: {:noreply, once(socket, :ready, &next_game/1)}
 
   # The table's next game was started without this player, who takes the
   # seat back from its bot on the way in.
@@ -859,23 +852,17 @@ defmodule Website45sV3Web.GameLive do
   # after it changed is ignored: a double tap would pause and resume at
   # once. It also keeps a client from toggling, and logging, without limit.
   def handle_event(event, _params, socket) when event in ["pause", "unpause"] do
-    now = System.monotonic_time(:millisecond)
-    window = Application.get_env(:website_45s_v3, :pause_double_tap_ms, @pause_double_tap_ms)
+    {:noreply,
+     once(socket, :pause, fn socket ->
+       %{game_id: game_id, user_id: user_id} = socket.assigns
 
-    case socket.assigns[:pause_tapped_at] do
-      at when is_integer(at) and now - at < window ->
-        {:noreply, socket}
+       _ =
+         if event == "pause",
+           do: GameController.pause(game_id, user_id),
+           else: GameController.unpause(game_id, user_id)
 
-      _ ->
-        %{game_id: game_id, user_id: user_id} = socket.assigns
-
-        _ =
-          if event == "pause",
-            do: GameController.pause(game_id, user_id),
-            else: GameController.unpause(game_id, user_id)
-
-        {:noreply, assign(socket, pause_tapped_at: now)}
-    end
+       socket
+     end)}
   end
 
   # The taps of the last few seconds from the TapLog hook, for the admin
@@ -890,6 +877,63 @@ defmodule Website45sV3Web.GameLive do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  # What a button's second tap does undoes the first, or does it twice:
+  # Scores closes, Ready is taken back, partners change again. A tap on
+  # `button` that comes straight after another is half of a double tap, and
+  # is ignored.
+  defp once(socket, button, act) do
+    if just_tapped?(socket, button) do
+      socket
+    else
+      tapped = Map.put(socket.assigns.tapped, button, System.monotonic_time(:millisecond))
+      socket |> assign(tapped: tapped) |> act.()
+    end
+  end
+
+  defp just_tapped?(%{assigns: %{tapped: tapped}}, button) do
+    window = Application.get_env(:website_45s_v3, :double_tap_ms, @double_tap_ms)
+    at = tapped[button]
+    at != nil and System.monotonic_time(:millisecond) - at < window
+  end
+
+  defp swap_seat(socket, position) do
+    %{game_id: game_id, user_id: user_id} = socket.assigns
+
+    if RateLimiter.check_seat_move(user_id) == :ok do
+      GameController.swap_seat(game_id, user_id, position)
+
+      overwrote =
+        case socket.assigns.game_state[:partners_changed] do
+          %{by: by, at: at} when by != user_id -> System.system_time(:millisecond) - at < 3_000
+          _ -> false
+        end
+
+      SiteTracking.track(socket, "partners_changed", %{
+        game_name: game_id,
+        data: %{overwrote: overwrote}
+      })
+    end
+
+    socket
+  end
+
+  defp next_game(socket) do
+    %{game_id: game_id, user_id: user_id, game_state: state} = socket.assigns
+
+    SiteTracking.track(socket, "next_game", %{
+      game_name: game_id,
+      data: %{
+        partners_changed: state[:partners_changed] != nil,
+        queue: if(state[:rematch_id], do: "private", else: "public")
+      }
+    })
+
+    # A slot being replaced starts no games: the live one does.
+    if Slot.draining?() and not socket.assigns.closed and alone_with_bots?(socket.assigns),
+      do: leave_table(socket, ~p"/play?start=again", "play_again"),
+      else: to_next_game(socket, {:next_game, user_id})
+  end
 
   # One dialog at a time; its own button closes it again.
   defp show_dialog(socket, key) do

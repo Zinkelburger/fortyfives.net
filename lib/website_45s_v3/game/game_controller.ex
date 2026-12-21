@@ -1169,14 +1169,19 @@ defmodule Website45sV3.Game.GameController do
   # A waiting table is this process and little else, but anybody can start
   # games and leave them, so only so many wait at once:
   # `:max_waiting_tables` from the public queue and as many private ones, so
-  # neither takes the other's places. With no place left, or at a game
-  # nobody has come to yet, the game ends after `:unattended_timeout`.
+  # neither takes the other's places. With no place left the game ends after
+  # `:unattended_timeout`. So does one that nobody has come to yet: it is
+  # paused too, so the bots do not start without its player, but takes no
+  # place.
   @default_max_waiting_tables 200
 
   defp keep_empty_table(state) do
     cond do
       not empty_table?(state) ->
         leave_waiting_place(state)
+
+      not anyone_came?(state) ->
+        pause_empty_table(state)
 
       state.waiting_place or waiting_place_free?(state) ->
         state |> take_waiting_place() |> pause_empty_table()
@@ -1194,6 +1199,10 @@ defmodule Website45sV3.Game.GameController do
     state.phase in [:bidding, :discard, :playing, :scoring] and
       MapSet.size(state.seen_players) > 0 and not anyone_here?(state)
   end
+
+  # Bots are at the table from the deal on.
+  defp anyone_came?(state),
+    do: Enum.any?(human_seats(state), &MapSet.member?(state.seen_players, &1))
 
   # Tables that go empty in the same instant can each see the last place
   # free; a few over the cap do no harm.
@@ -1596,13 +1605,15 @@ defmodule Website45sV3.Game.GameController do
         |> Map.put(:tally, %{team1: 0, team2: 0})
       end
 
-    Process.send_after(self(), {:arrival_check, user_id}, timing(:no_show_check))
-
     state =
       state
       |> Map.update!(:moving, &Map.drop(&1, [user_id, old_id]))
-      |> Map.update!(:arriving, &MapSet.put(&1, user_id))
-      |> Map.update!(:auto_play_players, &MapSet.put(&1, user_id))
+      # The seat starts over: what its last player had asked for, or was
+      # owed, is not the newcomer's.
+      |> Map.update!(:held, &MapSet.delete(&1, user_id))
+      |> Map.update!(:watching, &MapSet.delete(&1, user_id))
+      |> Map.update!(:ready, &MapSet.delete(&1, user_id))
+      |> await_arrival(user_id)
       |> log("sit", %{p: seat})
       |> reconcile_all_bot_controlled_timer()
       |> ensure_timers()
@@ -1610,6 +1621,20 @@ defmodule Website45sV3.Game.GameController do
 
     broadcast_state(state)
     announce_table(state)
+  end
+
+  # A player whose page never left the table (another table refused them and
+  # they are back) has nothing to wait for, and plays on.
+  defp await_arrival(state, user_id) do
+    if user_id in state.active_players do
+      Map.update!(state, :auto_play_players, &MapSet.delete(&1, user_id))
+    else
+      Process.send_after(self(), {:arrival_check, user_id}, timing(:no_show_check))
+
+      state
+      |> Map.update!(:arriving, &MapSet.put(&1, user_id))
+      |> Map.update!(:auto_play_players, &MapSet.put(&1, user_id))
+    end
   end
 
   # Every mention of a seat's player id in the game, its hand, bids,
@@ -1895,11 +1920,17 @@ defmodule Website45sV3.Game.GameController do
     {:noreply, announce_table(%{state | no_show_checked: true})}
   end
 
-  # A newcomer whose page has not come by now: their seat opens again.
+  # A newcomer whose page has not come by now: their seat opens again. The
+  # table may be paused for the friend who had it: there is nobody left to
+  # wait for.
   defp handle_message({:arrival_check, id}, state) do
-    if MapSet.member?(state.arriving, id),
-      do: {:noreply, state |> not_arrived(id) |> announce_table()},
-      else: {:noreply, state}
+    if MapSet.member?(state.arriving, id) do
+      new_state = state |> not_arrived(id) |> go_on_if_back()
+      if new_state.pause != state.pause, do: broadcast_state(new_state)
+      {:noreply, announce_table(new_state)}
+    else
+      {:noreply, state}
+    end
   end
 
   # The player who left for another table has not come back: the game no

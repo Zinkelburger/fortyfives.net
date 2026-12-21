@@ -69,8 +69,24 @@ defmodule Website45sV3Web.UserSessionControllerTest do
         })
 
       assert redirected_to(conn) == ~p"/"
-      assert get_session(conn, :user_token)
+      assert token = get_session(conn, :user_token)
       refute Phoenix.Flash.get(conn.assigns.flash, :info)
+
+      # The sign-up form has no "Keep me logged in" box: a new account stays
+      # signed in after the browser closes (session cookie gone).
+      assert %{max_age: max_age} = conn.resp_cookies["_website45s_v3_web_user_remember_me"]
+      assert max_age == 60 * 60 * 24 * 60
+
+      returning =
+        build_conn()
+        |> put_req_cookie(
+          "_website45s_v3_web_user_remember_me",
+          conn.resp_cookies["_website45s_v3_web_user_remember_me"].value
+        )
+        |> get(~p"/")
+
+      assert get_session(returning, :user_token) == token
+      assert returning.assigns.current_user.id == user.id
     end
 
     test "login following password update", %{conn: conn, user: user} do

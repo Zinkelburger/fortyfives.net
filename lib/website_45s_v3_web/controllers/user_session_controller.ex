@@ -51,7 +51,9 @@ defmodule Website45sV3Web.UserSessionController do
 
   # Submitted automatically right after registration (see the registration
   # LiveView's `phx-trigger-action`), so a failure here means the account
-  # exists but the browser could not be signed in to it.
+  # exists but the browser could not be signed in to it. That form has no
+  # "Keep me logged in" box, so a new account is kept signed in: without it
+  # the sign-in ends when the browser closes, and the player returns a guest.
   defp check_credentials(
          conn,
          %{"user" => %{"username" => username, "password" => password} = user_params},
@@ -64,7 +66,7 @@ defmodule Website45sV3Web.UserSessionController do
     user = Accounts.get_user_by_username_and_password(username, password)
 
     if authorized_user?(user, expected_user_id) do
-      succeed(conn, user, user_params, info, account_key)
+      succeed(conn, user, Map.put(user_params, "remember_me", "true"), info, account_key)
     else
       RateLimiter.record_login_failure(account_key)
 

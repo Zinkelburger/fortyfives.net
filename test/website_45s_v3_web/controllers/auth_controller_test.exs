@@ -9,8 +9,10 @@ defmodule Website45sV3Web.AuthControllerTest do
   # `plug Ueberauth` runs the real Google strategy on the callback route, so
   # the interesting branches are driven by invoking the action with the
   # `ueberauth_auth` assign the plug would have produced.
+  # The endpoint normally sets the key that signs the remember-me cookie.
   defp callback_with(conn, auth) do
     conn
+    |> Map.replace!(:secret_key_base, Website45sV3Web.Endpoint.config(:secret_key_base))
     |> init_test_session(%{})
     |> fetch_flash()
     |> assign(:ueberauth_auth, auth)
@@ -36,6 +38,13 @@ defmodule Website45sV3Web.AuthControllerTest do
       assert user = Accounts.get_user_by_session_token(token)
       assert user.email == "brand.new@example.com"
       assert user.confirmed_at
+    end
+
+    test "keeps a Google sign-in after the browser closes", %{conn: conn} do
+      conn = callback_with(conn, google_auth())
+
+      assert %{max_age: max_age} = conn.resp_cookies["_website45s_v3_web_user_remember_me"]
+      assert max_age == 60 * 60 * 24 * 60
     end
 
     test "signs in an already-linked user", %{conn: conn} do
@@ -98,6 +107,7 @@ defmodule Website45sV3Web.AuthControllerTest do
     test "keeps the anonymous player id across sign-in", %{conn: conn} do
       conn =
         conn
+        |> Map.replace!(:secret_key_base, Website45sV3Web.Endpoint.config(:secret_key_base))
         |> init_test_session(%{user_id: "seat-123"})
         |> fetch_flash()
         |> assign(:ueberauth_auth, google_auth())

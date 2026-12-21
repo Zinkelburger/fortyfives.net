@@ -4787,7 +4787,9 @@ input[type='checkbox'], input[type='radio'] {
 .hand-made { margin-left: -.3em; }
 .suit { color: #fff; }
 .suit-red { color: var(--red-suit); }
-.connection-notice { font-size: .8125rem; font-weight: 700; color: var(--won); }
+/* Over whose turn it is, which may be old news by now: the table under it
+   stays where it is. */
+.connection-notice { position: absolute; top: 0; left: 50%; z-index: 2; transform: translateX(-50%); padding: 3px 14px; border-radius: 999px; background: var(--won); color: #071f31; font-size: .875rem; font-weight: 700; line-height: 1.4; white-space: nowrap; pointer-events: none; }
 
 .game-play-area { display: grid; gap: 12px; flex: 1; align-content: space-between; grid-template-rows: minmax(min-content, 1fr) auto; min-width: 0; }
 .phase-area { position: relative; min-width: 0; display: grid; align-content: center; gap: 12px; }
@@ -5263,7 +5265,6 @@ dialog.score-overlay::backdrop { background: transparent; }
   .game-status > .hand-bid { grid-column: 1; grid-row: 2; }
   .game-status:has(> .hand-bid) > .turn-line { grid-column: 2; grid-row: 1 / 3; }
   .game[data-phase="Final Scoring"] .turn-line { grid-column: 2; grid-row: 1; }
-  .connection-notice { grid-column: 1 / -1; }
   .game-play-area { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; align-items: center; gap: 16px; }
   .game[data-phase="Playing"] .phase-area { align-self: stretch; }
   /* The seats keep the top of their column in every phase. */
@@ -5935,6 +5936,7 @@ button.seat-chip:focus-visible { outline: 3px solid var(--accent); outline-offse
         .flash-notice, .flash-spin { animation: none; }
         .flash-close { transition: none; }
 }
+        .flash-notice .progress-bar { animation-duration: 6s !important; }
 
 /* A refused sign-in, in the form above the button, never also as a notice. */
 .login-error {

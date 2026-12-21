@@ -83,6 +83,9 @@ defmodule Website45sV3Web.CoreComponents do
   attr :flash, :map, required: true, doc: "the map of flash messages"
 
   def flash_group(assigns) do
+    # The connection notices start as `display: none`, not `hidden`: Tailwind's
+    # base styles make that attribute `!important`, so `show/1` could not undo
+    # it.
     ~H"""
     <div id="flash-group">
       <.flash kind={:info} flash={@flash} />
@@ -93,7 +96,7 @@ defmodule Website45sV3Web.CoreComponents do
         phx-disconnected={show(".phx-client-error #client-error")}
         phx-connected={hide("#client-error")}
         auto_dismiss={false}
-        hidden
+        style="display: none"
       >
         Reconnecting
       </.flash>
@@ -103,7 +106,7 @@ defmodule Website45sV3Web.CoreComponents do
         phx-disconnected={show(".phx-server-error #server-error")}
         phx-connected={hide("#server-error")}
         auto_dismiss={false}
-        hidden
+        style="display: none"
       >
         Reconnecting
       </.flash>

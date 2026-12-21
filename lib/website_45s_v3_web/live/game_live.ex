@@ -1159,7 +1159,7 @@ defmodule Website45sV3Web.GameLive do
           id="connection-notice"
           class="connection-notice"
           role="status"
-          hidden
+          style="display: none"
           phx-disconnected={JS.show()}
           phx-connected={JS.hide()}
         >

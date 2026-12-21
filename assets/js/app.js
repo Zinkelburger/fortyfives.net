@@ -32,6 +32,7 @@ import {createArrival} from "./arrival.mjs"
 import {createPageSignals} from "./page_signals.mjs"
 import {onScreen, createSeatWhenShown} from "./seat_when_shown.mjs"
 import {keepTyped} from "./keep_typed.mjs"
+import {AutoDismissFlash} from "./flash_notice.mjs"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 
@@ -105,18 +106,9 @@ Hooks.CoachMemory = CoachMemory
 Hooks.KeepSeat = KeepSeat
 Hooks.Celebrate = Celebrate
 
-// Clicks a flash message away when its bar has drained. The bar is a CSS
-// animation (smooth, and paused while the pointer is over the notice), so
-// the notice closes on its animationend. Only real, visible flashes get
-// this hook (see CoreComponents.flash/1); the hidden connection notices
-// must not dismiss themselves.
-Hooks.AutoDismissFlash = {
-  mounted() {
-    const bar = this.el.querySelector('.progress-bar');
-    if (!bar) return;
-    bar.addEventListener('animationend', () => this.el.click(), { once: true });
-  }
-};
+// Only real, visible flashes get this hook (see CoreComponents.flash/1); the
+// hidden connection notices must not dismiss themselves.
+Hooks.AutoDismissFlash = AutoDismissFlash
 
 Hooks.ScoringCountdown = ScoringCountdown
 Hooks.PauseClock = PauseClock

@@ -78,8 +78,13 @@ defmodule Website45sV3Web.UserLoginLive do
   # (such as "You must log in") stay notices. The flash is cleared only
   # once connected: cleared in the static render, it would not reach the
   # connected mount.
-  def mount(_params, _session, socket) do
-    username_or_email = Phoenix.Flash.get(socket.assigns.flash, :username_or_email) || ""
+  #
+  # `?username=` fills the name in: the lobby sends a guest here when the
+  # name they asked for is an account's.
+  def mount(params, _session, socket) do
+    username_or_email =
+      Phoenix.Flash.get(socket.assigns.flash, :username_or_email) || username_param(params)
+
     # "Keep me logged in" starts ticked: left unticked, the sign-in ends when
     # the browser closes, which on a phone is most days.
     form =
@@ -90,4 +95,7 @@ defmodule Website45sV3Web.UserLoginLive do
 
     {:ok, assign(socket, form: form, error: error), temporary_assigns: [form: form]}
   end
+
+  defp username_param(%{"username" => name}) when is_binary(name), do: String.slice(name, 0, 160)
+  defp username_param(_params), do: ""
 end

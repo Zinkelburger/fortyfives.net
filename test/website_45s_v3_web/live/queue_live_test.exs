@@ -1083,6 +1083,18 @@ defmodule Website45sV3Web.QueueLiveTest do
       lobby |> form("#name-form", %{name: "Bot2"}) |> render_submit()
       # Refused, the field stays open with the reason.
       assert has_element?(lobby, "#name-error", "Taken")
+      # A site name is nobody's account: no sign-in offered.
+      refute has_element?(lobby, "#name-error a")
+      assert [{"Mom", ^user}] = PrivateQueueManager.queue_players(private_id)
+
+      # An account's name may be theirs: sign-in, name filled in, back here.
+      Website45sV3.AccountsFixtures.user_fixture(%{username: "Grandpa"})
+      lobby |> form("#name-form", %{name: "grandpa"}) |> render_submit()
+      assert has_element?(lobby, "#name-error", "Taken · Sign in")
+
+      href = "/users/log_in?" <> URI.encode_query(return_to: path, username: "grandpa")
+      assert has_element?(lobby, ~s(#name-error a[href="#{href}"]), "Sign in")
+
       assert [{"Mom", ^user}] = PrivateQueueManager.queue_players(private_id)
 
       # Escape closes it unsaved.

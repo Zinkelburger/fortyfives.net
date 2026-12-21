@@ -4387,6 +4387,8 @@ input[type='checkbox'], input[type='radio'] {
         color: #ff8a9a;
 }
 
+.name-error a { color: #d2e8f9; text-decoration: underline; }
+
 /* As wide as the seats and the name under it. */
 .share-link-group {
         display: flex;

@@ -59,6 +59,8 @@ defmodule Website45sV3.AccountsTest do
     test "a registered username, and the site's own names, are taken" do
       user_fixture(%{username: "Grandpa"})
       assert Accounts.guest_name("grandpa") == {:error, "Taken"}
+      assert Accounts.registered_name?(" GRANDPA ")
+      refute Accounts.registered_name?("Bot1")
 
       assert Accounts.guest_name("Bot1") == {:error, "Taken"}
       assert Accounts.guest_name("bot") == {:error, "Taken"}

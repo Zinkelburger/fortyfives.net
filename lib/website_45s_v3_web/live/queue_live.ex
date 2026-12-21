@@ -87,6 +87,7 @@ defmodule Website45sV3Web.QueueLive do
         display_name: display_name(socket.assigns.current_user, guest_name(socket)),
         guest_name: guest_name(socket),
         name_error: nil,
+        name_taken: nil,
         editing_name: false,
         client_ip: client_ip(socket) || "session:#{user_id}",
         in_queue: false,
@@ -1070,15 +1071,17 @@ defmodule Website45sV3Web.QueueLive do
 
     case result do
       {:ok, name} when name == socket.assigns.guest_name ->
-        {:noreply, assign(socket, name_error: nil, editing_name: false)}
+        {:noreply, assign(socket, name_error: nil, name_taken: nil, editing_name: false)}
 
       {:ok, name} ->
         if RateLimiter.check_seat_move(socket.assigns.user_id) == :ok,
           do: {:noreply, rename(socket, name)},
           else: {:noreply, socket}
 
+      # An account's name may be the guest's own: the refusal offers sign-in.
       {:error, message} ->
-        {:noreply, assign(socket, name_error: message)}
+        taken = if Accounts.registered_name?(name), do: String.trim(name)
+        {:noreply, assign(socket, name_error: message, name_taken: taken)}
     end
   end
 
@@ -1089,7 +1092,7 @@ defmodule Website45sV3Web.QueueLive do
     do: {:noreply, assign(socket, editing_name: true)}
 
   def handle_event("cancel_name", _params, socket),
-    do: {:noreply, assign(socket, editing_name: false, name_error: nil)}
+    do: {:noreply, assign(socket, editing_name: false, name_error: nil, name_taken: nil)}
 
   def handle_event("join_code", %{"code" => input}, socket) when is_binary(input) do
     if blocked?(socket.assigns.active_game),
@@ -1608,7 +1611,8 @@ defmodule Website45sV3Web.QueueLive do
     end
 
     socket
-    |> assign(guest_name: name, display_name: display_name, name_error: nil, editing_name: false)
+    |> assign(guest_name: name, display_name: display_name, editing_name: false)
+    |> assign(name_error: nil, name_taken: nil)
     |> push_event("store-name", %{name: name || ""})
   end
 
@@ -2065,13 +2069,20 @@ defmodule Website45sV3Web.QueueLive do
   attr :guest, :boolean, default: false
   attr :guest_name, :string, default: nil
   attr :error, :string, default: nil
+  attr :sign_in, :string, default: nil
   attr :editing, :boolean, default: false
 
   defp lobby_head(assigns) do
     ~H"""
     <div :if={@guest or @info} class="lobby-name">
       <p :if={@info} class="lobby-info">{@info}</p>
-      <.name_form :if={@guest} guest_name={@guest_name} error={@error} editing={@editing} />
+      <.name_form
+        :if={@guest}
+        guest_name={@guest_name}
+        error={@error}
+        sign_in={@sign_in}
+        editing={@editing}
+      />
     </div>
     <h1 class={["queue-title", @hide_title && "sr-only"]}>{@title}</h1>
     """
@@ -2082,9 +2093,17 @@ defmodule Website45sV3Web.QueueLive do
       guest: assigns.current_user == nil,
       guest_name: assigns.guest_name,
       error: assigns.name_error,
+      sign_in: sign_in_path(assigns.name_taken, assigns[:lobby_path]),
       editing: assigns.editing_name
     }
   end
+
+  # Sign-in with the refused name filled in, returning to this lobby.
+  defp sign_in_path(nil, _lobby_path), do: nil
+  defp sign_in_path(name, nil), do: ~p"/users/log_in?#{[username: name]}"
+
+  defp sign_in_path(name, lobby_path),
+    do: ~p"/users/log_in?#{[return_to: lobby_path, username: name]}"
 
   # Players without an account name themselves here; the name stays on the
   # device. Signed-in players go by their username. The name shows with a
@@ -2093,6 +2112,7 @@ defmodule Website45sV3Web.QueueLive do
   # the field has closed.
   attr :guest_name, :string, default: nil
   attr :error, :string, default: nil
+  attr :sign_in, :string, default: nil
   attr :editing, :boolean, default: false
 
   defp name_form(assigns) do
@@ -2141,7 +2161,9 @@ defmodule Website45sV3Web.QueueLive do
           aria-describedby={@error && "name-error"}
         />
         <button type="submit" class="name-save">Save</button>
-        <p :if={@error} id="name-error" class="name-error">{@error}</p>
+        <p :if={@error} id="name-error" class="name-error">
+          {@error}<span :if={@sign_in}> · <.link href={@sign_in}>Sign in</.link></span>
+        </p>
       </form>
     </div>
     """

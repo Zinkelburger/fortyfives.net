@@ -20,6 +20,12 @@ defmodule Website45sV3Web.UserLoginLiveTest do
       assert has_element?(lv, ~s(input[name="user[username_or_email]"][autocomplete=username]))
     end
 
+    test "?username= fills the name in", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/users/log_in?username=Grandpa&return_to=/play")
+
+      assert has_element?(lv, ~s(input[name="user[username_or_email]"][value=Grandpa]))
+    end
+
     test "redirects if already logged in", %{conn: conn} do
       result =
         conn

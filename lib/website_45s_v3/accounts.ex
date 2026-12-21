@@ -182,7 +182,7 @@ defmodule Website45sV3.Accounts do
       Regex.match?(~r/\A(anonymous|bot)\d*\z/, lower) ->
         {:error, "Taken"}
 
-      Repo.exists?(from u in User, where: fragment("lower(?)", u.username) == ^lower) ->
+      registered_name?(name) ->
         {:error, "Taken"}
 
       true ->
@@ -191,6 +191,15 @@ defmodule Website45sV3.Accounts do
   end
 
   def guest_name(_name), do: {:error, "can't be blank"}
+
+  @doc """
+  Whether `name` is an account's username, matched without case. A guest
+  refused such a name may be its owner, signed out.
+  """
+  def registered_name?(name) when is_binary(name) do
+    lower = name |> String.trim() |> String.downcase()
+    Repo.exists?(from u in User, where: fragment("lower(?)", u.username) == ^lower)
+  end
 
   @doc """
   Records that a Google sign-up chose to keep their generated username, so

@@ -22,6 +22,10 @@ defmodule Website45sV3Web.Router do
 
     plug :put_content_security_policy
     plug :no_referrer_from_token_pages
+    # A page names one release's JavaScript and styles. Reopened from the
+    # browser's own copy after a deploy (a restored tab, Back), it would ask
+    # for files that are gone.
+    plug :keep_no_copy
     # Loads `current_user` and the anonymous player id in one pass.
     plug :fetch_current_user
     plug Website45sV3Web.VisitorId
@@ -72,6 +76,9 @@ defmodule Website45sV3Web.Router do
       do: put_resp_header(conn, "referrer-policy", "no-referrer"),
       else: conn
   end
+
+  defp keep_no_copy(conn, _opts),
+    do: put_resp_header(conn, "cache-control", "no-store")
 
   defp put_content_security_policy(conn, _opts) do
     nonce = Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)

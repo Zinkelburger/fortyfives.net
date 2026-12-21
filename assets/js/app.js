@@ -284,8 +284,11 @@ let liveSocket = new LiveSocket("/live", Socket, {
 arrival.watch(liveSocket.socket)
 
 // A deploy moved the site to the other copy of the app (Website45sV3.Slot):
-// load the page again, or the handoff URL the server sent.
-window.addEventListener("phx:ff-reload", e => window.location.replace(e.detail.to || window.location.href))
+// load the page again, or the handoff URL the server sent. `reload`, since
+// replacing an address that has a #section with itself only scrolls to it.
+window.addEventListener("phx:ff-reload", e => {
+  e.detail.to ? window.location.replace(e.detail.to) : window.location.reload()
+})
 
 // Progress bar for live navigation and form submits only. Not for "initial"
 // (the socket joining a page the server already rendered: nothing on screen

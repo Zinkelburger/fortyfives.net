@@ -530,4 +530,37 @@ defmodule Website45sV3Web.SlotRoutingTest do
     assert render(view) =~ "Game over"
     assert ActiveGames.find_game(user) == nil
   end
+
+  describe "a page that slept through a release" do
+    setup do
+      latest = %{"assets/app.js" => "assets/app-#{String.duplicate("a", 32)}.js"}
+      Phoenix.Config.put(Website45sV3Web.Endpoint, :cache_static_manifest_latest, latest)
+
+      on_exit(fn ->
+        Phoenix.Config.put(Website45sV3Web.Endpoint, :cache_static_manifest_latest, nil)
+      end)
+    end
+
+    # The page's socket joins, naming the JavaScript it runs.
+    defp join_with(conn, path, hash) do
+      js = "https://fortyfives.net/assets/app-#{String.duplicate(hash, 32)}.js?vsn=d"
+      conn = put_connect_params(conn, %{"_track_static" => [js], "_mounts" => 1})
+      {:ok, view, _html} = live(conn, path)
+      view
+    end
+
+    test "loads again, with the new release's files", %{conn: conn} do
+      for path <- ["/", "/play", "/rules"] do
+        assert_push_event(join_with(conn, path, "b"), "ff-reload", %{})
+      end
+    end
+
+    test "is left alone when its files are the current ones", %{conn: conn} do
+      refute_push_event(join_with(conn, "/play", "a"), "ff-reload", %{}, 100)
+    end
+  end
+
+  test "browsers keep no copy of a page, which names one release's files", %{conn: conn} do
+    assert conn |> get(~p"/rules") |> get_resp_header("cache-control") == ["no-store"]
+  end
 end

@@ -26,7 +26,9 @@ defmodule Website45sV3Web.SlotRouting do
   As an `on_mount` hook it reloads a LiveView when its slot starts to
   drain, unless the player is seated in a game there. `QueueLive` handles
   the message itself, so the reload can carry the player's seat in the
-  queue or lobby.
+  queue or lobby. It also reloads a page that slept through a release: its
+  socket missed that message and joins the new slot with the old release's
+  JavaScript and styles.
   """
   import Plug.Conn
 
@@ -138,6 +140,7 @@ defmodule Website45sV3Web.SlotRouting do
     if Slot.name() && Phoenix.LiveView.connected?(socket) do
       Phoenix.PubSub.subscribe(Website45sV3.PubSub, Slot.topic())
       user_id = session["user_id"]
+      socket = if Phoenix.LiveView.static_changed?(socket), do: reload(socket), else: socket
 
       {:cont,
        Phoenix.LiveView.attach_hook(socket, :slot_routing, :handle_info, fn

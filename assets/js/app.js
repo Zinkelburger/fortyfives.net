@@ -31,6 +31,7 @@ import {createTapLog} from "./tap_log.mjs"
 import {createArrival} from "./arrival.mjs"
 import {createPageSignals} from "./page_signals.mjs"
 import {onScreen, createSeatWhenShown} from "./seat_when_shown.mjs"
+import {keepTyped} from "./keep_typed.mjs"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 
@@ -272,8 +273,10 @@ let liveSocket = new LiveSocket("/live", Socket, {
   hooks: Hooks,
   // Card motion reads the table around every patch (card_motion.mjs); the
   // deal looks for cards the hand's own patch brings (deal.mjs); parts of
-  // the table that come and go with the phase fade (phase_motion.mjs).
+  // the table that come and go with the phase fade (phase_motion.mjs). Text
+  // typed before the page connects is kept (keep_typed.mjs).
   dom: {
+    onBeforeElUpdated: keepTyped,
     onPatchStart: container => {
       cardMotionPatches.onPatchStart(container)
       phasePatches.onPatchStart(container)

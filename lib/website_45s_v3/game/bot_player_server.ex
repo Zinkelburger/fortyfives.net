@@ -68,6 +68,9 @@ defmodule Website45sV3.Game.BotPlayerServer do
         })
 
         Process.send_after(self(), :queue_idle_timeout, @queue_idle_timeout_ms)
+        # If the queue goes down, the one that takes its place does not know
+        # this bot, which would go on counting as waiting.
+        queue_monitor = Process.monitor(queue_server(queue))
 
         {:ok,
          %{
@@ -75,6 +78,7 @@ defmodule Website45sV3.Game.BotPlayerServer do
            display_name: display_name,
            queue: queue,
            queue_topic: queue_topic,
+           queue_monitor: queue_monitor,
            game: nil,
            game_monitor: nil
          }}
@@ -83,6 +87,9 @@ defmodule Website45sV3.Game.BotPlayerServer do
         {:stop, {:shutdown, reason}}
     end
   end
+
+  defp queue_server(:public), do: QueueStarter
+  defp queue_server({:private, _id}), do: PrivateQueueManager
 
   defp join_queue(:public, display_name, user_id, opts) do
     QueueStarter.add_player({display_name, user_id}, nil, opts)
@@ -114,6 +121,12 @@ defmodule Website45sV3.Game.BotPlayerServer do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, %{game_monitor: ref} = state) do
     {:stop, :normal, state}
   end
+
+  def handle_info(
+        {:DOWN, ref, :process, _pid, _reason},
+        %{queue_monitor: ref, game: nil} = state
+      ),
+      do: {:stop, :normal, state}
 
   def handle_info(:queue_idle_timeout, %{game: nil} = state) do
     remove_from_queue(state)

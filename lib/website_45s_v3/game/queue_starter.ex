@@ -28,6 +28,11 @@ defmodule Website45sV3.Game.QueueStarter do
   whole line to every page waiting in it at every change stopped the queue
   answering with a thousand in it (see `docs/capacity.md`).
 
+  A page that lost its connection drops its player's place like one that was
+  closed: the queue cannot tell them apart, and a game must not start with
+  nobody there. It remembers the place for five minutes, and the page takes it
+  back when it reconnects (`take_back/1`).
+
   `version` rises with each change, so a page can tell a message it has
   already read past from a new one. It starts from the clock, so it also
   rises across a restart of this process.
@@ -45,6 +50,9 @@ defmodule Website45sV3.Game.QueueStarter do
   # game cap) tries again.
   @retry_start_ms 1_000
 
+  # How long a dropped player's place is remembered (`take_back/1`).
+  @dropped_ms :timer.minutes(5)
+
   # The places in the line are sent no more often than this
   # (`:queue_line_tick_ms` in the app's environment, for the tests).
   @line_tick_ms 2_000
@@ -59,6 +67,7 @@ defmodule Website45sV3.Game.QueueStarter do
         version: System.system_time(:millisecond),
         holders: QueueHolders.new(),
         requesters: %{},
+        dropped: %{},
         retry: nil,
         refused: nil,
         told: %{},
@@ -147,6 +156,13 @@ defmodule Website45sV3.Game.QueueStarter do
     GenServer.call(__MODULE__, {:release_player, player_id})
   end
 
+  @doc """
+  What a player whose pages all went away without a tap on Leave had, if that
+  was in the last five minutes: `%{seat: 0..3 | nil, bots: count}`, or nil.
+  Asked once, by a page that has reconnected; the caller then joins again.
+  """
+  def take_back(player_id), do: GenServer.call(__MODULE__, {:take_back, player_id})
+
   def player_count do
     GenServer.call(__MODULE__, :player_count)
   end
@@ -174,6 +190,11 @@ defmodule Website45sV3.Game.QueueStarter do
         {_result, state} = move(%{state | holders: holders}, player_id, opts[:seat])
         {:reply, :ok, state}
 
+      opts[:requester] != nil and not queued?(players, opts[:requester]) ->
+        # The tap that asked for this bot was still on its way when the last
+        # seat was taken, or the player left: it would wait here alone.
+        {:reply, {:error, :requester_gone}, state}
+
       ActiveGames.find_game(player_id) != nil ->
         # One game per session: they should rejoin (or abandon) that game
         # instead of accumulating a second one.
@@ -193,7 +214,16 @@ defmodule Website45sV3.Game.QueueStarter do
         holders = QueueHolders.hold(state.holders, caller, player_id, opts[:on_drop])
         requesters = put_requester(state.requesters, player_id, opts[:requester])
         seats = ask_seat(state.seats, player_id, opts[:seat])
-        state = %{state | holders: holders, requesters: requesters, seats: seats}
+        dropped = Map.delete(state.dropped, player_id)
+
+        state = %{
+          state
+          | holders: holders,
+            requesters: requesters,
+            seats: seats,
+            dropped: dropped
+        }
+
         {:reply, :ok, state |> settle(updated_players) |> maybe_start_game()}
     end
   end
@@ -234,7 +264,13 @@ defmodule Website45sV3.Game.QueueStarter do
     end
   end
 
+  def handle_call({:take_back, player_id}, _from, state) do
+    {place, dropped} = state.dropped |> recent() |> Map.pop(player_id)
+    {:reply, place && Map.take(place, [:seat, :bots]), %{state | dropped: dropped}}
+  end
+
   def handle_call({:remove_player, player_id}, _from, state) do
+    state = %{state | dropped: Map.delete(state.dropped, player_id)}
     {result, state} = remove(state, player_id, "left")
     {:reply, result, state}
   end
@@ -251,7 +287,7 @@ defmodule Website45sV3.Game.QueueStarter do
         {:reply, :held_elsewhere, state}
 
       true ->
-        {result, state} = remove(state, player_id, "left")
+        {result, state} = state |> remember_place(player_id) |> remove(player_id, "left")
         {:reply, result, state}
     end
   end
@@ -264,7 +300,11 @@ defmodule Website45sV3.Game.QueueStarter do
     state = %{state | holders: holders}
 
     if entry && queued?(state.players, entry.key) && not QueueHolders.held?(holders, entry.key) do
-      {_result, state} = remove(state, entry.key, "dropped: its page closed without leaving")
+      {_result, state} =
+        state
+        |> remember_place(entry.key)
+        |> remove(entry.key, "dropped: its page closed without leaving")
+
       QueueHolders.notify_drop(entry)
       {:noreply, state}
     else
@@ -282,6 +322,23 @@ defmodule Website45sV3.Game.QueueStarter do
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
+
+  defp remember_place(state, player_id) do
+    place = %{
+      seat: state.seats[player_id],
+      bots: Enum.count(state.requesters, fn {_bot, requester} -> requester == player_id end),
+      at: now_ms()
+    }
+
+    %{state | dropped: state.dropped |> recent() |> Map.put(player_id, place)}
+  end
+
+  defp recent(dropped) do
+    since = now_ms() - @dropped_ms
+    Map.filter(dropped, fn {_id, %{at: at}} -> at >= since end)
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp remove(state, player_id, how) do
     updated_players = Enum.reject(state.players, fn {_name, id} -> id == player_id end)

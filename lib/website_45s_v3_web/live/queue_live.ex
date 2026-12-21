@@ -118,10 +118,15 @@ defmodule Website45sV3Web.QueueLive do
     handoff = handoff_from(params, user_id)
 
     case socket.assigns.live_action do
-      :private_game -> mount_private(socket, params["id"], handoff, params["r"])
+      :private_game -> mount_private(socket, readable(params["id"]), handoff, token(params["r"]))
       _ -> mount_public(assign(socket, handoff: if(handoff && handoff.lobby == nil, do: handoff)))
     end
   end
+
+  # A link can hold any bytes (`/play/%FF`), and this one is shown on the page.
+  defp readable(id), do: String.replace_invalid(id)
+
+  defp token(r), do: if(is_binary(r), do: r)
 
   # A deploy moved this page from the other blue/green slot (see
   # Website45sV3.Slot): `h` says where the player sat, `r` that a finished
@@ -267,7 +272,11 @@ defmodule Website45sV3Web.QueueLive do
 
   defp show_lobby(socket, private_id, handoff) do
     topic = "private_queue:#{private_id}"
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Website45sV3.PubSub, topic)
+
+    if connected?(socket) do
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, topic)
+      Phoenix.PubSub.subscribe(Website45sV3.PubSub, PrivateQueueManager.lobbies_topic())
+    end
 
     socket =
       socket
@@ -660,8 +669,35 @@ defmodule Website45sV3Web.QueueLive do
         sit_on_arrival(socket)
 
       true ->
-        socket
+        rejoin_queue(socket)
     end
+  end
+
+  # The page's connection dropped and came back, and the public queue let
+  # its player go meanwhile: they take their place again, with their bots.
+  # Not if they are at a friend's table by now, or in a game.
+  defp rejoin_queue(%{assigns: %{returning: true, in_queue: false, active_game: nil}} = socket) do
+    user_id = socket.assigns.user_id
+
+    with nil <- PrivateQueueManager.table_of(user_id),
+         %{seat: seat, bots: bots} <- QueueStarter.take_back(user_id) do
+      if Slot.draining?(),
+        do: hand_off(socket, true, seat),
+        else: rejoin_queue(socket, seat, bots)
+    else
+      _nothing_to_take_back -> socket
+    end
+  end
+
+  defp rejoin_queue(socket), do: socket
+
+  defp rejoin_queue(socket, seat, bots) do
+    socket = join_queue(socket, seat: seat, from: "reconnect")
+    %{in_queue: in_queue, queue_place: place, user_id: user_id} = socket.assigns
+
+    if in_queue and place == nil and ActiveGames.find_game(user_id) == nil,
+      do: spawn_bots(socket, min(bots, @max_bots_per_requester) - my_queued_bots(socket)),
+      else: socket
   end
 
   # Seats the player again, in the seat they had, with the bots they had
@@ -697,11 +733,18 @@ defmodule Website45sV3Web.QueueLive do
   defp sit_on_arrival(socket) do
     %{private_id: id, table: table, in_queue: in_queue} = socket.assigns
 
-    if is_binary(id) and table == nil and not in_queue and free_to_sit?(socket) and
-         not Slot.draining?() do
-      case unseen(socket) do
-        nil -> socket |> assign(seat_held: nil) |> sit_down()
-        why -> hold_seat(socket, why)
+    if is_binary(id) and table == nil and not in_queue and free_to_sit?(socket) do
+      case {unseen(socket), Slot.draining?()} do
+        {nil, false} ->
+          socket |> assign(seat_held: nil) |> sit_down()
+
+        # The page slept through the switch to the other slot, and its cookie
+        # still leads its socket here: the table is there now.
+        {nil, true} ->
+          hand_off(socket, true)
+
+        {why, _draining} ->
+          hold_seat(socket, why)
       end
     else
       socket
@@ -994,11 +1037,20 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   # An open seat on the Play a Friend tab makes a table, and the player
-  # sits in that seat when its page opens.
+  # sits in that seat when its page opens. So does one on the page of a code
+  # that names no table, which is that tab at the code's address.
   def handle_event(
         "sit",
         %{"seat" => seat},
         %{assigns: %{live_action: :new, tab: "private"}} = socket
+      )
+      when seat in ~w(0 1 2 3),
+      do: create_private(socket, String.to_integer(seat))
+
+  def handle_event(
+        "sit",
+        %{"seat" => seat},
+        %{assigns: %{live_action: :private_game, private_id: nil}} = socket
       )
       when seat in ~w(0 1 2 3),
       do: create_private(socket, String.to_integer(seat))
@@ -1455,6 +1507,15 @@ defmodule Website45sV3Web.QueueLive do
 
   def handle_info(:lobby_changed, socket), do: {:noreply, socket}
 
+  # The process that keeps the lobbies went down and none is left. The link
+  # opens this one again, for whoever is on its page.
+  def handle_info(:lobbies_gone, %{assigns: %{private_id: id, table: nil}} = socket)
+      when is_binary(id) do
+    {:noreply, socket |> cancel_bot_hint() |> assign(in_queue: false) |> lobby_gone()}
+  end
+
+  def handle_info(:lobbies_gone, socket), do: {:noreply, socket}
+
   # The public queue's seats changed. A message this page has already read
   # past is skipped. If the seats disagree with what this page holds (the
   # player joined or left from another page, or was matched), the queue
@@ -1692,7 +1753,11 @@ defmodule Website45sV3Web.QueueLive do
 
         if Keyword.get(join_opts, :track, true) do
           SiteTracking.track(socket, "queue_join", %{
-            data: %{queue: queue_kind(socket), waiting: ahead(socket) || waiting}
+            data:
+              join_source(
+                %{queue: queue_kind(socket), waiting: ahead(socket) || waiting},
+                join_opts[:from]
+              )
           })
         end
 
@@ -1715,6 +1780,9 @@ defmodule Website45sV3Web.QueueLive do
         join_refused(socket, reason)
     end
   end
+
+  defp join_source(data, nil), do: data
+  defp join_source(data, from), do: Map.put(data, :from, from)
 
   # In the public queue the player is no longer at a friend table.
   defp join_public(socket, opts) do
@@ -1918,6 +1986,11 @@ defmodule Website45sV3Web.QueueLive do
 
         {:error, :table_full} ->
           {:halt, socket |> track_refused("bot", :table_full) |> put_flash(:error, "Table full")}
+
+        # The queue seated this player in a game as the tap came in, or let
+        # them go: nothing to add a bot to.
+        {:error, :requester_gone} ->
+          {:halt, socket}
 
         # The lobby went as the tap came in: its last seat filled and the
         # game started (this player may be in it), or it closed.
@@ -2600,7 +2673,7 @@ defmodule Website45sV3Web.QueueLive do
           Tap an open seat to join
         </p>
 
-        <.server_full :if={@in_queue and @server_full} />
+        <.server_full :if={@in_queue and @server_full and Enum.all?(@seating)} />
         <ActiveGame.card :if={@active_game} game={@active_game} />
         <div :if={!@active_game} class="queue-actions">
           <.leave_table_button />
@@ -2634,7 +2707,7 @@ defmodule Website45sV3Web.QueueLive do
           locked={@active_game != nil}
         />
 
-        <.server_full :if={@in_queue and @server_full and !@queue_place} />
+        <.server_full :if={@in_queue and @server_full and !@queue_place and Enum.all?(@queue_seats)} />
         <.queue_actions
           in_queue={@in_queue}
           active_game={@active_game}

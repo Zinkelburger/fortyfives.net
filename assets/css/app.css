@@ -5328,6 +5328,8 @@ dialog.score-overlay::backdrop { background: transparent; }
   .queue-title { font-size: 2.4rem; }
   .queue-actions .green-button, .queue-actions .red-button, .queue-actions .request-bot-button, #create-private-button { padding: 0 8px; }
   #create-private-button { padding: 0 20px; }
+  /* The robot, "Add a bot" and 0/4 in half of a 320px screen. */
+  .queue-actions .request-bot-button { gap: clamp(.125rem, 2.4vw - .3rem, .4rem); padding-inline: clamp(2px, 5vw - 12px, 8px); font-size: clamp(1rem, 5vw, 1.125rem); }
   .active-game-card, .home-hero .active-game-card { display: block; padding: .75rem; font-size: 1.25rem; }
   .active-game-card .active-game-players { font-size: 1rem; }
   .active-game-card .active-game-actions { display: grid; grid-template-columns: minmax(0, 1fr); }

@@ -58,6 +58,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # How soon a full lobby whose game could not start (the server is at its
   # game cap) tries again.
   @retry_start_ms 1_000
+
+  @lobbies_topic "private_lobbies"
   @seats [0, 1, 2, 3]
   @uuid_regex ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i
 
@@ -212,10 +214,15 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     ]
   end
 
+  @doc "The PubSub topic lobby pages hear `:lobbies_gone` on, when every lobby is."
+  def lobbies_topic, do: @lobbies_topic
+
   # Server callbacks
   @impl true
   def init(state) do
     schedule_sweep()
+    # After a restart no lobby is left: pages still showing one open it again.
+    Phoenix.PubSub.broadcast(Website45sV3.PubSub, @lobbies_topic, :lobbies_gone)
     {:ok, state}
   end
 

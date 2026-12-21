@@ -2647,14 +2647,16 @@ defmodule Website45sV3.Game.GameController do
 
   # Who plays each of this game's seats in the next one: `{:stays, {name,
   # id}}` its player, or `{:bot, name}` a new bot for a player who left the
-  # table or is seated in another game by now. A new bot follows its seat
-  # wherever the next game's order puts it.
+  # table or is seated in another game by now, or who closed a public game:
+  # strangers do not wait for each other. A new bot follows its seat wherever
+  # the next game's order puts it.
   defp next_occupants(state) do
     taken = Map.values(state.player_map)
 
     {occupants, _names} =
       Enum.map_reduce(state.player_ids, taken, fn id, names ->
-        if abandoned?(state, id) or ActiveGames.find_game(id) not in [nil, state.game_name] do
+        if abandoned?(state, id) or closed_public_game?(state, id) or
+             ActiveGames.find_game(id) not in [nil, state.game_name] do
           name = Enum.find_value(Stream.iterate(1, &(&1 + 1)), &unused_bot_name(&1, names))
           {{:bot, name}, [name | names]}
         else
@@ -2664,6 +2666,9 @@ defmodule Website45sV3.Game.GameController do
 
     occupants
   end
+
+  defp closed_public_game?(state, id),
+    do: state.queue != "private" and id in human_seats(state) and id not in state.active_players
 
   # The Games tally belongs to a partnership: it goes with a pair that
   # trades sides, and starts over once the partners change, a newcomer or

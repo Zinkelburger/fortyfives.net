@@ -5,6 +5,7 @@ defmodule Website45sV3.Game.SeatChangesTest do
   # Games here end for real, so their GameLog rows need the shared sandbox.
   use Website45sV3.DataCase, async: false
 
+  alias Website45sV3.Game.ActiveGames
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.GameController
   alias Website45sV3.Game.GameLog
@@ -143,6 +144,49 @@ defmodule Website45sV3.Game.SeatChangesTest do
     state = settle(pid)
     refute a in state.auto_play_players
     refute a in state.arriving
+  end
+
+  describe "the next game, for a player who closed the final scores" do
+    defp next_seats(starter, name) do
+      wait_until(fn -> ActiveGames.find_game(starter) not in [nil, name] end)
+      [{pid, _}] = Registry.lookup(Website45sV3.Registry, ActiveGames.find_game(starter))
+      on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+      state(pid)
+    end
+
+    defp wait_until(fun, tries \\ 300) do
+      cond do
+        fun.() -> :ok
+        tries == 0 -> flunk("condition never became true")
+        true -> Process.sleep(10) && wait_until(fun, tries - 1)
+      end
+    end
+
+    test "has a bot in their seat in public" do
+      [a, b] = Enum.map(~w(a b), &id/1)
+      {name, pid} = start([{"A", a}, {"Bot1", id("bot")}, {"B", b}, {"Bot2", id("bot")}])
+      arrive(name, pid, [a, b])
+      finish(pid)
+      depart(name, pid, [b])
+      send(pid, {:next_game, a})
+
+      next = next_seats(a, name)
+      refute b in next.player_ids
+      assert "Bot3" in Map.values(next.player_map)
+      assert ActiveGames.find_game(b) in [nil, name]
+    end
+
+    test "keeps their seat at a friend table" do
+      [a, b] = Enum.map(~w(a b), &id/1)
+      {name, pid} = friends(a, b)
+      arrive(name, pid, [a, b])
+      finish(pid)
+      depart(name, pid, [b])
+      send(pid, {:next_game, a})
+      send(pid, {:start_now, a})
+
+      assert b in next_seats(a, name).player_ids
+    end
   end
 
   test "a game won on its last trick is finished, whoever leaves before the final scores" do

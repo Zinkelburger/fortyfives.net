@@ -96,6 +96,7 @@ defmodule Website45sV3Web.AnalysisLive do
           {:noreply,
            socket
            |> assign(code: code, menu: nil)
+           |> assign(control_all: params["all"] == "1" and settings.mode == :analysis)
            |> new_tree(setup, settings, tree)
            |> assign(finished: finished?(setup, tree))
            |> goto_node(node)}
@@ -223,10 +224,15 @@ defmodule Website45sV3Web.AnalysisLive do
       end)
     )
     |> Enum.with_index()
-    |> Enum.filter(fn {state, _} -> Enum.all?(Engine.to_act(state), &human?(a, &1)) end)
+    |> Enum.filter(fn {state, _} -> yours?(a, Engine.to_act(state)) end)
     |> List.last({nil, cursor})
     |> elem(1)
   end
+
+  # Everyone keeps at once: your own keep is yours to make while the bots
+  # have theirs to come.
+  defp yours?(_a, []), do: true
+  defp yours?(a, acting), do: Enum.any?(acting, &human?(a, &1))
 
   # ↑ and ↓: the line through the next sibling at the nearest fork ahead of
   # the board, or else the one it is on.
@@ -278,7 +284,7 @@ defmodule Website45sV3Web.AnalysisLive do
     code = Codec.encode(setup, settings, tree)
     node = current(socket.assigns)
 
-    if byte_size(code) <= Codec.max_length() do
+    if byte_size(code) <= Codec.max_length() and Tree.size(tree) <= Codec.max_moves() do
       at =
         if node == (List.last(Tree.mainline(tree)) || Tree.root()),
           do: [],
@@ -286,7 +292,7 @@ defmodule Website45sV3Web.AnalysisLive do
 
       socket
       |> assign(code: code, link_cut: false)
-      |> push_patch(to: ~p"/analysis?#{[g: code] ++ at}", replace: true)
+      |> push_patch(to: ~p"/analysis?#{[g: code] ++ at ++ all(socket)}", replace: true)
     else
       push_line(socket)
     end
@@ -301,8 +307,13 @@ defmodule Website45sV3Web.AnalysisLive do
 
     socket
     |> assign(code: code, link_cut: true)
-    |> push_patch(to: ~p"/analysis?#{[g: code] ++ at}", replace: true)
+    |> push_patch(to: ~p"/analysis?#{[g: code] ++ at ++ all(socket)}", replace: true)
   end
+
+  # "Move for every seat" is in the address: a page that reconnects opens
+  # from it, and without this the bots would play the seat you were about to.
+  defp all(%{assigns: %{control_all: true}}), do: [all: 1]
+  defp all(_socket), do: []
 
   # A move at the current position: the line's own next move, another move
   # already in the tree, or a new one. A new move where the tree goes on
@@ -355,16 +366,18 @@ defmodule Website45sV3Web.AnalysisLive do
 
   defp only_line_into_hand?(%{state: %{hand_no: 1}}), do: true
 
-  defp only_line_into_hand?(%{tree: tree, state: %{hand_no: hand}} = a) do
-    start = hand_start(a)
+  defp only_line_into_hand?(%{tree: tree, state: %{hand_no: hand}} = a),
+    do: hand_starts(tree, Tree.root(), 1, hand, []) == [hand_start(a)]
 
-    tree
-    |> Tree.preorder()
-    |> Enum.filter(fn id ->
-      Tree.action(tree, id) == :next_hand and
-        Enum.count(Tree.actions(tree, id), &(&1 == :next_hand)) == hand - 1
+  # The moves of the tree that deal hand `hand`.
+  defp hand_starts(tree, id, no, hand, acc) do
+    Enum.reduce(Tree.children(tree, id), acc, fn kid, acc ->
+      case Tree.action(tree, kid) do
+        :next_hand when no + 1 == hand -> [kid | acc]
+        :next_hand -> hand_starts(tree, kid, no + 1, hand, acc)
+        _ -> hand_starts(tree, kid, no, hand, acc)
+      end
     end)
-    |> Enum.all?(&(&1 == start))
   end
 
   # The hand's moves go, and it is dealt from a new shuffle.
@@ -568,6 +581,13 @@ defmodule Website45sV3Web.AnalysisLive do
     judged = Map.filter(judged, fn {id, _} -> Tree.has?(socket.assigns.tree, id) end)
 
     assign(socket, judgments: Map.merge(socket.assigns.judgments, judged))
+  end
+
+  # The browser could not value them (its weights did not download, say): they
+  # are asked for again with the next move.
+  defp answer(socket, {:review, game, items}, _error) when game == socket.assigns.game do
+    ids = MapSet.new(items, &elem(&1, 0))
+    assign(socket, judged: MapSet.difference(socket.assigns.judged, ids))
   end
 
   defp answer(socket, {:review, _game, _items}, _values), do: socket
@@ -873,7 +893,12 @@ defmodule Website45sV3Web.AnalysisLive do
     if a.settings.mode == :analysis and live?(a) and a.cursor > 0 do
       # Back to your previous decision, dropping the bots' replies too.
       path = Enum.take(a.line, a.cursor)
-      target = path |> Enum.filter(&match?({_, @me, _}, Tree.action(a.tree, &1))) |> List.last()
+      # Moving for every seat, each move is yours: only the last one goes.
+      target =
+        if a.control_all,
+          do: List.last(path),
+          else: path |> Enum.filter(&match?({_, @me, _}, Tree.action(a.tree, &1))) |> List.last()
+
       {:noreply, socket |> delete_from(target || hd(path)) |> push_game()}
     else
       {:noreply, socket}
@@ -974,7 +999,8 @@ defmodule Website45sV3Web.AnalysisLive do
          # Moving for every seat judges their moves too.
          judged: MapSet.new(Map.keys(socket.assigns.judgments))
        )
-       |> refresh()}
+       |> refresh()
+       |> push_game()}
     else
       {:noreply, socket}
     end

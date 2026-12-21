@@ -29,6 +29,9 @@ defmodule Website45sV3.Analysis.Codec do
   # The longest code a link carries: nginx refuses a request line over 8 KB,
   # and `decode_tree/1` refuses longer codes.
   @max_length 8000
+  # As many moves as a link may hold. A six-hand game has under 200; opening
+  # a tree of thousands takes seconds of the server's time.
+  @max_moves 1500
   @next 255
   @open 254
   @close 253
@@ -124,6 +127,9 @@ defmodule Website45sV3.Analysis.Codec do
   @doc "The longest code that still opens as a link."
   def max_length, do: @max_length
 
+  @doc "The most moves a tree that opens from a link may have."
+  def max_moves, do: @max_moves
+
   @doc "`{:ok, setup, settings, tree}` from an encoded game, or `:error`."
   def decode_tree(string) when is_binary(string) and byte_size(string) < 8192 do
     with {:ok, bin} <- Base.url_decode64(string, padding: false),
@@ -144,7 +150,7 @@ defmodule Website45sV3.Analysis.Codec do
       }
 
       {tree, _rest} = decode_node(%Tree{}, Tree.root(), Engine.new(setup), moves)
-      {:ok, setup, settings, tree}
+      if Tree.size(tree) <= @max_moves, do: {:ok, setup, settings, tree}, else: :error
     else
       _ -> :error
     end

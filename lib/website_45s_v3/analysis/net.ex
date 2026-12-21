@@ -80,9 +80,9 @@ defmodule Website45sV3.Analysis.Net do
 
   @doc """
   The weight file for a variant as the browser fetches it:
-  `%{name: "<variant>-<hash>.bin", path: path}`, where the hash names the
-  file's contents so it can be cached for good. Read once, like `policy/1`;
-  nil when the variant has no weights.
+  `%{name: "<variant>-<hash>.bin", path: path, stat: stat}`, where the hash
+  names the file's contents so it can be cached for good. Read once, like
+  `policy/1`; nil when the variant has no weights.
   """
   def weights_file(name) when name in @names do
     key = {__MODULE__, :file, name}
@@ -105,8 +105,19 @@ defmodule Website45sV3.Analysis.Net do
 
     if File.regular?(path) do
       hash = :crypto.hash(:sha256, File.read!(path)) |> Base.encode16(case: :lower)
-      %{name: "#{variant}-#{binary_part(hash, 0, 16)}.bin", path: path}
+      %{name: "#{variant}-#{binary_part(hash, 0, 16)}.bin", path: path, stat: stat(path)}
     end
+  end
+
+  @doc """
+  Whether a `weights_file/1` still has the contents it is named for. New
+  weights are copied over the old ones before the deploy that reads them.
+  """
+  def current?(%{path: path, stat: stat}), do: stat(path) == stat
+
+  defp stat(path) do
+    with {:ok, %{size: size, mtime: mtime, inode: inode}} <- File.stat(path, time: :posix),
+         do: {size, mtime, inode}
   end
 
   @doc """

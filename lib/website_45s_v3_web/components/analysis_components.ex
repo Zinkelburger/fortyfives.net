@@ -910,7 +910,7 @@ defmodule Website45sV3Web.AnalysisComponents do
         my_status: seat_status(s, seat, s.phase == :playing && high_trump(s)) -- [:waiting],
         can_bid: acting and s.phase == :bidding,
         bid_vals: bid_values(assigns, nil, nil),
-        version: "#{assigns.cursor}|#{length(assigns.actions)}|#{seat}|#{s.phase}"
+        version: selection_version(assigns, s, seat)
       )
 
     ~H"""
@@ -983,6 +983,14 @@ defmodule Website45sV3Web.AnalysisComponents do
     </section>
     """
   end
+
+  # Cards picked are dropped when this changes. While you choose your keep the
+  # others' keeps arrive, which must not drop them.
+  defp selection_version(%{live: true}, %{phase: :discard} = s, seat),
+    do: "h#{s.hand_no}|#{seat}|discard|#{Map.has_key?(s.kept, seat)}"
+
+  defp selection_version(a, s, seat),
+    do: "#{a.cursor}|#{length(a.actions)}|#{seat}|#{s.phase}"
 
   defp badge_title(%{text: "Keep"}, _v), do: "Best keep"
 
@@ -1226,7 +1234,7 @@ defmodule Website45sV3Web.AnalysisComponents do
       <.fork {assigns} />
       <.hands_card :if={@reveal} state={@state} />
       <.nav_bar {assigns} />
-      <.move_menu :if={@menu} menu={@menu} tree={@tree} setup={@setup} />
+      <.move_menu :if={@menu} menu={@menu} tree={@tree} setup={@setup} veil={veil(assigns)} />
     </aside>
     """
   end
@@ -1934,6 +1942,7 @@ defmodule Website45sV3Web.AnalysisComponents do
   attr :menu, :map, required: true
   attr :tree, :any, required: true
   attr :setup, :any, required: true
+  attr :veil, :map, required: true
 
   defp move_menu(assigns) do
     %{tree: tree, menu: %{id: id}} = assigns
@@ -1947,7 +1956,7 @@ defmodule Website45sV3Web.AnalysisComponents do
       assign(assigns,
         on_main: on_main,
         promotable: promotable and not (first and Tree.mainline?(tree, parent)),
-        label: menu_label(tree, id, assigns.setup)
+        label: menu_label(tree, id, assigns.setup, assigns.veil)
       )
 
     ~H"""
@@ -1973,7 +1982,7 @@ defmodule Website45sV3Web.AnalysisComponents do
     """
   end
 
-  defp menu_label(tree, id, setup) do
+  defp menu_label(tree, id, setup, veil) do
     actions = Tree.actions(tree, id)
     {:ok, state} = Engine.replay(setup, Enum.drop(actions, -1))
 
@@ -1985,7 +1994,9 @@ defmodule Website45sV3Web.AnalysisComponents do
         hidden = match?({:keep, s, _} when s != 0, action)
 
         label =
-          if hidden, do: "keep #{length(elem(action, 2))}", else: action_label(action, state)
+          if hidden,
+            do: "keep #{length(elem(action, 2))}",
+            else: action_label(veiled(action, id, veil), state)
 
         "#{seat_name(setup.variant, seat)} #{label}"
     end

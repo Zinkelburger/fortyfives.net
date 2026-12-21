@@ -172,4 +172,36 @@ defmodule Website45sV3.Analysis.CodecTest do
     assert {:ok, _, _, decoded} = Codec.decode_tree(cut)
     assert Tree.size(decoded) >= 1
   end
+
+  test "a link holds no more moves than the server can open quickly" do
+    setup = %Setup{variant: Variant.get!("team4"), seed: 9, dealer: 3}
+
+    for {size, opens?} <- [{Codec.max_moves() - 100, true}, {Codec.max_moves() + 1, false}] do
+      code = Codec.encode(setup, %Settings{}, wide_tree(setup, size))
+      assert byte_size(code) <= Codec.max_length()
+      assert match?({:ok, _, _, _}, Codec.decode_tree(code)) == opens?
+    end
+  end
+
+  # A tree of `size` moves or a few more: every bid by every seat.
+  defp wide_tree(setup, size), do: widen(%Tree{}, [{Tree.root(), Engine.new(setup)}], size)
+
+  defp widen(tree, [{id, state} | rest], size) do
+    if Tree.size(tree) >= size do
+      tree
+    else
+      [seat | _] = Engine.to_act(state)
+      {:bid, options} = Engine.decision(state, seat)
+
+      {tree, kids} =
+        Enum.reduce(options, {tree, []}, fn option, {tree, kids} ->
+          action = {:bid, seat, option}
+          {:ok, next} = Engine.apply_action(state, action)
+          {tree, kid} = Tree.add(tree, id, action)
+          {tree, [{kid, next} | kids]}
+        end)
+
+      widen(tree, rest ++ Enum.filter(kids, fn {_, s} -> s.phase == :bidding end), size)
+    end
+  end
 end

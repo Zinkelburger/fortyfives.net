@@ -65,7 +65,10 @@ defmodule Website45sV3.Analysis.Tree do
 
   @doc "The ids from the first move to `id` (the root's path is empty)."
   def path(_tree, @root), do: []
-  def path(tree, id), do: path(tree, parent(tree, id)) ++ [id]
+  def path(tree, id), do: path(tree, parent(tree, id), [id])
+
+  defp path(_tree, @root, acc), do: acc
+  defp path(tree, id, acc), do: path(tree, parent(tree, id), [id | acc])
 
   @doc "The moves that lead to `id`."
   def actions(tree, id), do: Enum.map(path(tree, id), &action(tree, &1))

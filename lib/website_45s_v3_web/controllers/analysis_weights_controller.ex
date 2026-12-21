@@ -4,7 +4,7 @@ defmodule Website45sV3Web.AnalysisWeightsController do
   for the analysis board to evaluate in the browser
   (`Website45sV3.Analysis.Advisor`). The name carries a hash of the file, so
   it is cached for a year; any other name, including one for weights since
-  replaced, is a 404.
+  replaced, is a 404, also while the app still knows them by it.
   """
   use Website45sV3Web, :controller
 
@@ -17,7 +17,8 @@ defmodule Website45sV3Web.AnalysisWeightsController do
   # sobelow_skip ["Traversal.SendFile"]
   def show(conn, %{"file" => file}) do
     with [variant, _hash] <- String.split(file, "-", parts: 2),
-         %{name: ^file, path: path} <- Net.weights_file(variant) do
+         %{name: ^file, path: path} = weights <- Net.weights_file(variant),
+         true <- Net.current?(weights) do
       conn
       |> put_resp_header("cache-control", "public, max-age=31536000, immutable")
       |> put_resp_content_type("application/octet-stream", nil)

@@ -658,4 +658,86 @@ defmodule Website45sV3Web.AnalysisLiveTest do
   rescue
     _ in [ExUnit.AssertionError, ArgumentError] -> last
   end
+
+  describe "moving for every seat" do
+    @every_seat %Settings{opponents: :strong, partner: :strong}
+
+    defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
+    defp pass(view) do
+      render_click(view, "set_bid_pass", %{})
+      render_click(view, "confirm_bid", %{})
+    end
+
+    test "Take back undoes one move, whoever made it", %{conn: conn} do
+      {:ok, view, _} = live(conn, game_url("team4", [], @every_seat))
+      render_click(view, "toggle", %{"what" => "control_all"})
+      for _ <- 1..3, do: pass(view)
+      assert length(assigns(view).actions) == 3
+
+      render_click(view, "takeback", %{})
+      assert length(assigns(view).actions) == 2
+    end
+
+    test "is in the address, so a page that reconnects goes on with it", %{conn: conn} do
+      {:ok, view, _} = live(conn, game_url("team4", [], @every_seat))
+      render_click(view, "toggle", %{"what" => "control_all"})
+      pass(view)
+      path = last_patch(view)
+      assert path =~ "all=1"
+
+      {:ok, back, _} = live(conn, path)
+      assert assigns(back).control_all
+      assert length(assigns(back).actions) == 1
+
+      render_click(back, "toggle", %{"what" => "control_all"})
+      refute last_patch(back) =~ "all=1"
+    end
+  end
+
+  describe "choosing your keep" do
+    @bids [{:bid, 0, {15, 0}}, {:bid, 1, {0, nil}}, {:bid, 2, {0, nil}}, {:bid, 3, {0, nil}}]
+
+    defp selection_version(view) do
+      [_, version] = Regex.run(~r/data-selection-version="([^"]+)"/, render(view))
+      version
+    end
+
+    @tag weights: "team4"
+    test "goes on while the bots' keeps come in", %{conn: conn} do
+      settings = %Settings{opponents: :strong, partner: :strong}
+      {:ok, view, _} = live(conn, game_url("team4", @bids, settings))
+      before = selection_version(view)
+      assert_push_event(view, "analysis:eval", %{id: id})
+      answer_errors(view, id)
+
+      state = assigns(view).state
+      assert state.phase == :discard
+      assert map_size(state.kept) > 0, "no bot has kept yet"
+      assert selection_version(view) == before
+    end
+
+    test "Take back of a keep made before the bots' leaves the bids", %{conn: conn} do
+      setup = %Setup{variant: Variant.get!("team4"), seed: 31, dealer: 3}
+      {:ok, state} = Engine.replay(setup, @bids)
+      keep = {:keep, 0, Enum.take(state.hands[0], 3)}
+      {:ok, view, _} = live(conn, game_url("team4", @bids ++ [keep]))
+
+      render_click(view, "takeback", %{})
+      assert %{phase: :discard, kept: kept} = assigns(view).state
+      refute Map.has_key?(kept, 0)
+    end
+  end
+
+  test "the move menu does not name the suit of a bid the list hides", %{conn: conn} do
+    setup = %Setup{variant: Variant.get!("team4"), seed: 31, dealer: 0}
+    code = Codec.encode(setup, %Settings{}, [{:bid, 1, {15, 2}}, {:bid, 2, {20, 1}}])
+    {:ok, view, _} = live(conn, "/analysis?g=" <> code)
+    refute has_element?(view, "#move-list [data-node='1'] .suit")
+
+    render_hook(view, "menu", %{"id" => "1", "x" => "5", "y" => "5"})
+    title = view |> element("#move-menu .move-menu-title") |> render()
+    assert title =~ "15"
+    refute title =~ ~r/[♥♦♣♠]/u
+  end
 end

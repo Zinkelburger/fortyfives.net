@@ -20,6 +20,24 @@ defmodule Website45sV3Web.AnalysisWeightsControllerTest do
     assert get_resp_header(conn, "set-cookie") == []
   end
 
+  test "weights replaced on disk no longer have the name the app knows" do
+    path = Path.join(System.tmp_dir!(), "weights_#{System.unique_integer([:positive])}.bin")
+    File.write!(path, "old")
+    on_exit(fn -> File.rm(path) end)
+    weights = %{path: path, stat: weights_stat(path)}
+    assert Net.current?(weights)
+
+    File.write!(path, "newer")
+    refute Net.current?(weights)
+    File.rm!(path)
+    refute Net.current?(weights)
+  end
+
+  defp weights_stat(path) do
+    %{size: size, mtime: mtime, inode: inode} = File.stat!(path, time: :posix)
+    {size, mtime, inode}
+  end
+
   test "any other name is not found", %{conn: conn} do
     for name <- ~w(team4-0000000000000000.bin team4.bin ct7-0000000000000000.bin x) do
       assert get(conn, "/analysis/weights/" <> name).status == 404

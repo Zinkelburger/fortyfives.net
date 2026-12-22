@@ -124,6 +124,26 @@ def run(args, host=None, timeout=600):
     return out["result"]
 
 
+def bigman_brief(host=None, as_json=False, agent=False, timeout=90):
+    """The host's own `bigman brief`: its page and exit status (0 no findings,
+    1 findings to review, 2 incomplete). It masks addresses itself. `agent`
+    lets the host's usage log tell an AI agent's visit from the owner's."""
+    host = host or DEFAULT_HOST
+    # The host stops it too, so nothing is left there if this end goes away.
+    command = "%stimeout -k 5 60 bigman brief%s" % ("env CLAUDECODE=1 " if agent else "",
+                                                    " --json" if as_json else "")
+    try:
+        p = subprocess.run(ssh_command(host)[:-1] + [command], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RemoteError("ssh %s timed out after %ds" % (host, timeout))
+    text = p.stdout.decode("utf-8", "replace")
+    if p.returncode not in (0, 1, 2) or not text.strip():
+        raise RemoteError("bigman brief on %s failed (exit %d): %s" % (
+            host, p.returncode, p.stderr.decode("utf-8", "replace").strip()[-800:]))
+    return text, p.returncode
+
+
 def run_local(args, source):
     """The same command against local copies, through the same JSON round
     trip (so local and remote results look alike)."""

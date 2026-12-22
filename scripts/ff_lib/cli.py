@@ -21,6 +21,9 @@ nginx/slot/live.conf). Client addresses are hashed and classed and emails
 masked on the host before anything is sent back. With --local, the same
 reports come from `ff local sync`'s copies in ~/.cache/fortyfives.
 
+`ff security` is the exception to the pipe: it runs the host's own
+`bigman brief`, which writes nothing but its record in /var/lib/bigman.
+
 Times are UTC. A window is --since 24h|7d|v2.0.1.70|<ISO>, or --from/--to
 ISO, or --since-release (the newest docs/releases/vX.md)."""
 
@@ -54,6 +57,10 @@ def build_parser():
     _window_args(p)
     _common(p)
     p.add_argument("--no-health", action="store_true", help="skip the app's Health.text rpc")
+
+    p = sub.add_parser("security", help="what changed on the host: SSH keys, accounts, ports, units, cron, logins, "
+                                        "containers, security updates (bigman brief)")
+    _common(p, local=False)
 
     p = sub.add_parser("sql", help="a read-only SQLite query against the live slot (or the local copy)")
     p.add_argument("file", nargs="?", default="-", help="SQL file, or - for stdin (default)")
@@ -296,14 +303,20 @@ def cmd_since(a):
     print(timeutil.iso(timeutil.resolve_since(a.spec, repo=REPO)))
 
 
-COMMANDS = {"state": cmd_state, "brief": cmd_brief, "sql": cmd_sql, "logs": cmd_logs, "nginx": cmd_nginx,
+def cmd_security(a):
+    text, status = remote.bigman_brief(a.host, as_json=a.json, agent=bool(os.environ.get("CLAUDECODE")))
+    sys.stdout.write(text)
+    return status
+
+
+COMMANDS = {"state": cmd_state, "brief": cmd_brief, "security": cmd_security, "sql": cmd_sql, "logs": cmd_logs, "nginx": cmd_nginx,
             "game": cmd_game, "visitor": cmd_visitor, "lobby": cmd_lobby, "local": cmd_local, "since": cmd_since}
 
 
 def main(argv=None):
     a = build_parser().parse_args(argv)
     try:
-        COMMANDS[a.cmd](a)
+        status = COMMANDS[a.cmd](a)
         sys.stdout.flush()
     except (remote.RemoteError, dbmod.SQLError, ValueError, RuntimeError) as e:
         print("ff: %s" % e, file=sys.stderr)
@@ -312,4 +325,4 @@ def main(argv=None):
         # `ff ... | head`: the reader left; say nothing more.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
-    return 0
+    return status or 0

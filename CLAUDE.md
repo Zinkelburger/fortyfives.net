@@ -14,6 +14,7 @@ Open release watches and baselines: `docs/ops/watches.json`. Playbook: `.claude/
 |---|---|
 | Since the last release / a window | `scripts/ff brief --since-release` · `--since 24h` · `--since 7d` |
 | One game / table / person | `scripts/ff game <id>` · `scripts/ff lobby <CODE>` · `scripts/ff visitor <id>` |
+| Host security: what changed | `scripts/ff security` (`bigman brief` on the host) |
 | Read-only SQL, app logs, nginx | `scripts/ff sql` · `scripts/ff logs` · `scripts/ff nginx hits` |
 | Work offline from laptop backups | `scripts/ff local sync`, then `--local` |
 

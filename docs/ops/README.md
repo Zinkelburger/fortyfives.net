@@ -21,6 +21,7 @@ script is right; fix the table.
 | `ff state` | Live/draining slot, image, active games/seated, host health, unshipped commits. |
 | `ff brief --since-release` | Usage, health and anomalies since the live release. Start here. |
 | `ff brief --since 24h` / `--since 7d` | Same for a fixed window. |
+| `ff security` | What changed on the host: SSH keys, accounts, ports, units, cron, logins, containers, updates. Exit 1 = findings to review. |
 | `ff game <game_id>` | One game: seats, humans vs bots, hands, pauses, taps, how it ended. |
 | `ff lobby <CODE or lobby8>` | One friend table: who joined/left, games, Next game taps. |
 | `ff visitor <visitor_id>` | One person's pages, games, taps and player-id changes. |

@@ -1116,6 +1116,35 @@ class RemotePayloadTests(unittest.TestCase):
         self.assertNotIn("192.0.2.10", got[0]["msg"])
 
 
+class SecurityTests(unittest.TestCase):
+    """`ff security` runs the host's own `bigman brief` and passes its page on."""
+
+    def run_with(self, returncode, out, **kw):
+        calls = []
+
+        def fake(cmd, **options):
+            calls.append((cmd, options))
+            return subprocess.CompletedProcess(cmd, returncode, out, b"why")
+        real = remote.subprocess.run
+        remote.subprocess.run = fake
+        try:
+            return remote.bigman_brief("twic-vps", **kw), calls[0][0][-1]
+        finally:
+            remote.subprocess.run = real
+
+    def test_page_and_status_are_passed_on(self):
+        (text, status), command = self.run_with(1, b"Findings to review\n")
+        self.assertEqual((text, status), ("Findings to review\n", 1))
+        self.assertEqual(command, "timeout -k 5 60 bigman brief")
+        _, command = self.run_with(0, b"{}", as_json=True, agent=True)
+        self.assertEqual(command, "env CLAUDECODE=1 timeout -k 5 60 bigman brief --json")
+
+    def test_a_brief_that_did_not_run_is_an_error(self):
+        for returncode, out in ((127, b""), (124, b"half a page"), (255, b""), (2, b"")):
+            with self.assertRaises(remote.RemoteError):
+                self.run_with(returncode, out)
+
+
 class CliTests(unittest.TestCase):
     FF = os.path.join(SCRIPTS, "ff")
 

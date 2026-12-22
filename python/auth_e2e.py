@@ -14,7 +14,7 @@ import secrets
 import sys
 import time
 
-from selenium.common.exceptions import StaleElementReferenceException
+from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException
 from selenium.webdriver.common.by import By
 
 from tbot import get_driver
@@ -32,10 +32,11 @@ def wait_for(fn, what, timeout=20):
 
 def page_text(d):
     # Every form here posts and redirects; a <body> found just before the
-    # navigation is gone by the time its text is read. Read again next poll.
+    # navigation is gone by the time its text is read, and a page just begun
+    # has none yet. Read again next poll.
     try:
         return d.find_element(By.TAG_NAME, "body").text
-    except StaleElementReferenceException:
+    except (NoSuchElementException, StaleElementReferenceException):
         return ""
 
 

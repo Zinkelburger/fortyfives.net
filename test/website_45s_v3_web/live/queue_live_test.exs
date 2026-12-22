@@ -1364,6 +1364,14 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert to == "/play/#{code}"
     end
 
+    test "a table named by a UUID keeps its address, whatever letters are in it", %{conn: conn} do
+      id = "0f0f1b10-1111-4111-8111-1111111111d1"
+      host = unique("qlt_user_")
+      :ok = PrivateQueueManager.create_queue(id, host)
+      {:ok, view, _html} = conn |> anon_conn(host) |> live("/play/private/#{id}")
+      assert has_element?(view, ".seat-mine")
+    end
+
     test "after too many wrong codes a right one is refused too, but not at your own table",
          %{conn: conn} do
       owner = unique("qlt_user_")

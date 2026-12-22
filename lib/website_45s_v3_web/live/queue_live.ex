@@ -214,7 +214,8 @@ defmodule Website45sV3Web.QueueLive do
     assign(socket, queue_seats: seats, queue_place: place, queue_version: version)
   end
 
-  # A code written another way (`/play/kwpx`) goes to its proper address.
+  # A code written another way (`/play/kwpx`) goes to its proper address. A
+  # table named by a UUID is not one, though its letters alone may look it.
   defp mount_private(socket, private_id, handoff, rematch) do
     code = TableCode.normalize(private_id)
 
@@ -227,7 +228,7 @@ defmodule Website45sV3Web.QueueLive do
     )
 
     cond do
-      code != private_id and TableCode.valid?(code) ->
+      code != private_id and TableCode.valid?(code) and Ecto.UUID.cast(private_id) == :error ->
         to = if rematch, do: TableLink.path(code, r: rematch), else: TableLink.path(code)
         {:ok, redirect(socket, to: to)}
 

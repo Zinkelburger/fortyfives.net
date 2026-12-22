@@ -20,6 +20,7 @@ defmodule Website45sV3.Game.GameControllerTest do
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
   alias Website45sV3.Game.GameSupervisor
+  alias Website45sV3.Game.Matchmaking
   alias Website45sV3.Game.Rules
 
   @humans [
@@ -1707,7 +1708,7 @@ defmodule Website45sV3.Game.GameControllerTest do
       :logger.add_handler(:labels, __MODULE__.Labels, %{config: %{test: test}})
       on_exit(fn -> :logger.remove_handler(:labels) end)
       Logger.metadata(game: "0123456789AB")
-      assert :ok = Website45sV3.Game.Matchmaking.start_game(players)
+      assert :ok = Matchmaking.start_game(players)
 
       assert_receive {:starting, text, label}, 1_000
       assert text =~ "Game #{label} starting"

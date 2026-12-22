@@ -27,7 +27,6 @@ VIEWPORTS = {"desktop": (1400, 900), "phone": (390, 844), "small-phone": (320, 5
 PAGES = {
     "home": "/",
     "learn": "/rules",
-    "cheat-sheet": "/rules/cheat-sheet",
     "play": "/play",
     "play-joined": "/play",
     "play-private": "/play?tab=private",
@@ -37,8 +36,9 @@ PAGES = {
     "analysis": "/analysis",
 }
 
-# Pages with a bar of their own in the site header's place.
-NO_SITE_HEADER = ("cheat-sheet", "analysis")
+# What tells a page from an error page: the site header, or on a page with a
+# bar of its own, this.
+NO_SITE_HEADER = {"analysis": "#setup-form"}
 
 # Layout invariants (CSS pixels).
 MAX_HEADER_HEIGHT = 160
@@ -140,10 +140,10 @@ class UiCheck:
             };
             """,
         )
-        if header["header"] is None:
-            if not where.startswith(NO_SITE_HEADER):
-                self.fail(where, "no site header (an error page?)")
-        elif header["header"] > MAX_HEADER_HEIGHT:
+        landmark = NO_SITE_HEADER.get(where.split(" @ ")[0], ".site-header")
+        if not driver.find_elements(By.CSS_SELECTOR, landmark):
+            self.fail(where, f"no {landmark} (an error page?)")
+        if (header["header"] or 0) > MAX_HEADER_HEIGHT:
             self.fail(where, f"header is {header['header']:.0f}px tall (max {MAX_HEADER_HEIGHT})")
         if header["logo"] is not None:
             low, high = LOGO_WIDTH_RANGE

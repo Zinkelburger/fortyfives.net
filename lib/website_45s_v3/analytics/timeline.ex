@@ -223,6 +223,12 @@ defmodule Website45sV3.Analytics.Timeline do
       if(e["win"], do: ". #{e["win"]} wins the game", else: "")
   end
 
+  defp describe(%{"e" => "idle", "why" => "held"} = e, names),
+    do: "#{name(names, e["p"])} is not at the table yet; a bot plays the seat"
+
+  defp describe(%{"e" => "idle", "why" => "away"} = e, names),
+    do: "#{name(names, e["p"])} is away; a bot takes over"
+
   defp describe(%{"e" => "idle"} = e, names),
     do: "#{name(names, e["p"])} timed out in #{e["phase"]}; a bot takes over"
 
@@ -255,6 +261,10 @@ defmodule Website45sV3.Analytics.Timeline do
   defp describe(%{"e" => "abandon"} = e, names),
     do: "#{name(names, e["p"])} left the game for good during #{e["phase"]}"
 
+  defp describe(%{"e" => "sit", "name" => name}, _names) when is_binary(name),
+    do: "#{name} sits down"
+
+  defp describe(%{"e" => "sit"} = e, names), do: "#{name(names, e["p"])} sits down"
   defp describe(%{"e" => "leave"} = e, names), do: "#{name(names, e["p"])} disconnected"
   defp describe(%{"e" => "join"} = e, names), do: "#{name(names, e["p"])} (re)connected"
   defp describe(%{"e" => "end"} = e, _names), do: "Game ended (#{e["r"]})"

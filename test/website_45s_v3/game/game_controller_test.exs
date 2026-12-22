@@ -1,4 +1,15 @@
 defmodule Website45sV3.Game.GameControllerTest do
+  defmodule Labels do
+    @moduledoc false
+    # A log handler that sends each "Game X starting" line and its game= label.
+    def log(%{msg: {:string, text}, meta: meta}, %{config: %{test: test}}) do
+      text = IO.chardata_to_string(text)
+      if text =~ "starting from the", do: send(test, {:starting, text, meta[:game]})
+    end
+
+    def log(_event, _config), do: :ok
+  end
+
   use ExUnit.Case
 
   alias Ecto.Adapters.SQL.Sandbox
@@ -577,6 +588,10 @@ defmodule Website45sV3.Game.GameControllerTest do
   end
 
   describe "scoring" do
+    # With the 10 ms of config/test.exs a busy machine misses the scores, and
+    # reads those of the next hand.
+    setup do: override_timings(scoring_display: 500)
+
     test "the best trump bonus goes to the highest trump, not the last trick's led suit" do
       pid = start_test_game(@humans)
 
@@ -1595,6 +1610,118 @@ defmodule Website45sV3.Game.GameControllerTest do
 
       refute log =~ "not connected"
       refute log =~ "never connected"
+    end
+  end
+
+  describe "the log says what happened" do
+    import ExUnit.CaptureLog
+
+    setup do
+      owner = Sandbox.start_owner!(Website45sV3.Repo, shared: true)
+      on_exit(fn -> Sandbox.stop_owner(owner) end)
+
+      level = Logger.level()
+      Logger.configure(level: :info)
+      on_exit(fn -> Logger.configure(level: level) end)
+    end
+
+    defp logged_events(game) do
+      %GameLog{events: events} = Website45sV3.Repo.get_by(GameLog, game_name: game)
+      {:ok, %{"events" => events}} = GameEvents.decode(events)
+      events
+    end
+
+    defp stop_and_read(pid, stop) do
+      %{game_name: game} = GameController.get_game_state(pid)
+      Process.unlink(pid)
+      ref = Process.monitor(pid)
+
+      log =
+        capture_log(fn ->
+          stop.()
+          assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 2_000
+        end)
+
+      {logged_events(game), log}
+    end
+
+    test "a server that stops the game is not players leaving it" do
+      pid = start_test_game(@humans)
+      {events, log} = stop_and_read(pid, fn -> GenServer.stop(pid, :shutdown) end)
+      assert %{"e" => "end", "r" => "shutdown"} = List.last(events)
+      assert log =~ ~r/ended: abandoned after 0 hand\(s\).* reason=shutdown/
+    end
+
+    test "a game that reached its longest says so" do
+      pid = start_test_game(@humans)
+      {events, log} = stop_and_read(pid, fn -> send(pid, :terminate_game) end)
+      assert %{"e" => "end", "r" => "lifetime"} = List.last(events)
+      assert log =~ "reason=lifetime"
+    end
+
+    test "a wait that ran out says so" do
+      override_timings(unattended_timeout: 50, pause_timeout: 60_000, idle_timeout: 60_000)
+      hold_bots()
+      {pid, _game, human} = start_solo_game()
+      join_presence(pid, [human])
+      %{pause: %{timer: {_timer, token}}} = leave_presence(pid, [human])
+      {events, log} = stop_and_read(pid, fn -> send(pid, {:pause_timeout, token}) end)
+      assert %{"e" => "end", "r" => "pause_ran_out"} = List.last(events)
+      assert log =~ "reason=pause_ran_out"
+    end
+
+    test "a crash names its game in the line itself" do
+      pid = start_test_game(@humans)
+      %{game_name: game} = GameController.get_game_state(pid)
+      {events, log} = stop_and_read(pid, fn -> GenServer.stop(pid, :boom) end)
+      assert log =~ "Game #{game}: GameController crashed with reason: :boom"
+      assert %{"e" => "end", "r" => "crash: :boom"} = List.last(events)
+    end
+
+    test "a seat taken over names both players" do
+      n = System.unique_integer([:positive])
+      late = "late_#{n}"
+      players = [{"Gabi", "gabi_#{n}"} | for(s <- ~w(a b c), do: {"Bot", "bot_#{n}_#{s}"})]
+      {pid, _rematch_id} = start_private_table(players)
+      join_presence(pid, ["gabi_#{n}"])
+      assert {:ok, _game} = GameController.take_seat(pid, 3, {"Brian", late})
+
+      assert %{
+               "p" => 3,
+               "id" => ^late,
+               "name" => "Brian",
+               "old_bot" => true,
+               "old_id" => "bot_" <> _
+             } =
+               pid
+               |> GameController.get_game_state()
+               |> Map.fetch!(:events)
+               |> Enum.find(&(&1["e"] == "sit"))
+    end
+
+    test "the starting line is labelled with the game it names, not the caller's" do
+      n = System.unique_integer([:positive])
+      players = for s <- 1..4, do: {"Player#{s}", "label_#{n}_#{s}"}
+      test = self()
+
+      :logger.add_handler(:labels, __MODULE__.Labels, %{config: %{test: test}})
+      on_exit(fn -> :logger.remove_handler(:labels) end)
+      Logger.metadata(game: "0123456789AB")
+      assert :ok = Website45sV3.Game.Matchmaking.start_game(players)
+
+      assert_receive {:starting, text, label}, 1_000
+      assert text =~ "Game #{label} starting"
+    end
+
+    test "a seat dealt in without its player did not run out of time" do
+      pid = start_test_game(@humans)
+      GameController.bots_play(pid, [], ["human_2"])
+
+      assert %{"e" => "idle", "why" => "held", "p" => 1} =
+               pid
+               |> GameController.get_game_state()
+               |> Map.fetch!(:events)
+               |> Enum.find(&(&1["e"] == "idle"))
     end
   end
 

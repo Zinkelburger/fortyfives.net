@@ -865,7 +865,10 @@ defmodule Website45sV3.Game.GameController do
     %{state | all_bot_controlled_timer_ref: nil}
   end
 
-  defp enable_auto_play(state, player_id) do
+  # `why` a bot plays the seat, for the game's log: "idle" (their clock ran
+  # out), "held" (dealt in without them) or "away" (a friend whose page is
+  # gone).
+  defp enable_auto_play(state, player_id, why) do
     if bot_controlled?(state, player_id) do
       state
     else
@@ -873,7 +876,11 @@ defmodule Website45sV3.Game.GameController do
 
       state
       |> Map.update!(:auto_play_players, &MapSet.put(&1, player_id))
-      |> log("idle", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
+      |> log("idle", %{
+        p: GameEvents.seat(state, player_id),
+        phase: Phase.label(state.phase),
+        why: why
+      })
       |> reconcile_all_bot_controlled_timer()
     end
   end
@@ -1235,12 +1242,14 @@ defmodule Website45sV3.Game.GameController do
 
   defp pause_empty_table(state), do: state
 
-  # Whoever is back has a whole turn: the clocks start over.
-  defp go_on_if_back(state) do
+  # Whoever is back has a whole turn: the clocks start over. `why` the game
+  # goes on, for its log: "back", or "left" when the one it waited for gave
+  # up the seat or never came to it.
+  defp go_on_if_back(state, why \\ "back") do
     if back?(state) do
       state
       |> unpause_with_whole_turns()
-      |> log("unpause", %{state.pause.by => true})
+      |> log("unpause", %{state.pause.by => true, why: why})
       |> reconcile_all_bot_controlled_timer()
     else
       state
@@ -1306,7 +1315,7 @@ defmodule Website45sV3.Game.GameController do
     state
     |> away()
     |> Enum.reduce(state, fn id, acc ->
-      acc |> Map.update!(:excused, &MapSet.put(&1, id)) |> enable_auto_play(id)
+      acc |> Map.update!(:excused, &MapSet.put(&1, id)) |> enable_auto_play(id, "away")
     end)
     |> unpause_with_whole_turns()
   end
@@ -1379,6 +1388,9 @@ defmodule Website45sV3.Game.GameController do
   # A player resumes the game.
   defp resume_game(%{pause: %{by: :away}} = state), do: go_on_without(state)
   defp resume_game(state), do: unpause_game(state)
+
+  defp unpause_to_watch(state, player_id),
+    do: state |> unpause_game() |> log("unpause", %{p: GameEvents.seat(state, player_id)})
 
   defp unpause_game(%{pause: pause} = state) do
     {ref, _token} = pause.timer
@@ -1585,6 +1597,13 @@ defmodule Website45sV3.Game.GameController do
         else: {seat, Enum.at(state.player_ids, seat)}
 
     state = state |> cancel_turn_timer() |> cancel_discard_timers()
+    # The log's list of players is made when the game ends: without this,
+    # what the seat's last player did would read as the newcomer's.
+    last = [
+      old_id: old_id,
+      old_name: Map.get(state.player_map, old_id),
+      old_bot: seat_bot?(state, old_id)
+    ]
 
     state =
       if old_id == user_id do
@@ -1614,13 +1633,18 @@ defmodule Website45sV3.Game.GameController do
       |> Map.update!(:watching, &MapSet.delete(&1, user_id))
       |> Map.update!(:ready, &MapSet.delete(&1, user_id))
       |> await_arrival(user_id)
-      |> log("sit", %{p: seat})
+      |> then(&log(&1, "sit", sit_log(&1, seat, user_id, last)))
       |> reconcile_all_bot_controlled_timer()
       |> ensure_timers()
       |> reconcile_unattended_timer()
 
     broadcast_state(state)
     announce_table(state)
+  end
+
+  defp sit_log(state, seat, user_id, last) do
+    attrs = %{p: seat, id: user_id, name: Map.get(state.player_map, user_id)}
+    if last[:old_id] == user_id, do: attrs, else: Map.merge(attrs, Map.new(last))
   end
 
   # A player whose page never left the table (another table refused them and
@@ -1735,7 +1759,7 @@ defmodule Website45sV3.Game.GameController do
 
       attrs =
         state
-        |> log("end", %{r: end_reason_label(termination_reason)})
+        |> log("end", %{r: end_reason_label(state, termination_reason)})
         |> GameEvents.finalize(termination_reason)
         |> Map.put(:player_usernames, player_usernames)
 
@@ -1782,7 +1806,7 @@ defmodule Website45sV3.Game.GameController do
       "Game #{state.game_name} (#{GameEvents.queue(state)}#{lobby}) ended: " <>
         "#{GameEvents.ended(state, termination_reason)} after " <>
         "#{length(state.team_1_history)} hand(s), #{div(GameEvents.elapsed_ms(state), 1000)}s, " <>
-        "#{humans} human(s)#{no_shows}"
+        "#{humans} human(s)#{no_shows}, reason=#{end_reason(state, termination_reason)}"
     )
   end
 
@@ -1796,8 +1820,17 @@ defmodule Website45sV3.Game.GameController do
         do: seat
   end
 
-  defp end_reason_label(:normal), do: "normal"
-  defp end_reason_label({:error, reason}), do: "crash: " <> inspect(reason)
+  # Why the game stopped, for its log. `GameEvents.ended/2` tells only
+  # finished, abandoned and crashed games apart.
+  defp end_reason_label(state, :normal), do: end_reason(state, :normal)
+  defp end_reason_label(_state, {:error, reason}), do: "crash: " <> inspect(reason)
+
+  # A deploy or restart stops the process from outside, which leaves no
+  # `end_reason`; everyone gone from a table that does not wait is "deserted".
+  defp end_reason(_state, {:error, _reason}), do: "crash"
+  defp end_reason(state, :normal), do: Map.get(state, :end_reason, "shutdown")
+
+  defp stop_game(state, why), do: {:stop, :normal, Map.put(state, :end_reason, why)}
 
   ## Event log (see GameEvents)
 
@@ -1860,7 +1893,10 @@ defmodule Website45sV3.Game.GameController do
   end
 
   def terminate(reason, state) do
-    Logger.error("GameController crashed with reason: #{inspect(reason)}")
+    Logger.error(
+      "Game #{state.game_name}: GameController crashed with reason: #{inspect(reason)}"
+    )
+
     handle_game_end(state, {:error, reason})
   end
 
@@ -1875,7 +1911,7 @@ defmodule Website45sV3.Game.GameController do
     case handle_message(msg, state) do
       {:noreply, new_state} ->
         if deserted?(new_state),
-          do: {:stop, :normal, new_state},
+          do: stop_game(new_state, "deserted"),
           else:
             {:noreply,
              new_state |> keep_empty_table() |> ensure_timers() |> reconcile_unattended_timer()}
@@ -1925,7 +1961,7 @@ defmodule Website45sV3.Game.GameController do
   # wait for.
   defp handle_message({:arrival_check, id}, state) do
     if MapSet.member?(state.arriving, id) do
-      new_state = state |> not_arrived(id) |> go_on_if_back()
+      new_state = state |> not_arrived(id) |> go_on_if_back("left")
       if new_state.pause != state.pause, do: broadcast_state(new_state)
       {:noreply, announce_table(new_state)}
     else
@@ -1943,16 +1979,14 @@ defmodule Website45sV3.Game.GameController do
     end
   end
 
-  defp handle_message(:terminate_game, state) do
-    {:stop, :normal, state}
-  end
+  defp handle_message(:terminate_game, state), do: stop_game(state, "lifetime")
 
   defp handle_message(
          {:all_bot_controlled_timeout, token},
          %{all_bot_controlled_timer_ref: {_ref, token}} = state
        ) do
     if left_to_bots?(state) do
-      {:stop, :normal, state}
+      stop_game(state, "left_to_bots")
     else
       {:noreply, %{state | all_bot_controlled_timer_ref: nil}}
     end
@@ -1960,9 +1994,8 @@ defmodule Website45sV3.Game.GameController do
 
   defp handle_message({:all_bot_controlled_timeout, _stale_token}, state), do: {:noreply, state}
 
-  defp handle_message({:unattended_timeout, token}, %{unattended_timer: {_ref, token}} = state) do
-    {:stop, :normal, state}
-  end
+  defp handle_message({:unattended_timeout, token}, %{unattended_timer: {_ref, token}} = state),
+    do: stop_game(state, "unattended")
 
   defp handle_message({:unattended_timeout, _stale_token}, state), do: {:noreply, state}
 
@@ -1982,7 +2015,7 @@ defmodule Website45sV3.Game.GameController do
 
         true ->
           state
-          |> enable_auto_play(player_id)
+          |> enable_auto_play(player_id, "idle")
           |> cancel_turn_timer()
           |> then(&%{&1 | turn_timer: start_turn_timer(:expired, player_id, phase, nil)})
       end
@@ -2003,7 +2036,7 @@ defmodule Website45sV3.Game.GameController do
         player_id in cleared.received_discards_from -> cleared
         alone?(cleared, player_id) -> idle_pause(cleared, player_id)
         wait_for_friend?(cleared, player_id) -> away_pause(cleared, player_id)
-        true -> cleared |> enable_auto_play(player_id) |> expire_discard_clock(player_id)
+        true -> cleared |> enable_auto_play(player_id, "idle") |> expire_discard_clock(player_id)
       end
 
     if new_state.auto_play_players != state.auto_play_players or paused?(new_state),
@@ -2126,7 +2159,7 @@ defmodule Website45sV3.Game.GameController do
         |> Map.update!(:auto_play_players, &MapSet.put(&1, player_id))
         |> log("abandon", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
         |> reconcile_all_bot_controlled_timer()
-        |> go_on_if_back()
+        |> go_on_if_back("left")
 
       # The other players see the bot in the seat (`bot_ids`) right away,
       # and a waiting table's players see it in the seat for the next game.
@@ -2178,7 +2211,7 @@ defmodule Website45sV3.Game.GameController do
     away = Enum.filter(away, &(&1 in human_seats(state)))
     held = Enum.filter(held, &(&1 in human_seats(state)))
     state = %{state | held: MapSet.new(held), excused: MapSet.new(away)}
-    {:noreply, Enum.reduce(Enum.uniq(away ++ held), state, &enable_auto_play(&2, &1))}
+    {:noreply, Enum.reduce(Enum.uniq(away ++ held), state, &enable_auto_play(&2, &1, "held"))}
   end
 
   # A player at a finished game taps Next game (Play again at a public one).
@@ -2309,7 +2342,7 @@ defmodule Website45sV3.Game.GameController do
         state
         |> Map.update!(:auto_play_players, &MapSet.put(&1, player_id))
         |> Map.update!(:watching, &MapSet.put(&1, player_id))
-        |> then(&if(paused?(&1), do: unpause_game(&1), else: &1))
+        |> then(&if(paused?(&1), do: unpause_to_watch(&1, player_id), else: &1))
         |> log("watch", %{p: GameEvents.seat(state, player_id), phase: Phase.label(state.phase)})
         |> reconcile_all_bot_controlled_timer()
 
@@ -2373,7 +2406,7 @@ defmodule Website45sV3.Game.GameController do
 
   # The player did not come back: the game ends as an unattended one does.
   defp handle_message({:pause_timeout, token}, %{pause: %{timer: {_ref, token}}} = state),
-    do: {:stop, :normal, state}
+    do: stop_game(state, "pause_ran_out")
 
   defp handle_message({:pause_timeout, _stale_token}, state), do: {:noreply, state}
 
@@ -2578,7 +2611,7 @@ defmodule Website45sV3.Game.GameController do
                 {:game_end, state.game_name}
               )
 
-        {:stop, :normal, %{state | continued: true}}
+        stop_game(%{state | continued: true}, "next_game")
 
       {:error, reason} ->
         Logger.info(

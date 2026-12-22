@@ -1921,11 +1921,15 @@ defmodule Website45sV3Web.QueueLive do
     joined_at = System.monotonic_time(:millisecond)
 
     fn ->
+      waited = System.monotonic_time(:millisecond) - joined_at
+
       SiteTracking.record(context, "queue_leave", %{
         data: %{
           queue: queue,
-          waited_ms: System.monotonic_time(:millisecond) - joined_at,
-          reason: "disconnect"
+          waited_ms: waited,
+          reason: "disconnect",
+          # Only the public queue shows the hint.
+          hinted: queue == "public" and waited >= @bot_hint_after_ms
         }
       })
     end

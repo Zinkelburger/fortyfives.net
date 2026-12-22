@@ -116,7 +116,7 @@ defmodule Website45sV3.Analytics.Health do
       no-show seats: #{games.no_show_seats} of #{games.human_seats} human seats#{no_shows}
       who played: a bot made half or more of a human's moves in #{games.bot_played} of #{games.finished} finished; first-turn timeouts #{games.first_turn_timeouts} (#{games.first_turn_never_played} never played)
       capacity: at most #{capacity.peak_games} game(s) and #{capacity.peak_seated} seated at once (limits #{capacity.max_games} and #{capacity.max_seated}); now #{capacity.now} game(s)
-      queue: #{queue.joins} joins, departures: #{departures(queue.departures)}
+      queue: #{queue.joins} joins (public, private and one-tap bots), departures: #{departures(queue.departures)}
       private: #{private.lobbies} lobbies, #{private.games} games (finished #{private.finished}, abandoned #{private.abandoned}, #{private.multi_human} with 2+ humans), refused: #{departures(private.refused)}
       accounts: #{accounts.signups} sign-ups (#{accounts.google_signups} Google), #{accounts.confirmed} confirmed by email, #{accounts.sign_ins} signed in or renewed
     """
@@ -287,6 +287,8 @@ defmodule Website45sV3.Analytics.Health do
     end
   end
 
+  # A seat dealt in without its player, or a friend's who left: no clock ran.
+  defp ran_out?(%{"e" => "idle", "why" => why}) when why != "idle", do: false
   defp ran_out?(%{"e" => "idle"}), do: true
   defp ran_out?(%{"e" => "pause", "idle" => true}), do: true
   defp ran_out?(_event), do: false

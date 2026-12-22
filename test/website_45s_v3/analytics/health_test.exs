@@ -151,7 +151,7 @@ defmodule Website45sV3.Analytics.HealthTest do
   test "a first turn that ran out on a player whose page was open is counted" do
     join = %{"e" => "join", "p" => 0, "t" => 1}
     leave = %{"e" => "leave", "p" => 0, "t" => 5}
-    idle = %{"e" => "idle", "p" => 0, "t" => 30_000, "phase" => "Bidding"}
+    idle = %{"e" => "idle", "p" => 0, "t" => 30_000, "phase" => "Bidding", "why" => "idle"}
     resume = %{"e" => "resume", "p" => 0, "t" => 40_000}
 
     # Timed out, watched the bot, never played.

@@ -225,12 +225,14 @@ defmodule Website45sV3.Analytics.Ops do
   defp pauses(events, started_at) do
     {closed, open} =
       events
-      |> Enum.filter(&(&1["e"] in ["pause", "unpause"]))
+      |> Enum.filter(&(&1["e"] in ["pause", "unpause", "abandon", "watch"]))
       |> Enum.reduce({[], nil}, fn
         %{"e" => "pause"} = e, {done, nil} -> {done, pause(e, started_at)}
         %{"e" => "pause"}, {done, open} -> {done, open}
-        %{"e" => "unpause"}, {done, nil} -> {done, nil}
-        %{"e" => "unpause"} = e, {done, open} -> {[%{open | ms: e["t"] - open.t_ms} | done], nil}
+        _event, {done, nil} -> {done, nil}
+        # Abandon ends the wait too, and so did watching the bots, which
+        # logged no "unpause" up to v2.0.1.74.
+        e, {done, open} -> {[%{open | ms: e["t"] - open.t_ms} | done], nil}
       end)
 
     keep = fn pause -> not (pause.reason == "empty" and pause.t_ms < @arrival_ms) end

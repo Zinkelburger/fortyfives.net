@@ -84,7 +84,10 @@ defmodule Website45sV3.Game.Matchmaking do
 
       Logger.info(
         "Game #{game_name} starting from the #{opts[:queue] || "public"} queue#{lobby}: " <>
-          "#{length(humans)} human(s) [#{human_ids}], #{length(bots)} bot(s)"
+          "#{length(humans)} human(s) [#{human_ids}], #{length(bots)} bot(s)",
+        # The caller may be the game before this one, whose name is in its
+        # Logger metadata.
+        game: game_name
       )
 
       send_to_game(players, game_name, get_in(opts, [:table, :held]) || [])

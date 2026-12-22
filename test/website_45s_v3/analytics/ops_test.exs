@@ -101,6 +101,21 @@ defmodule Website45sV3.Analytics.OpsTest do
       assert [%{name: "NEWER"}] = Ops.games(limit: 1)
     end
 
+    test "a pause ends when Abandon is pressed, not when the game does" do
+      game!(
+        "PRESSED",
+        [
+          %{"t" => 60_000, "e" => "pause", "empty" => true, "phase" => "Playing"},
+          %{"t" => 80_000, "e" => "abandon", "p" => 0, "phase" => "Playing"},
+          %{"t" => 80_100, "e" => "end", "r" => "left_to_bots"}
+        ],
+        %{ended: "abandoned"}
+      )
+
+      assert [%{open_pause: nil, pauses: [%{reason: "empty", ms: 20_000}]}] =
+               Ops.games(filter: :paused)
+    end
+
     test "the arrival pause at the start is not a pause" do
       game!(
         "PAUSED",

@@ -855,7 +855,10 @@ defmodule Website45sV3Web.QueueLiveTest do
 
       wait_until(fn -> QueueStarter.player_count() == 0 end)
       wait_until(fn -> departures(user) != [] end)
-      assert [%{data: %{"reason" => "disconnect", "queue" => "public"}}] = departures(user)
+
+      # `hinted` is said here too: missing, it read as "no hint shown".
+      assert [%{data: %{"reason" => "disconnect", "queue" => "public", "hinted" => false}}] =
+               departures(user)
     end
 
     test "only the last tab closing records a departure with its wait", %{conn: conn} do

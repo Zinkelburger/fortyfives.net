@@ -37,6 +37,9 @@ PAGES = {
     "analysis": "/analysis",
 }
 
+# Pages with a bar of their own in the site header's place.
+NO_SITE_HEADER = ("cheat-sheet", "analysis")
+
 # Layout invariants (CSS pixels).
 MAX_HEADER_HEIGHT = 160
 LOGO_WIDTH_RANGE = (100, 180)
@@ -138,7 +141,8 @@ class UiCheck:
             """,
         )
         if header["header"] is None:
-            self.fail(where, "no site header (an error page?)")
+            if not where.startswith(NO_SITE_HEADER):
+                self.fail(where, "no site header (an error page?)")
         elif header["header"] > MAX_HEADER_HEIGHT:
             self.fail(where, f"header is {header['header']:.0f}px tall (max {MAX_HEADER_HEIGHT})")
         if header["logo"] is not None:

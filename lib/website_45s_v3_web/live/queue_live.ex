@@ -214,10 +214,9 @@ defmodule Website45sV3Web.QueueLive do
     assign(socket, queue_seats: seats, queue_place: place, queue_version: version)
   end
 
-  # A code written another way (`/play/kwpx`) goes to its proper address. A
-  # table named by a UUID is not one, though its letters alone may look it.
+  # A code written another way (`/play/kwpx`) goes to its proper address.
   defp mount_private(socket, private_id, handoff, rematch) do
-    code = TableCode.normalize(private_id)
+    code = proper_code(private_id)
 
     Logger.metadata(
       lobby:
@@ -228,7 +227,7 @@ defmodule Website45sV3Web.QueueLive do
     )
 
     cond do
-      code != private_id and TableCode.valid?(code) and Ecto.UUID.cast(private_id) == :error ->
+      code != private_id ->
         to = if rematch, do: TableLink.path(code, r: rematch), else: TableLink.path(code)
         {:ok, redirect(socket, to: to)}
 
@@ -238,6 +237,14 @@ defmodule Website45sV3Web.QueueLive do
       true ->
         open_private(socket, private_id, handoff, rematch)
     end
+  end
+
+  # The id of a table as its link has it. One from before codes is a UUID,
+  # whose letters alone may look like a code.
+  defp proper_code(private_id) do
+    code = TableCode.normalize(private_id)
+    code? = TableCode.valid?(code) and Ecto.UUID.cast(private_id) == :error
+    if code?, do: code, else: private_id
   end
 
   # A network that has tried too many wrong codes is told so for any code,

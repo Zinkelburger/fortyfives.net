@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_HOST = os.environ.get("FF_HOST", "twic-vps")
 # Shipped to the host; everything the host side imports.
 REMOTE_MODULES = ("__init__", "timeutil", "sanitize", "journal", "nginx", "events", "db",
-                  "analysis", "sources", "collect", "remote")
+                  "analysis", "integrity", "sources", "collect", "remote")
 
 _LOADER = r'''
 import base64, json, sys, zlib, importlib.abc, importlib.util
@@ -120,6 +120,9 @@ def run(args, host=None, timeout=600):
         raise RemoteError("unreadable answer from the host: %s %s" % (
             p.stdout.decode("utf-8", "replace")[:300], p.stderr.decode("utf-8", "replace")[-500:]))
     if not out.get("ok"):
+        kind, _, said = (out.get("error") or "").partition(": ")
+        if kind in ("ValueError", "SQLError"):  # about what was asked, not a fault of ff
+            raise RemoteError(said)
         raise RemoteError("on the host: %s\n%s" % (out.get("error"), out.get("trace", "")))
     return out["result"]
 

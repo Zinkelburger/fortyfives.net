@@ -16,9 +16,7 @@ prod, no raw IPs or emails in context or output.
 
 | Given | Start with |
 |---|---|
-| 4-letter code or 8-char lobby tag | `scripts/ff lobby <CODE>` |
-| game id | `scripts/ff game <id>` |
-| visitor id / player id / username | `scripts/ff visitor <id>` |
+| a game id, table code, link, visitor id, player id or player name | `scripts/ff trace <it>` |
 | bug report with a time | `scripts/ff logs` for that window (UTC), then the ids it names |
 
 If it is in `explained_incidents` or `known_test_artifacts`, say so and stop.

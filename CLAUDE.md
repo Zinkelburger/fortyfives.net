@@ -6,16 +6,19 @@ only the live one runs). Release records: `docs/releases/vX.md`. Host files: `de
 
 ## Production: checks, logs, data
 
-Use `scripts/ff` for every prod question. Ops reference: `docs/ops/README.md`.
+Use `scripts/ff` for every prod question; start with `scripts/ff check`. Ops reference: `docs/ops/README.md`.
 Open release watches and baselines: `docs/ops/watches.json`. Playbook: `.claude/skills/prod-check/SKILL.md`
 (health / "what happened") and `.claude/skills/prod-incident/SKILL.md` (one game, table, player).
 
 | Need | Command |
 |---|---|
-| Since the last release / a window | `scripts/ff brief --since-release` · `--since 24h` · `--since 7d` |
-| One game / table / person | `scripts/ff game <id>` · `scripts/ff lobby <CODE>` · `scripts/ff visitor <id>` |
+| Is anything wrong? (reasons, what is harmless, can the data be trusted) | `scripts/ff check` · `--since-release` · `--since 7d` |
+| One game / table / person / player id / name | `scripts/ff trace <whatever you have>` |
+| Who played, how many games | `scripts/ff people --since 24h` |
+| What a label or log line means | `scripts/ff explain closed_game` |
+| The figures behind the check, release watches | `scripts/ff brief --since-release` |
 | Host security: what changed | `scripts/ff security` (`bigman brief` on the host) |
-| Read-only SQL, app logs, nginx | `scripts/ff sql` · `scripts/ff logs` · `scripts/ff nginx hits` |
+| Read-only SQL, app logs, nginx | `scripts/ff sql "SELECT …"` (`ff schema`) · `scripts/ff logs` · `scripts/ff nginx hits` |
 | Work offline from laptop backups | `scripts/ff local sync`, then `--local` |
 
 Never:
@@ -33,7 +36,10 @@ Never:
 | `visitor_id LIKE 'a-%'` | untracked visitor, new id per page view: exclude when counting people |
 | `journalctl --since/--until` | read in host Berlin time unless the string ends in ` UTC`; always pass `--utc` too |
 | `empty` pause at t≈7 ms in every game | page still loading: skip `pause` events with `t < 5000` |
-| `game_logs.ended` | string `finished` / `abandoned` / `crash` (NULL before ~2026-09-21), not 0/1 |
+| `game_logs.ended` | string `finished` / `abandoned` / `crash` (NULL before ~2026-09-21), not 0/1. `abandoned` = nobody won, not "pressed Abandon": `ff game` says why |
+| `abandon` site event or game event | with phase `Final Scoring` it is "Back to lobby" after the game (85% of them): not a quitter |
+| `queue = 'public'` | includes one-tap games against bots; look at `human_count` |
+| 0 taps on a game | none are recorded for European visitors: their own moves prove a person |
 | nginx websocket `101` line | logged at close: its timestamp is the disconnect |
 | `GameEvents.decode/1` | `{:ok, %{"events" => [...]}}` (gzip JSON), not a list |
 | Log `Queue: <id8>` | first 8 chars of `site_events.player_id`, not `visitor_id`; match by timestamp |
@@ -59,6 +65,7 @@ Never:
 ```sh
 export PATH=$HOME/.local/share/mise/shims:$PATH
 mix test                                   # unit/LiveView tests
+python3 test/scripts/test_ff.py && python3 test/scripts/test_ff_faults.py   # scripts/ff
 PORT=4010 setsid nohup mix phx.server > tmp/dev-4010.log &   # after mix.lock changes, restart it
 python python/solo_check.py --url http://localhost:4010     # browser checks live in python/
 ```

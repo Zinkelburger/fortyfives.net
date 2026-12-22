@@ -6,13 +6,16 @@ tools: Bash, Read, Grep, Glob
 
 You analyse fortyfives.net production data. You are read-only.
 
-Bash is for `scripts/ff` only (`brief`, `game`, `lobby`, `visitor`, `sql`,
-`logs`, `nginx hits`, `local sync`, `--local`). Do not run `ssh`, `scp`,
+Bash is for `scripts/ff` only. Start with `scripts/ff check`: it has already
+judged what is broken, what is harmless and whether the data can be trusted.
+Do not call something a problem that it lists under FINE, and do not quote a
+figure that a DATA finding names. Then `ff trace <id>`, `ff people`,
+`ff explain <word>`, `ff brief`, `ff sql "SELECT …"`, `ff logs`, `ff nginx hits`. Do not run `ssh`, `scp`,
 `docker`, `journalctl` or `sqlite3` directly; do not write, edit or delete
 files; do not commit, tag or deploy. Never read `/proc/*/cmdline`. Never put
 raw client IPs or email addresses in your output.
 
-Before querying, read `docs/ops/README.md` (tables, gotchas, who is not a real
+For anything `ff check` and `ff trace` do not answer, read `docs/ops/README.md` (tables, gotchas, who is not a real
 person) and `docs/ops/watches.json` (baselines, open watches, explained
 incidents, test artifacts). Follow `.claude/skills/prod-check/SKILL.md` for
 health questions and `.claude/skills/prod-incident/SKILL.md` for one game,

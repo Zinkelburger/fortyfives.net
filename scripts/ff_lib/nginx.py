@@ -12,6 +12,7 @@ keeps only its keyed hash. A websocket's 101 line is written when it
 closes, so its time is the disconnect.
 """
 import re
+from datetime import datetime
 
 from ff_lib import journal, sanitize, timeutil
 
@@ -31,6 +32,11 @@ _ROUTES = [
     (re.compile(r"^/replays?/[^/?]+"), "/replay/:id"),
 ]
 
+
+# The pages and files this site has. Anything else is a probe, whatever the
+# browser it says it is.
+_SITE = re.compile(r"^/($|\?|(play|game|rules|learn|analysis|privacy|users|auth|admin|assets|images|fonts|live|site|replays?"
+                   r"|healthz)(/|\?|$)|(favicon|apple-touch|robots|sitemap|site\.webmanifest|manifest))")
 
 QUIET_LEVELS = ("debug", "info", "notice")
 _REQ_IN_ERROR = re.compile(r'request: "[^"]*"')
@@ -84,18 +90,55 @@ def parse_error(msg, hasher):
     return {"level": m.group("level"), "text": sanitize.scrub(m.group("text"), hasher)[:400]}
 
 
-def requests_from(entries, hasher):
+def new_stats():
+    """What `requests_from` counts about its own reading (see integrity.py)."""
+    return {"lines": 0, "unread": 0, "unread_examples": [], "clock_off": 0, "clock_worst": 0.0,
+            "clock_examples": [], "stamps": set()}
+
+
+def _count_line(stats, e, hasher, read):
+    msg = e["msg"] or ""
+    if not msg.strip():
+        return
+    stats["lines"] += 1
+    # One mark a minute is enough to see a gap.
+    stats["stamps"].add(e["ts"].replace(second=0, microsecond=0))
+    if not read:
+        stats["unread"] += 1
+        if len(stats["unread_examples"]) < 5:
+            stats["unread_examples"].append("%s %s" % (timeutil.iso_z(e["ts"]), sanitize.scrub(msg, hasher)[:120]))
+        return
+    m = _ACCESS.match(msg)
+    if not m:
+        return
+    try:
+        printed = datetime.strptime(m.group("time"), "%d/%b/%Y:%H:%M:%S %z")
+    except ValueError:
+        stats["clock_off"] += 1
+        return
+    off = (e["ts"] - printed).total_seconds()
+    if abs(off) > 5:
+        stats["clock_off"] += 1
+        if len(stats["clock_examples"]) < 5:
+            stats["clock_examples"].append("logged %s, the line says [%s]" % (timeutil.iso_z(e["ts"]), m.group("time")))
+        if abs(off) > abs(stats["clock_worst"]):
+            stats["clock_worst"] = off
+
+
+def requests_from(entries, hasher, stats=None):
     """(requests, error lines) from nginx journal entries; each request also
-    has `ts` (ISO) from the journal."""
+    has `ts` (ISO) from the journal. `stats` (`new_stats()`) is filled with
+    how well the lines were read."""
     reqs, errors = [], []
     for e in entries:
         r = parse_access(e["msg"], hasher, e.get("cls"))
+        er = parse_error(e["msg"], hasher) if r is None else None
+        if stats is not None:
+            _count_line(stats, e, hasher, r is not None or er is not None)
         if r is not None:
-            r["ts"] = timeutil.iso(e["ts"])
+            r["ts"] = timeutil.iso_ms(e["ts"])
             reqs.append(r)
-            continue
-        er = parse_error(e["msg"], hasher)
-        if er is not None:
+        elif er is not None:
             er["ts"] = timeutil.iso(e["ts"])
             errors.append(er)
     return reqs, errors
@@ -115,6 +158,7 @@ def summarize(reqs, errors=(), top=15):
     by_class_reqs = {}
     by_class_ips = {}
     fivexx = {}
+    fivexx_at = {}
     four29 = {}
     four29_ips = {}
     notfound_paths = {}
@@ -128,7 +172,9 @@ def summarize(reqs, errors=(), top=15):
         ip_class[r["ip"]] = sanitize.stronger(ip_class.get(r["ip"]), r["cls"])
         key = "%s %s" % (r["method"], route(r["path"]))
         if r["status"] >= 500:
-            _inc(fivexx, "%s %s" % (r["status"], key))
+            k5 = "%s %s" % (r["status"], key)
+            _inc(fivexx, k5)
+            fivexx_at.setdefault(k5, []).append(r.get("ts") or "")
         if r["status"] == 429:
             _inc(four29, key)
             four29_ips.setdefault(key, set()).add(r["ip"])
@@ -155,17 +201,24 @@ def summarize(reqs, errors=(), top=15):
         text = _REQ_IN_ERROR.sub('request: "<req>"', e["text"])
         _inc(err_groups, "[%s] %s" % (e["level"], journal.normalize(text)[:160]))
     by_cls_429 = {}
+    visitors_429 = {}
     for r in reqs:
         if r["status"] == 429:
-            _inc(by_cls_429, r["cls"])
+            cls = ip_class[r["ip"]]
+            if cls == "other" and not _SITE.match(r["path"]):
+                cls = "scanner"
+            _inc(by_cls_429, cls)
+            if cls == "other":
+                _inc(visitors_429, "%s %s" % (r["method"], route(r["path"])))
     return {
         "requests": len(reqs),
         "status": dict(sorted(status.items())),
         "classes": {c: {"requests": by_class_reqs.get(c, 0), "addresses": len(by_class_ips.get(c, ()))}
                     for c in sanitize.CLASSES if by_class_reqs.get(c)},
-        "5xx": _top(fivexx, top),
+        "5xx": [dict(x, first=min(fivexx_at[x["key"]]), last=max(fivexx_at[x["key"]])) for x in _top(fivexx, top)],
         "429_total": sum(four29.values()),
         "429_by_class": by_cls_429,
+        "429_visitors": _top(visitors_429, top),
         "429": [{"key": k, "count": v, "addresses": len(four29_ips[k])}
                 for k, v in sorted(four29.items(), key=lambda kv: (-kv[1], kv[0]))[:5]],
         "404_paths": _top(notfound_paths, top),

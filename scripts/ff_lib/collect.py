@@ -5,7 +5,7 @@ same code answers over ssh and with --local.
 import re
 from datetime import timedelta
 
-from ff_lib import analysis, journal, nginx, sanitize, timeutil
+from ff_lib import analysis, integrity, journal, nginx, sanitize, timeutil
 from ff_lib import events as ev
 
 SE_COLS = ("id, visitor_id, player_id, name, path, game_name, referrer, device, browser, os, "
@@ -29,6 +29,13 @@ Q_DEAD_CLICKS = (
 Q_USERS = (
     "SELECT id, username, email, google_uid IS NOT NULL AS google, confirmed_at, inserted_at FROM users "
     "WHERE (inserted_at >= :from AND inserted_at < :to) OR (confirmed_at >= :from AND confirmed_at < :to)")
+
+# Windows compare times as text, so a row whose time has another shape is in
+# no window at all: these are looked for by their date.
+Q_ODD_TIMES = " UNION ALL ".join(
+    "SELECT * FROM (SELECT '%s' AS tbl, id, %s AS name, inserted_at FROM %s WHERE substr(inserted_at, 1, 10) "
+    "BETWEEN substr(:from, 1, 10) AND substr(:to, 1, 10) AND inserted_at NOT LIKE '____-__-__T__:__:__%%' LIMIT 200)"
+    % (t, col, t) for t, col in (("site_events", "name"), ("game_logs", "game_name")))
 
 HOST_AND_SYSTEMD = journal.HOST_IDENTS + ("systemd",)
 GAME_NAME = re.compile(r"^[0-9A-Fa-f]{12}$")
@@ -65,25 +72,30 @@ def brief(source, window, health=True):
     report["host"] = source.host_status()
     report["slots"] = source.slots()
     report["app_status"] = source.app_status()
-    if health and source.mode == "host" and (timeutil.now_utc() - window.end) < timedelta(minutes=15):
-        report["health_text"] = source.health_text(int(round(window.days)) or 1)
+    # Health.text only knows whole days back from now. Beside a 13 h window
+    # its totals are another window's and read as a contradiction.
+    whole = abs(window.days - round(window.days)) < 0.02 and window.days >= 0.98
+    if health and whole and source.mode == "host" and (timeutil.now_utc() - window.end) < timedelta(minutes=15):
+        report["health_text"] = source.health_text(int(round(window.days)))
 
     entries = list(source.journal(window, journal.APP_IDENTS + HOST_AND_SYSTEMD))
     app_entries = [e for e in entries if e["ident"] in journal.APP_IDENTS]
     report["host_journal"] = journal.host_summary([e for e in entries if e["ident"] not in journal.APP_IDENTS])
     app = journal.app_summary(app_entries)
-    reqs, errors = source.nginx(window)
+    nginx_stats = nginx.new_stats()
+    reqs, errors = source.nginx(window, nginx_stats)
     report["nginx"] = nginx.summarize(reqs, errors)
 
     d = source.db()
     later = window.end + timedelta(hours=3)
-    se, first, game_rows, clicks_total, dead, users = d.query_many([
+    se, first, game_rows, clicks_total, dead, users, odd = d.query_many([
         (Q_SE_WINDOW, _w(window)),
         (Q_FIRST_SEEN, _w(window)),
         (Q_GAMES, _w(window, {"to": timeutil.iso(later)})),
         (Q_CLICKS_TOTAL, _w(window)),
         (Q_DEAD_CLICKS, _w(window)),
         (Q_USERS, _w(window)),
+        (Q_ODD_TIMES, _w(window)),
     ])
     users = _scrub_rows(users, _hasher(source))
     games = analysis.load_games(game_rows)
@@ -95,6 +107,10 @@ def brief(source, window, health=True):
         for g in analysis.load_games(d.query(Q_GAMES_BY_NAME, {"names": wanted})):
             by_name.setdefault(g["name"], g)
     first_seen = {r["visitor_id"]: r["first"] for r in first}
+    running = analysis.running_games(app, set(by_name), window)
+    for g in running:
+        by_name.setdefault(g["name"], g)
+    headless = analysis.headless_games(games, reqs)
 
     report["traffic"] = analysis.traffic(se, first_seen, users, window, dead_clicks=dead,
                                          clicks_total=(clicks_total[0]["n"] if clicks_total else 0))
@@ -105,12 +121,23 @@ def brief(source, window, health=True):
                         "away": analysis.pause_outcomes(games, window, "away")}
     report["anomalies"] = {
         "cannot_join_refusals": analysis.cannot_join_refusals(app["key_lines"], by_name, reqs, se),
-        "session_id_changes": analysis.session_id_changes(se, games),
-        "bot_heavy_or_zero_move_seats": analysis.bot_heavy_seats(games, window),
+        "session_id_changes": analysis.session_id_changes(se, games, running),
+        "bot_heavy_or_zero_move_seats": analysis.bot_heavy_seats(games, window, headless),
         "abandoned_games": analysis.abandoned_games(games, window, se, games),
         "friend_table_summary": analysis.friend_tables(games, window, se),
         "trouble_events": analysis.trouble_events(se, app["key_lines"]),
     }
+    report["newcomers"] = analysis.newcomers(se, games, first_seen, window)
+    report["people"] = analysis.people(se, games, window, first_seen)
+    report["running_games"] = [{"game": g["name"], "start": timeutil.iso(g["start"]), "queue": g["queue"],
+                                "humans": g["human_count"]} for g in running]
+    report["headless_games"] = sorted(headless)
+    # On the host the watch timer writes a line every 5 minutes; the laptop's
+    # copy keeps no such pulse, and a quiet night there has gaps of 2 h.
+    report["integrity"] = integrity.check(
+        window, app_entries, [e["ts"] for e in entries], app, nginx_stats, se, games, timeutil.now_utc(),
+        odd_times=odd, ends=source.copy_ends(), gap_min=20 if source.mode == "host" else 150)
+    app.pop("queue_joins", None)
     app["game_starts"] = len(app["game_starts"])
     app["game_ends"] = len(app["game_ends"])
     app["key_lines"] = [k for k in app["key_lines"] if k["kind"] != "slot"][-80:]
@@ -140,6 +167,53 @@ def _se_line(r):
     return " ".join(bits)
 
 
+def _unsaved(name, report):
+    """What the log says of a game with no row: running, lost, or no game."""
+    texts = [(j["ts"], journal.app_parts(j["msg"])[2]) for j in report["journal"]]
+    start = next(((ts, journal.game_start(t)) for ts, t in texts if (journal.game_start(t) or {}).get("game") == name), None)
+    end = next((ts for ts, t in texts if (journal.game_ended(t) or {}).get("game") == name), None)
+    if start and not end:
+        s = start[1]
+        last = next((t for _, t in reversed(texts) if t.startswith("Game %s: event=" % name)), "")
+        state = "paused" if "event=pause" in last else "being played"
+        return {"running": True, "note": "STILL RUNNING (a game gets its row when it ends)", "summary": [
+            "Started %s UTC from the %s queue with %s person/people (player ids %s) and %s bots." % (
+                start[0][:19], s["queue"], s["humans"], s["ids"], s["bots"]),
+            "Now %s. Its bids and hands can be read once it has ended." % state]}
+    if start and end:
+        return {"note": "ENDED BUT NOT SAVED: the log saw it end at %s UTC and the database has no row for it. That is a "
+                        "fault: scripts/ff logs --since 48h --grep 'log not saved'" % end[:19]}
+    return {"note": "no such game in the database, nor a start of it in the last 2 days of the log"}
+
+
+def _game_summary(g, stats, win_end):
+    """What a reader wants to know of a finished game, in sentences."""
+    people = [p for p in g["players"] if not p.get("bot")]
+    out = ["%s UTC to %s UTC, %s long. %s with %d bot(s)." % (
+        timeutil.iso(g["start"] or g["end"]), timeutil.iso(g["end"]), ev.fmt_clock(g["duration_ms"] or 0),
+        " and ".join(p.get("name") or "?" for p in people) or "Nobody", len(g["players"]) - len(people))]
+    score = "%s to %s after %s hand(s)" % (g["score"][0], g["score"][1], g["hands"])
+    if g["win_at"]:
+        out.append("Won by %s, %s, at %s UTC; the table then showed the final scores until %s." % (
+            (g["winner"] or "?").replace("team", "team "), score, timeutil.iso(g["win_at"])[11:], timeutil.iso(g["end"])[11:]))
+    else:
+        out.append("Nobody won; the score stood at %s." % score)
+    end = analysis.ending(g)
+    if end["code"] != "finished":
+        out.append("Why it ended: %s." % end["text"])
+        if g["ended"] == "abandoned" and end["code"] != "abandon":
+            out.append("(The database says \"abandoned\" of every game without a winner. Nobody pressed Abandon.)")
+    for s in stats:
+        if not s["connected"]:
+            out.append("%s's page never connected." % s["name"])
+        elif not s["own_moves"]:
+            out.append("%s never bid or played a card." % s["name"])
+        if s.get("redeals"):
+            out.append("%s asked for a new deal %d time(s): allowed for one person with bots, before they bid." % (
+                s["name"], s["redeals"]))
+    return out
+
+
 def game(source, ident, taps=False, moves=False):
     d = source.db()
     ident = ident.strip()
@@ -154,13 +228,15 @@ def game(source, ident, taps=False, moves=False):
     if not rows:
         name = ident.upper()
         report["found"] = False
-        report["note"] = "not in game_logs (still running, never started, or pruned)"
-        now = timeutil.now_utc()
+        # A laptop copy may be old: its last two days, not today's.
+        to = source.copy_ends().get("journal_to")
+        now = min(timeutil.now_utc(), timeutil.parse_iso(to) + timedelta(seconds=1)) if to else timeutil.now_utc()
         window = timeutil.Window(now - timedelta(days=2), now)
         report["site_events"] = d.query("SELECT %s FROM site_events WHERE game_name = :n ORDER BY id" % SE_COLS,
                                         {"n": name})
         report["journal"] = _journal_lines(source, window, journal.APP_IDENTS, [name])
         report["nginx"] = _nginx_hits(source, window, ["/game/" + name])
+        report.update(_unsaved(name, report))
         return report
     g = analysis.load_games(rows)[0]
     name = g["name"]
@@ -178,6 +254,7 @@ def game(source, ident, taps=False, moves=False):
                                                                      if k not in ("seat", "name", "id")})
                          for p in g["players"]]
     report["pauses"] = ev.pauses(doc) if doc else []
+    report["summary"] = _game_summary(g, list(seats.values()), end)
     pids = [p.get("id") for p in g["players"] if p.get("id") and not p.get("bot")]
     names_by_pid = {p.get("id"): p.get("name") for p in g["players"]}
 
@@ -192,7 +269,16 @@ def game(source, ident, taps=False, moves=False):
     se = d.query(("SELECT %s FROM site_events WHERE (game_name = :n OR player_id IN :pids) "
                   "AND inserted_at >= :from AND inserted_at < :to ORDER BY id") % SE_COLS,
                  _w(win, {"n": name, "pids": pids}))
+    # After the end, only what is about this game: its people go on to other
+    # games, whose lines read as if this one were still being played.
+    before, after = timeutil.iso(start), timeutil.iso(end + timedelta(seconds=5))
+    later = 0
     for r in se:
+        elsewhere = r.get("game_name") != name and (r["inserted_at"] > after or (
+            r["inserted_at"] < before and (r.get("path") == "/game/:id" or r.get("game_name"))))
+        if elsewhere:
+            later += 1
+            continue
         who = names_by_pid.get(r.get("player_id")) or ("v:" + analysis.short(r.get("visitor_id")))
         lines.append({"ts": r["inserted_at"], "src": "site", "text": "%s %s %s %s" % (
             who, r["name"], r.get("path") or "", _se_line(r))})
@@ -217,6 +303,10 @@ def game(source, ident, taps=False, moves=False):
                                             for c in clicks))}
     needles = [name] + [p[:8] for p in pids] + ([g["lobby"]] if g["lobby"] else [])
     for j in _journal_lines(source, win, journal.APP_IDENTS, needles):
+        if name not in journal.app_parts(j["msg"])[2] and (j["ts"] > after or (
+                j["ts"] < before and journal.game_of(j["msg"]) not in (None, name))):
+            later += 1
+            continue
         lines.append({"ts": j["ts"], "src": "log", "text": j["msg"]})
     hits = _nginx_hits(source, win, ["/game/" + name] + (["/play/" + g["lobby"]] if g["lobby"] else []))
     for h in hits:
@@ -225,19 +315,39 @@ def game(source, ident, taps=False, moves=False):
     report["nginx_classes"] = sorted(set(h["cls"] for h in hits))
     lines.sort(key=lambda l: l["ts"] or "")
     report["timeline"] = lines
+    report["later"] = later
     return report
 
 
+def _by_name(d, text, window):
+    """Player ids of everyone who sat in a game under this name."""
+    rows = d.query(Q_GAMES.replace("ORDER BY", "AND player_usernames LIKE :n ORDER BY"), _w(window, {"n": "%" + text + "%"}))
+    return sorted(set(p.get("id") for g in analysis.load_games(rows) for p in g["players"]
+                      if not p.get("bot") and (p.get("name") or "").lower() == text.lower() and p.get("id")))
+
+
 def visitor(source, prefix, window, verbose=False):
-    if not re.match(r"^[0-9A-Za-z-]{4,64}$", prefix or ""):
-        raise ValueError("a visitor id prefix is 4+ characters of [0-9a-z-]")
+    if not re.match(r"^[0-9A-Za-z_-]{3,64}$", prefix or ""):
+        raise ValueError("give the first 4+ characters of a visitor or player id, or a player's name")
     d = source.db()
     rows = d.query(("SELECT %s FROM site_events WHERE visitor_id LIKE :p AND inserted_at >= :from "
                     "AND inserted_at < :to ORDER BY id") % SE_COLS, _w(window, {"p": prefix + "%"}))
+    by = "visitor id"
+    if not rows:
+        # A player id (the log's 8 characters), or the name shown at a table.
+        found = d.query("SELECT DISTINCT visitor_id FROM site_events WHERE player_id LIKE :p", {"p": prefix + "%"})
+        by = "player id"
+        if not found:
+            pids = _by_name(d, prefix, window)
+            found = d.query("SELECT DISTINCT visitor_id FROM site_events WHERE player_id IN :p", {"p": pids}) if pids else []
+            by = "name"
+        ids = [r["visitor_id"] for r in found]
+        rows = d.query(("SELECT %s FROM site_events WHERE visitor_id IN :ids AND inserted_at >= :from "
+                        "AND inserted_at < :to ORDER BY id") % SE_COLS, _w(window, {"ids": ids})) if ids else []
     by_v = {}
     for r in rows:
         by_v.setdefault(r["visitor_id"], []).append(r)
-    report = {"mode": source.mode, "window": window.as_dict(), "prefix": prefix,
+    report = {"mode": source.mode, "window": window.as_dict(), "prefix": prefix, "by": by if by_v else None,
               "visitors": len(by_v), "trails": []}
     for vid, evs in sorted(by_v.items(), key=lambda kv: kv[1][0]["id"])[:5]:
         last = evs[-1]
@@ -277,7 +387,7 @@ def visitor(source, prefix, window, verbose=False):
             mine = [s for s in (ev.seat_stats(g["doc"]) if g["doc"] else []) if s["id"] in pids]
             trail["games"].append({"game": g["name"], "end": timeutil.iso(g["end"]) if g["end"] else None,
                                    "queue": g["queue"], "lobby": g["lobby"], "ended": g["ended"],
-                                   "humans": g["human_count"], "duration": ev.fmt_clock(g["duration_ms"] or 0),
+                                   "why": analysis.ending(g)["text"], "humans": g["human_count"], "duration": ev.fmt_clock(g["duration_ms"] or 0),
                                    "seat": [{"name": s["name"], "own": s["own_moves"], "bot": s["bot_moves"],
                                              "leaves": s["leaves"], "abandoned": s["abandoned"]} for s in mine]})
         report["trails"].append(trail)
@@ -320,7 +430,8 @@ def lobby(source, code_or_tag, window):
                               "path": r.get("path"), "game": r.get("game_name"), "device": r.get("device"),
                               "text": _se_line(r)} for r in se]
     report["visitors"] = sorted(set(analysis.short(r["visitor_id"]) for r in se if analysis.tracked(r["visitor_id"])))
-    needles = ["lobby %s" % t for t in tags] + [" %s)" % t for t in tags] + [" %s:" % t for t in tags] + names
+    needles = ["lobby %s" % t for t in tags] + [" %s)" % t for t in tags] + [" %s:" % t for t in tags] + \
+        ["lobby=%s " % t for t in tags] + names
     report["journal"] = _journal_lines(source, window, journal.APP_IDENTS, needles)
     report["nginx"] = _nginx_hits(source, window, ["/play/%s" % t for t in tags])
     return report
@@ -370,9 +481,30 @@ def nginx_report(source, window, mode="summary", needle=None, limit=300):
     if mode == "hits":
         report["needle"] = needle
         report["hits"] = nginx.hits(reqs, needle or "", limit=limit)
+        report["total"] = sum(1 for r in reqs if (needle or "") in (r.get("path") or ""))
     else:
         report["summary"] = nginx.summarize(reqs, errors)
     return report
+
+
+def people(source, window):
+    d = source.db()
+    se, first, rows = d.query_many([(Q_SE_WINDOW, _w(window)), (Q_FIRST_SEEN, _w(window)), (Q_GAMES, _w(window))])
+    games = analysis.load_games(rows)
+    first_seen = {r["visitor_id"]: r["first"] for r in first}
+    return {"mode": source.mode, "window": window.as_dict(), "games": len(games),
+            "people": analysis.people(se, games, window, first_seen)}
+
+
+def schema(source):
+    rows = source.db().query("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+                             "ORDER BY name")
+    out = []
+    for r in rows:
+        body = (r.get("sql") or "").split("(", 1)[-1].rsplit(")", 1)[0]
+        cols = re.findall(r'(?:^|,)\s*"?([a-z_][a-z_0-9]*)"?\s+(TEXT|INTEGER|BLOB|NUMERIC|REAL|DATETIME|BOOLEAN)', body)
+        out.append({"table": r["name"], "columns": ["%s %s" % c for c in cols]})
+    return {"mode": source.mode, "tables": out}
 
 
 def state(source):
@@ -393,6 +525,10 @@ def run(source, args):
         return brief(source, win, health=args.get("health", True))
     if cmd == "state":
         return state(source)
+    if cmd == "people":
+        return people(source, win)
+    if cmd == "schema":
+        return schema(source)
     if cmd == "sql":
         return sql(source, args["sql"])
     if cmd == "logs":

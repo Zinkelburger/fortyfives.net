@@ -212,8 +212,11 @@ class HostSource(object):
             e["msg"] = sanitize.scrub(e["msg"], self.hasher)
             yield e
 
-    def nginx(self, window):
-        return nginx.requests_from(self._journal_raw(window, journal.NGINX_IDENTS), self.hasher)
+    def nginx(self, window, stats=None):
+        return nginx.requests_from(self._journal_raw(window, journal.NGINX_IDENTS), self.hasher, stats)
+
+    def copy_ends(self):
+        return {}
 
 
 class LocalSource(object):
@@ -292,5 +295,5 @@ class LocalSource(object):
     def journal(self, window, idents):
         return self._entries(window, [i for i in idents if i not in journal.NGINX_IDENTS])
 
-    def nginx(self, window):
-        return nginx.requests_from(self._entries(window, list(journal.NGINX_IDENTS)), self._hasher())
+    def nginx(self, window, stats=None):
+        return nginx.requests_from(self._entries(window, list(journal.NGINX_IDENTS)), self._hasher(), stats)

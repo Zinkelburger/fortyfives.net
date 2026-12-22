@@ -60,7 +60,7 @@ jobs:
         run: node --test assets/test/*.test.mjs
 
       - name: Test scripts/ff
-        run: python3 test/scripts/test_ff.py
+        run: python3 test/scripts/test_ff.py && python3 test/scripts/test_ff_faults.py
 
       - name: Run tests
         run: mix test

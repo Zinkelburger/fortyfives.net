@@ -18,14 +18,19 @@ script is right; fix the table.
 
 | Command | Use |
 |---|---|
+| `ff check` | **Start here.** Verdict, what people did, what to fix, what to look at, what is harmless, and whether the logs and database can be trusted. Its text can be passed on as it stands. |
+| `ff trace <anything>` | A game id, table code, link, visitor id, player id or player name: works out which and runs `game`, `lobby` or `visitor`. |
+| `ff people --since 24h` | One row a person: games, own moves, how the games ended. |
+| `ff explain <word>` | What a label or a pasted log line means (no word: all of them). |
+| `ff schema` | Tables and columns, for `ff sql`. |
 | `ff state` | Live/draining slot, image, active games/seated, host health, unshipped commits. |
-| `ff brief --since-release` | Usage, health and anomalies since the live release. Start here. |
+| `ff brief --since-release` | Every figure behind the check, and the release watches. |
 | `ff brief --since 24h` / `--since 7d` | Same for a fixed window. |
 | `ff security` | What changed on the host: SSH keys, accounts, ports, units, cron, logins, containers, updates. Exit 1 = findings to review. |
 | `ff game <game_id>` | One game: seats, humans vs bots, hands, pauses, taps, how it ended. |
 | `ff lobby <CODE or lobby8>` | One friend table: who joined/left, games, Next game taps. |
-| `ff visitor <visitor_id>` | One person's pages, games, taps and player-id changes. |
-| `ff sql` | Read-only SQL on the live DB (SQLite syntax, stdin or argument). |
+| `ff visitor <id or name>` | One person's pages, games, taps and player-id changes. |
+| `ff sql "SELECT …"` | Read-only SQL on the live DB (SQLite syntax; in place, a file, or stdin). |
 | `ff logs` | App/nginx journal lines for a window (UTC handled for you). |
 | `ff nginx hits <path>` | Request counts by path/status/agent, IPs aggregated away. |
 | `ff since <vX or duration>` | Print the exact UTC ISO start of a release or duration. |
@@ -44,12 +49,35 @@ except host status and the address hashes (a different key on each machine).
 Never: hardcode `fortyfives-web-blue-1`/`-green-1`, copy throwaway scripts into
 a container, pull raw IPs or emails into a report, read `/proc/*/cmdline`.
 
+## Can the data be trusted?
+
+The verdict is `WORKING`, `BROKEN` (something to fix for players) or `DATA FAULT`
+(only the logs or records are wrong).
+
+Every `check` and `brief` tests its own sources (`scripts/ff_lib/integrity.py`)
+and says so: were the log lines understood, do the clocks agree (app, nginx,
+host, laptop), is the journal missing a stretch, do the log and the database
+tell of the same games and queue joins, does each saved game agree with
+itself, does any row have a time no window finds. `bad` means the figures it
+names are unknown, not zero. It exists because on 2026-12-19 the app's log
+format changed and the brief went on saying "0 errors" of lines it had not read.
+
+When you change what the app logs or stores, change the reader with it:
+`journal.py` (log lines), `events.py` (game events), `integrity.py`
+(`KNOWN_SITE_EVENTS`, `KNOWN_EVENTS`), and `findings.py` (`GLOSSARY`,
+`KNOWN_LINES`: what a new warning means).
+
+`test/scripts/test_ff_faults.py` plants 14 faults in a made-up day and checks
+that each is found and that an ordinary day is silent. `test/scripts/ff_exam.py`
+makes the same days into an exam for a weak language model. Found a fault that
+`ff check` missed? Plant it in `test/scripts/ops_world.py` first.
+
 ## Tables
 
 | Table | Columns that matter | Notes |
 |---|---|---|
 | `site_events` | `name`, `visitor_id`, `player_id`, `game_name`, `path`, `data` (JSON), `device`, `browser`, `os`, `referrer`, `viewport_w/h`, `inserted_at` | Since 2026-09-23. `path` is the route pattern, never an id. `visitor_id` = 1-year `ff_vid` cookie; `a-…` = untracked. |
-| `game_logs` | `game_name`, `player_usernames`, `human_count`, `queue` (public/private), `lobby` (8 chars), `ended`, `winner`, `team1_score`, `team2_score`, `hands`, `duration_ms`, `events` (gzip JSON), `inserted_at` | One row per game, written at its end (`inserted_at` = end). `player_usernames` includes Bot1-3, AnonymousN. |
+| `game_logs` | `game_name`, `player_usernames`, `human_count`, `queue` (public/private), `lobby` (8 chars), `ended`, `winner`, `team1_score`, `team2_score`, `hands`, `duration_ms`, `events` (gzip JSON), `inserted_at` | One row per game, written at its end (`inserted_at` = end, which includes the wait on the final scores). `ended = 'abandoned'` is every game nobody won. `player_usernames` includes Bot1-3, AnonymousN. |
 | `replays` / `replay_clicks` | `replays.player_id`, `game_name`, `device`; `replay_clicks.replay_id`, `at_ms`, `data` | One replay per seat; clicks = game-page taps with screen positions (since v2.0.1.64). Kept 60 days. |
 | `table_codes` | `code` (PK), `last_used_at` | 4-letter friend-table codes; reopen for 30 days. |
 | `users` | `username`, `google_uid`, `confirmed_at`, `inserted_at` | `google_uid` set = Google sign-up. Never select `email`. |
@@ -65,6 +93,12 @@ Game events (`GameEvents.decode/1` → `{:ok, %{"events" => [...]}}`): each has
 `e` and `t` (ms from start). `score` with `win` set marks the winning hand:
 win time = `inserted_at - (duration_ms - t)`. `pause`/`unpause` carry
 `empty: true` (everyone gone), `away: true` (friend left) or `p` (who tapped).
+`abandon` in phase `Final Scoring` is "Back to lobby": the game was over.
+`leave` is when the server noticed, up to 60 s after the page went. Since the
+release after v2.0.1.74: `end.r` says why (`pause_ran_out`, `shutdown`,
+`lifetime`, `deserted`, `unattended`, `left_to_bots`, `next_game`; before it
+always `normal`), `idle.why` is `idle` / `held` / `away`, an away `unpause.why`
+is `back` / `left`, and `sit` names who took whose seat.
 
 ## Query gotchas
 
@@ -96,7 +130,8 @@ win time = `inserted_at - (duration_ms - t)`. `pause`/`unpause` carry
 | `tbot` / Selenium runs | headless: no site events |
 | One path probed hundreds of times in a minute, 429s | scanner (`.env` etc.) |
 
-Count a friend-table human only if they have taps. Known test tables/games
+Count a friend-table human only if they have taps or moves of their own
+(European visitors' taps are not recorded). Known test tables/games
 are listed in `watches.json` under `known_test_artifacts`.
 
 ## Releases

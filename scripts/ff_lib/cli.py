@@ -6,12 +6,22 @@ import re
 import subprocess
 import sys
 
-from ff_lib import remote, render, sources, timeutil
+from threading import Thread
+
+from ff_lib import findings, integrity, remote, render, sources, timeutil
 from ff_lib import db as dbmod
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 DESCRIPTION = """Read-only server and log analysis for fortyfives.net.
+
+Start here:
+  scripts/ff check                  is anything wrong? (last 24 h, with the reasons)
+  scripts/ff check --since-release  the same since the last deploy
+  scripts/ff trace 4A542221E093     one game, table code, visitor, player id or name
+  scripts/ff people --since 24h     who played, how many games each
+  scripts/ff explain closed_game    what a word in these reports means
+  scripts/ff sql "SELECT ..."       anything else (scripts/ff schema: the tables)
 
 Every command reads only. Over ssh (default host: twic-vps, or $FF_HOST) it
 makes ONE ssh call that pipes ff_lib to the host's python3 on stdin (no
@@ -58,12 +68,36 @@ def build_parser():
     _common(p)
     p.add_argument("--no-health", action="store_true", help="skip the app's Health.text rpc")
 
+    p = sub.add_parser("check", help="START HERE: is anything wrong, what is harmless, can the data be trusted")
+    _window_args(p)
+    _common(p)
+    p.add_argument("--no-security", action="store_true", help="leave out the server's security summary")
+
+    p = sub.add_parser("trace", help="one game, friend table, visitor, player id or player name: works out which")
+    p.add_argument("what", help="4A542221E093, KWPX, https://fortyfives.net/play/KWPX, 51253812 or Brian")
+    p.add_argument("--taps", action="store_true", help="a game: every tap, not only dead ones")
+    p.add_argument("--moves", action="store_true", help="a game: card plays, discards and tricks too")
+    p.add_argument("--verbose", action="store_true", help="a person: keep page_hidden/page_shown lines")
+    _window_args(p, default="7d", release=False)
+    _common(p)
+
+    p = sub.add_parser("people", help="who played: one row a person, their games and how those ended")
+    _window_args(p)
+    _common(p)
+
+    p = sub.add_parser("explain", help="what a word, label or log line in these reports means")
+    p.add_argument("word", nargs="*", help="closed_game, seat_held, '...a pasted log line...' (none: every word)")
+
+    p = sub.add_parser("schema", help="the database's tables and columns, for ff sql")
+    _common(p)
+
     p = sub.add_parser("security", help="what changed on the host: SSH keys, accounts, ports, units, cron, logins, "
                                         "containers, security updates (bigman brief)")
     _common(p, local=False)
 
     p = sub.add_parser("sql", help="a read-only SQLite query against the live slot (or the local copy)")
-    p.add_argument("file", nargs="?", default="-", help="SQL file, or - for stdin (default)")
+    p.add_argument("file", nargs="?", default="-", metavar="SQL",
+                   help="the query itself in quotes, a file with it, or - for stdin (default)")
     _common(p)
 
     p = sub.add_parser("logs", help="journal lines (app, nginx, host), scrubbed")
@@ -242,8 +276,111 @@ def cmd_brief(a):
         print(render.brief(r, watches, extra))
 
 
+def sql_text(arg):
+    """The query: given in place, from a file, or from stdin."""
+    if arg == "-":
+        return sys.stdin.read()
+    if os.path.exists(arg):
+        with open(arg, encoding="utf-8") as f:
+            return f.read()
+    if re.match(r"\s*(--.*\n\s*)*(select|with|pragma|explain|values|insert|update|delete|drop|\.)\b", arg + " ", re.I) or " " in arg:
+        return arg
+    raise ValueError("no file %r. Give the query itself: scripts/ff sql \"SELECT COUNT(*) FROM game_logs\"" % arg)
+
+
+def cmd_check(a):
+    w = window_of(a)
+    security = {}
+
+    def look():
+        try:
+            text, status = remote.bigman_brief(a.host, agent=bool(os.environ.get("CLAUDECODE")))
+            security["lines"] = render.security_lines(text, status)
+        except (remote.RemoteError, OSError) as e:
+            security["lines"] = ["not read: %s" % str(e)[:160]]
+    side = None
+    if not a.local and not a.no_security:
+        side = Thread(target=look)
+        side.start()
+    asked = timeutil.now_utc()
+    r = call(a, {"cmd": "brief", "window": w.as_dict(), "health": False})
+    answered = timeutil.now_utc()
+    if side:
+        side.join()
+    if r.get("generated_at") and not a.local:
+        # Written after the host started and before it answered.
+        r.setdefault("integrity", []).insert(0, integrity.host_clock(timeutil.parse_iso(r["generated_at"]), asked, answered))
+    watches = render.load_watches(REPO)
+    extra = list((r.get("local_copy") or {}).get("lines") or [])
+    ri = release_info()
+    went_live = timeutil.releases(REPO)
+    r["releases"] = [(tag, timeutil.iso(t)) for tag, t in went_live if w.start <= t < w.end]
+    before = [x for x in went_live if x[1] < w.end]
+    if before and before[-1][0] != ri.get("latest_release"):
+        extra.append("the site then ran %s, live since %s UTC (now %s, live since %s: not part of this window)" % (
+            before[-1][0], timeutil.iso(before[-1][1]), ri.get("latest_release"), (ri.get("live_from") or "?").rstrip("Z")))
+    elif ri.get("latest_release"):
+        line = "latest release %s, live since %s UTC" % (ri["latest_release"], (ri.get("live_from") or "?").rstrip("Z"))
+        live = (r.get("app_status") or {}).get("live") or {}
+        runs = release_of_image(live.get("image"))
+        if live and runs != ri["latest_release"]:
+            line += "; BUT THE LIVE SITE RUNS %s" % (runs or "an image no release record names")
+        n = len(ri.get("unshipped_commits") or [])
+        extra.append(line + ("; %d commit(s) on main are not deployed yet" % n if n else "; nothing on main waits to be deployed"))
+    if watches and "error" in watches:
+        extra.append(watches["error"])
+    if a.since_release and w.hours < 12:
+        extra.append("only %.0f h since the release: too little to compare with a usual day. Also run scripts/ff check" % w.hours)
+    s = findings.summary(r, watches)
+    if a.json:
+        print(json.dumps(dict(s, window=w.as_dict(), notes=extra, security=security.get("lines")), indent=1))
+    else:
+        print(render.check(s, w.as_dict(), extra, security.get("lines")))
+
+
+def kind_of(what):
+    """Which command answers for an id as pasted."""
+    from ff_lib import collect
+    q = what.strip()
+    if "/" in q:
+        q = q.split("?")[0].rstrip("/").split("/")[-1]
+    q = re.sub(r"^[vp]:", "", q)
+    if collect.GAME_NAME.match(q) or (q.isdigit() and len(q) < 8):
+        return "game", q
+    # A code is typed in capitals; a name of four consonants is not.
+    if collect.CODE.match(q) and (q.isupper() or "/play/" in what):
+        return "lobby", q
+    return "visitor", q
+
+
+def cmd_trace(a):
+    cmd, q = kind_of(a.what)
+    if cmd == "game":
+        a.game = q
+        return cmd_game(a)
+    if cmd == "lobby":
+        a.table = q
+        return cmd_lobby(a)
+    a.prefix = q
+    return cmd_visitor(a)
+
+
+def cmd_people(a):
+    w = window_of(a)
+    emit(a, call(a, {"cmd": "people", "window": w.as_dict()}), render.people)
+
+
+def cmd_schema(a):
+    emit(a, call(a, {"cmd": "schema"}), render.schema)
+
+
+def cmd_explain(a):
+    word = " ".join(a.word)
+    print(render.explain(word, findings.explain(word)))
+
+
 def cmd_sql(a):
-    text = sys.stdin.read() if a.file == "-" else open(a.file, encoding="utf-8").read()
+    text = sql_text(a.file)
     for warning in dbmod.lint(text):
         print("ff sql: warning: %s" % warning, file=sys.stderr)
     dbmod.check_user_sql(text)
@@ -256,6 +393,11 @@ def cmd_sql(a):
 
 def cmd_logs(a):
     w = window_of(a)
+    if a.grep:
+        try:
+            re.compile(a.grep)
+        except re.error as e:
+            raise ValueError("--grep %r is not a regular expression (%s); put a \\ before ( [ { + * ? ." % (a.grep, e))
     r = call(a, {"cmd": "logs", "window": w.as_dict(), "which": list(a.which or ("app",)), "grep": a.grep,
                  "normalize": a.normalize, "limit": a.limit})
     emit(a, r, render.logs)
@@ -309,7 +451,8 @@ def cmd_security(a):
     return status
 
 
-COMMANDS = {"state": cmd_state, "brief": cmd_brief, "security": cmd_security, "sql": cmd_sql, "logs": cmd_logs, "nginx": cmd_nginx,
+COMMANDS = {"check": cmd_check, "trace": cmd_trace, "people": cmd_people, "explain": cmd_explain, "schema": cmd_schema,
+            "state": cmd_state, "brief": cmd_brief, "security": cmd_security, "sql": cmd_sql, "logs": cmd_logs, "nginx": cmd_nginx,
             "game": cmd_game, "visitor": cmd_visitor, "lobby": cmd_lobby, "local": cmd_local, "since": cmd_since}
 
 
@@ -318,11 +461,10 @@ def main(argv=None):
     try:
         status = COMMANDS[a.cmd](a)
         sys.stdout.flush()
-    except (remote.RemoteError, dbmod.SQLError, ValueError, RuntimeError) as e:
-        print("ff: %s" % e, file=sys.stderr)
+    except (remote.RemoteError, dbmod.SQLError, ValueError, RuntimeError, OSError) as e:
+        if isinstance(e, BrokenPipeError):  # `ff ... | head`: the reader left; say nothing more
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            return 0
+        print("ff: %s%s" % (e, dbmod.hint(e)), file=sys.stderr)
         return 1
-    except BrokenPipeError:
-        # `ff ... | head`: the reader left; say nothing more.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        return 0
     return status or 0

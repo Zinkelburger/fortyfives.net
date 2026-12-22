@@ -83,6 +83,17 @@ def _strip_strings(sql):
 _SPACE_TS = re.compile(r"'\d{4}-\d\d-\d\d \d\d:\d\d")
 
 
+def hint(error):
+    """What to do about an SQL error, for a reader who does not know the
+    tables; "" when there is nothing useful to add."""
+    e = str(error)
+    if "no such column" in e or "no such table" in e:
+        return "\nThe tables and columns: scripts/ff schema. What they mean: docs/ops/README.md"
+    if "readonly" in e or "not authorized" in e:
+        return "\nff sql only reads: SELECT."
+    return ""
+
+
 def lint(sql):
     """Warnings about queries that silently return nothing: the app stores
     times as `2026-12-17T19:33:33`, so a bound with a space or a
@@ -96,7 +107,9 @@ def lint(sql):
         if re.search(r"\bdatetime\s*\(", low):
             warnings.append("datetime() returns 'YYYY-MM-DD HH:MM:SS' with a space; compare with "
                             "strftime('%Y-%m-%dT%H:%M:%S', ...) instead")
-    if "site_events" in low and warnings:
+    if len([x for x in _split_statements(sql) if x.strip()]) > 1:
+        warnings.append("several statements: only the last one's rows are printed")
+    if "site_events" in low and warnings and "T" not in "".join(_SPACE_TS.findall(sql)) and "time" in warnings[0]:
         warnings.append("site_events.inserted_at joins with a space-separated time return 0 rows")
     return warnings
 

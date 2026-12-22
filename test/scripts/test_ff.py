@@ -543,7 +543,7 @@ class NginxTests(unittest.TestCase):
         s = nginx.summarize(reqs, errors)
         self.assertEqual(s["requests"], 10)
         self.assertEqual(s["status"]["404"], 3)
-        self.assertEqual(s["5xx"][0], {"key": "502 GET /play", "count": 1})
+        self.assertEqual((s["5xx"][0]["key"], s["5xx"][0]["count"]), ("502 GET /play", 1))
         self.assertEqual(s["429"][0]["key"], "GET /live/websocket")
         self.assertEqual(s["404_scanners"][0]["count_404"], 3)
         self.assertEqual(s["404_scanners"][0]["cls"], "scanner")
@@ -737,7 +737,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(ab["count"], 1)
         item = ab["items"][0]
         self.assertEqual(item["game"], GB)
-        self.assertTrue(item["how"].startswith("empty wait ran out"))
+        self.assertEqual((item["why"], item["how"]), ("empty_wait", "everyone's page was closed and the wait ran out (30:00.0)"))
         self.assertEqual(item["devices"], ["mobile"])
         # Ann's id P2 never came back, but her browser (V2) did, with a new id.
         self.assertEqual(item["returned"], ["Ann: back on the site at 18:00 with a NEW player id"])
@@ -1157,7 +1157,7 @@ class CliTests(unittest.TestCase):
         p = self.ff("--help")
         self.assertEqual(p.returncode, 0)
         self.assertIn(b"read-only", p.stdout.lower())
-        for sub in ("state", "brief", "sql", "logs", "nginx", "game", "visitor", "lobby", "local", "since"):
+        for sub in ("check", "trace", "people", "explain", "schema", "state", "brief", "sql", "logs", "nginx", "game", "visitor", "lobby", "local", "since"):
             p = self.ff(sub, "--help")
             self.assertEqual(p.returncode, 0, sub)
             self.assertIn(b"usage: ff " + sub.encode(), p.stdout)

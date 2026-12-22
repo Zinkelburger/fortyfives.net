@@ -29,6 +29,11 @@ def iso(dt):
     return to_utc(dt).strftime(ISO_T)
 
 
+def iso_ms(dt):
+    """With milliseconds: `2026-12-17T19:33:33.250`."""
+    return to_utc(dt).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+
+
 def iso_z(dt):
     return iso(dt) + "Z"
 
@@ -152,6 +157,17 @@ def latest_release(repo):
         if t is not None:
             return os.path.basename(path)[:-3], t
     return None, None
+
+
+def releases(repo):
+    """[(tag, live time)] of every record with a time, oldest first."""
+    out = []
+    for path in release_files(repo):
+        with open(path, encoding="utf-8") as f:
+            t = release_time(f.read())
+        if t is not None:
+            out.append((os.path.basename(path)[:-3], t))
+    return sorted(out, key=lambda x: x[1])
 
 
 def resolve_since(spec, repo=None, now=None):

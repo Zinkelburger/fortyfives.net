@@ -118,6 +118,12 @@ def app_parts(msg):
     return m.group("level"), (rid.group(1) if rid else None), m.group("text")
 
 
+def game_of(msg):
+    """The game= an app line carries in front of its level, or None."""
+    m = re.search(r"\bgame=([0-9A-F]{12})\b", (msg or "").split("[", 1)[0])
+    return m.group(1) if m else None
+
+
 def level_at_least(level, floor):
     if level is None:
         return False
@@ -184,10 +190,12 @@ KEY_LINES = OrderedDict([
     ("server_full", re.compile(r"Game (?P<game>\S+) not started: the server is full")),
     ("log_not_saved", re.compile(r"Game (?P<game>\S+): log not saved")),
     ("game_crash", re.compile(r"GameController crashed")),
-    ("email_failed", re.compile(r"Could not send (?:confirmation|password reset) email")),
-    ("analytics_dropped", re.compile(r"Analytics writer: .*not saved|Analytics writer: a write")),
-    ("event_rate", re.compile(r"(?i)too many events|event rate")),
-    ("sign_in_refused", re.compile(r"(Google|Password) sign-in (refused|failed|could not)")),
+    ("game_not_started", re.compile(r"Failed to start game (?P<game>\S+?):|Game (?P<old>\S+): event=next_game_failed")),
+    ("email_failed", re.compile(r"Could not send (?:confirmation|password reset|email-change)")),
+    ("analytics_dropped", re.compile(r"Analytics writer: .*not saved|Analytics writer: a write|site event not recorded|"
+                                     r"Site event budget|Tap log (?:budget|for game \S+ stopped)")),
+    ("event_rate", re.compile(r"(?i)too many events|event rate|events over \d+ a second dropped")),
+    ("sign_in_refused", re.compile(r"(Google|Password) sign-in (refused|failed|could not|raised)")),
     ("slot", re.compile(r"Slot \w+: (draining|taking traffic)")),
 ])
 
@@ -199,6 +207,9 @@ _GAME_START = re.compile(
     r"(?P<humans>\d+) human\(s\) \[(?P<ids>[^\]]*)\], (?P<bots>\d+) bot\(s\)")
 _SENT = re.compile(r"^(?:Sent \d+|Replied|CONNECTED TO \S+)\b.*?\bin (?P<n>\d+(?:\.\d+)?)(?P<unit>ms|µs|us|s)\s*$")
 _REQUEST = re.compile(r"^(?P<method>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (?P<path>\S+)")
+
+
+_QUEUE_JOIN = re.compile(r"^Queue: [0-9a-f]{8} joined ")
 
 
 def key_line(text):
@@ -245,6 +256,7 @@ def app_summary(entries, slow_ms=500, key_limit=200):
     last_request = {}
     starts = []
     ends = []
+    queue_joins = []
     previous_problem = None
     for e in entries:
         level, rid, text = app_parts(e["msg"])
@@ -256,7 +268,10 @@ def app_summary(entries, slow_ms=500, key_limit=200):
         previous_problem = None
         levels[level] = levels.get(level, 0) + 1
         if level_at_least(level, "warning"):
-            item = {"ts": e["ts"], "ident": e["ident"], "msg": "[%s] %s" % (level, text)}
+            # A crash line names its game only in front of the level.
+            at = game_of(e["msg"])
+            item = {"ts": e["ts"], "ident": e["ident"], "msg": "[%s] %s%s" % (
+                level, text, " {game=%s}" % at if at and at not in text else "")}
             problems.append(item)
             previous_problem = item
         req = _REQUEST.match(text)
@@ -267,6 +282,8 @@ def app_summary(entries, slow_ms=500, key_limit=200):
             slow.append({"ts": timeutil.iso(e["ts"]), "ms": round(ms, 1),
                          "request": last_request.get(rid) if rid else None,
                          "line": text[:200], "ident": e["ident"]})
+        if _QUEUE_JOIN.match(text):
+            queue_joins.append(timeutil.iso(e["ts"]))
         kind, fields = key_line(text)
         if kind:
             keys.append({"ts": timeutil.iso(e["ts"]), "kind": kind, "fields": fields,
@@ -291,6 +308,7 @@ def app_summary(entries, slow_ms=500, key_limit=200):
         "slow_requests": slow,
         "game_starts": starts,
         "game_ends": ends,
+        "queue_joins": queue_joins,
     }
 
 

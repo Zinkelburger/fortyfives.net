@@ -245,7 +245,7 @@ class ReaderTests(unittest.TestCase):
 
     def test_every_label_is_explained(self):
         for word in ("closed_game", "old_link", "read_aloud", "meta_checker", "running_not_player", "mid_hand_lockout", "refused",
-                     "client_error", "no_connect", "signup_error", "seat_held") + tuple(events.ENDINGS):
+                     "client_error", "no_connect", "signup_error", "seat_held", "code_typed") + tuple(events.ENDINGS):
             if word != "unknown":
                 self.assertTrue(findings.explain(word), word)
         line = "10:00:00.000 [error] GameController crashed with reason: :boom"

@@ -252,6 +252,13 @@ Hooks.PageSignals = createPageSignals().hook
 // A friend table's seat waits for a page somebody is looking at
 // (seat_when_shown.mjs): `_vis` below says whether this one is.
 Hooks.SeatWhenShown = createSeatWhenShown()
+
+// Why a typed table code opened nothing. The code box is the last thing on
+// the page, so on a short window the line under it starts below the edge.
+Hooks.CodeError = {
+  mounted() { this.el.scrollIntoView({block: 'nearest'}) },
+  updated() { this.el.scrollIntoView({block: 'nearest'}) },
+}
 let liveSocket = new LiveSocket("/live", Socket, {
   params: () => ({
     _csrf_token: csrfToken,

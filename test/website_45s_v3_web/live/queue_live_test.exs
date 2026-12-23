@@ -1239,6 +1239,49 @@ defmodule Website45sV3Web.QueueLiveTest do
       assert has_element?(view, ~s(#code-input[value="#{missing}"][aria-invalid="true"]))
     end
 
+    test "the code of the table you are at says so and keeps your seat", %{conn: conn} do
+      me = unique("qlt_user_")
+      mine = code_lobby(me)
+      {:ok, lobby, _html} = conn |> anon_conn(me) |> live("/play/#{mine}")
+      assert has_element?(lobby, ".seat-mine")
+
+      lobby |> form("#code-form", code: String.downcase(mine)) |> render_submit()
+      assert has_element?(lobby, "#code-error", "You're already at table #{mine}")
+      assert has_element?(lobby, ".seat-mine")
+      assert [%{data: %{"result" => "own", "lobby" => ^mine}}] = site_events(me, "code_typed")
+      assert site_events(me, "queue_leave") == []
+    end
+
+    test "four letters no code is made of name no table", %{conn: conn} do
+      {:ok, view, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play?tab=private")
+      assert view |> form("#code-form", code: "wkca") |> render_submit() =~ "No table WKCA"
+    end
+
+    test "what was typed is recorded with what came of it", %{conn: conn} do
+      me = unique("qlt_user_")
+      friend_code = code_lobby(unique("qlt_user_"))
+      [missing] = free_codes(1)
+      {:ok, view, _html} = conn |> anon_conn(me) |> live(~p"/play?tab=private")
+
+      for typed <- ["", "1234", "wk c", "someone@example.com", String.duplicate("x", 30), missing],
+          do: view |> form("#code-form", code: typed) |> render_submit()
+
+      link = "https://fortyfives.net/play/#{friend_code}"
+
+      assert {:error, {:live_redirect, _to}} =
+               view |> form("#code-form", code: link) |> render_submit()
+
+      assert for(%{data: d} <- site_events(me, "code_typed"), do: {d["typed"], d["result"]}) == [
+               {"", "blank"},
+               {"1234", "not_a_code"},
+               {"wk c", "not_a_code"},
+               {"19 characters", "not_a_code"},
+               {"30 characters", "not_a_code"},
+               {missing, "no_table"},
+               {"link to #{friend_code}", "open"}
+             ]
+    end
+
     test "a new table's code is remembered", %{conn: conn} do
       {:ok, view, _html} = conn |> anon_conn(unique("qlt_user_")) |> live(~p"/play?tab=private")
 

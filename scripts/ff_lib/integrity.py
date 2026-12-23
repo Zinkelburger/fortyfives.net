@@ -40,7 +40,7 @@ KNOWN_EVENTS = frozenset((
 KNOWN_SITE_EVENTS = frozenset((
     "page_view", "page_leave", "page_exit", "page_hidden", "page_shown", "tap", "game_view", "queue_join",
     "queue_leave", "bot_added", "abandon", "next_game", "start_now", "partners_changed", "private_created",
-    "refused", "client_error", "signup_error", "no_connect", "seat_held", "rules_read", "rules_jump",
+    "refused", "client_error", "signup_error", "no_connect", "seat_held", "code_typed", "rules_read", "rules_jump",
     "rules_replay", "rules_print", "play_along", "partners_opened", "link_copied"))
 
 

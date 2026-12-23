@@ -300,6 +300,12 @@ def brief(report, watches=None, extra=None):
             f["lobby"], ",".join(f["visitors"]) or "-", f.get("untracked_pages", 0)))
     for f in ft.get("short_or_failed_games") or []:
         out.append("    short/failed %s %s %sh %s %s" % (f["game"], f["lobby"], f["humans"], f["ended"], f["duration"]))
+    ct = a.get("codes_typed") or {}
+    if ct.get("count"):
+        out.append("  friend codes typed: %s; %s" % (ct["count"], _kv(ct["by_result"])))
+        for i in ct["items"][-12:]:
+            out.append("    %s v:%s at %s typed %s: %s" % (i["ts"], i["visitor"], i["at_table"] or "/play", json.dumps(i["typed"]), i["result"]))
+        out += _more(ct["items"], 12)
     te = a.get("trouble_events") or {}
     out.append("  trouble_events: %s" % _kv(te.get("by_name")))
     for i in (te.get("items") or [])[-12:]:

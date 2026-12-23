@@ -10,7 +10,7 @@ defmodule Website45sV3Web.PrivacyLive do
   use Website45sV3Web, :live_view
 
   @contact "privacy@fortyfives.net"
-  @updated "December 21, 2026"
+  @updated "December 22, 2026"
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -57,7 +57,7 @@ defmodule Website45sV3Web.PrivacyLive do
         </li>
         <li>
           <strong>Visits.</strong>
-          The pages you open and what you do on them, your browser, operating system and screen size,
+          The pages you open and what you do on them, the table codes you type, your browser, operating system and screen size,
           and the site you came from.
         </li>
         <li>

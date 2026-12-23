@@ -9,6 +9,9 @@ defmodule Website45sV3.Analytics.SiteEvent do
   `"private_created"`, `"game_view"`, `"abandon"`, and `"refused"`: the
   lobby turned down a create, join or bot (`data` has `action` and
   `reason`). Events from a private lobby carry its tag in `data.lobby`.
+  `"code_typed"` is a tap on Join under "or enter a friend's code": what was
+  `typed` (12 characters at most, else its length) and the `result`
+  (`QueueLive.look_up_code/3`); not recorded for untracked visitors.
   A page view's `data.nav` says how the page was reached (`"back"` for the
   browser's Back; see `Website45sV3Web.SiteTracking`). Each page view has a
   `"page_leave"` when its page closed, with `data.seconds` open (see
@@ -47,7 +50,8 @@ defmodule Website45sV3.Analytics.SiteEvent do
   @names ~w(page_view queue_join queue_leave bot_added private_created game_view abandon refused
              partners_opened partners_changed next_game start_now link_copied
              play_along rules_read rules_jump rules_print rules_replay client_error page_leave
-             page_hidden page_shown tap page_exit no_connect signup_error seat_held)
+             page_hidden page_shown tap page_exit no_connect signup_error seat_held
+             code_typed)
 
   schema "site_events" do
     field :visitor_id, :string

@@ -578,6 +578,27 @@ def friend_tables(games, window, site_events):
     }
 
 
+OPENED = ("open", "closed")
+
+
+def codes_typed(site_events):
+    """Taps on Join under "enter a friend's code" (`code_typed`, since the
+    release after v2.0.1.74): what was typed, where, and what came of it.
+    `stuck` are visitors with 3 or more that opened nothing and none that did."""
+    by_result, items, who = {}, [], {}
+    for r in site_events:
+        if r.get("name") != "code_typed":
+            continue
+        d = data_of(r)
+        result = d.get("result") or "?"
+        _inc(by_result, result)
+        items.append({"ts": r.get("inserted_at"), "visitor": short(r.get("visitor_id")), "at_table": d.get("lobby"),
+                      "typed": d.get("typed"), "result": result})
+        who.setdefault(short(r.get("visitor_id")), []).append(result)
+    stuck = sorted(v for v, rs in who.items() if len(rs) >= 3 and not any(x in OPENED for x in rs))
+    return {"count": len(items), "by_result": by_result, "stuck": stuck, "items": items[-60:]}
+
+
 def pause_outcomes(games, window, kind):
     """Pauses of `kind` (empty/away) after start-up in games ending in the
     window: how many came back, were resumed, or ran out."""

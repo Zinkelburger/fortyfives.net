@@ -87,7 +87,9 @@ Site event names worth knowing: `page_view`, `game_view`, `page_leave`,
 `page_exit`, `queue_join` (`data.from`), `queue_leave` (`data.reason`
 explicit/disconnect), `bot_added`, `abandon`, `private_created`, `next_game`,
 `start_now`, `partners_changed`, `tap` (lobby only, `dead`), `refused`,
-`client_error`, `signup_error`, `seat_held`, `rules_read`.
+`client_error`, `signup_error`, `seat_held`, `rules_read`, `code_typed` (a tap
+on Join under "enter a friend's code": `data.typed`, `data.result`; since the
+release after v2.0.1.74, not for untracked visitors).
 
 Game events (`GameEvents.decode/1` → `{:ok, %{"events" => [...]}}`): each has
 `e` and `t` (ms from start). `score` with `win` set marks the winning hand:

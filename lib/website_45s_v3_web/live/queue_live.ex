@@ -396,44 +396,95 @@ defmodule Website45sV3Web.QueueLive do
   defp code_error(:tables_limited, _code), do: create_error(:rate_limited)
   defp code_error(:too_many_lobbies, _code), do: create_error(:too_many_lobbies)
 
+  defp code_error(:own, code), do: "You're already at table #{code}"
+
   defp code_error(_status, code) do
     cond do
       not TableCode.valid?(code) and String.length(code) == 36 -> "That table has closed"
+      # Four letters, one of them never in a code (`WKCA`).
+      code =~ ~r/\A[A-Z]{4}\z/ -> "No table #{code}"
       not TableCode.valid?(code) -> "Codes are #{TableCode.size()} letters"
       true -> "No table #{code}"
     end
   end
 
-  # A code typed on the Play a Friend tab: its table's page, with the
-  # player joining it, or why there is none.
+  # A code typed on the Play a Friend tab or under a table's seats: its
+  # table's page, with the player joining it, or why there is none.
   defp find_code(socket, input) do
     code = TableCode.normalize(input)
-    client_ip = socket.assigns.client_ip
+    result = look_up_code(socket, input, code)
+    socket |> track_code(input, code, result) |> answer_code(result, input, code)
+  end
+
+  # `:own` is the table this page is seated at: going there again would only
+  # reload it and say nothing, as if the friend were still to come.
+  defp look_up_code(%{assigns: assigns}, input, code) do
+    cond do
+      String.trim(input) == "" -> :blank
+      code == assigns.private_id and assigns.in_queue -> :own
+      not TableCode.valid?(code) -> :not_a_code
+      RateLimiter.table_codes_exhausted?(assigns.client_ip) -> :rate_limited
+      true -> table_state(code)
+    end
+  end
+
+  defp table_state(code) do
+    cond do
+      PrivateQueueManager.queue_exists?(code) -> :open
+      GameController.table_game(code) != nil -> :open
+      TableCodes.known?(code) -> :closed
+      true -> :no_table
+    end
+  end
+
+  defp answer_code(socket, :open, _input, code),
+    do: push_navigate(socket, to: TableLink.path(code))
+
+  # A table that has closed here, or is playing on the slot this one is
+  # replacing: a request finds out which (`SlotRouting`), where this page's
+  # socket would only ever reach this slot.
+  defp answer_code(socket, :closed, _input, code), do: redirect(socket, to: TableLink.path(code))
+
+  defp answer_code(socket, :no_table, _input, code) do
+    status = missed_code(socket, code)
+
+    socket
+    |> track_refused("code", status)
+    |> assign(code_input: code, code_error: code_error(status, code))
+  end
+
+  defp answer_code(socket, :rate_limited, _input, code) do
+    socket
+    |> track_refused("code", :rate_limited)
+    |> assign(code_input: code, code_error: code_error(:rate_limited, code))
+  end
+
+  defp answer_code(socket, result, input, code),
+    do: assign(socket, code_input: input, code_error: code_error(result, code))
+
+  # Every tap on Join, with what was typed and what came of it, so friends
+  # who cannot find each other's table show up with the reason. A code is
+  # at most a few letters: anything long, or with an @ in it, was pasted by
+  # mistake and only its length is kept. Nothing for untracked visitors.
+  defp track_code(socket, input, code, result) do
+    unless SiteTracking.anonymous?(socket) do
+      SiteTracking.track(socket, "code_typed", %{
+        data: %{typed: typed_code(input, code), result: to_string(result)}
+      })
+    end
+
+    socket
+  end
+
+  @typed_max 12
+
+  defp typed_code(input, code) do
+    typed = input |> String.replace(~r/[[:cntrl:]]/u, "") |> String.trim()
 
     cond do
-      not TableCode.valid?(code) ->
-        assign(socket, code_input: input, code_error: code_error(:no_table, code))
-
-      RateLimiter.table_codes_exhausted?(client_ip) ->
-        socket
-        |> track_refused("code", :rate_limited)
-        |> assign(code_input: code, code_error: code_error(:rate_limited, code))
-
-      PrivateQueueManager.queue_exists?(code) or GameController.table_game(code) != nil ->
-        push_navigate(socket, to: TableLink.path(code))
-
-      # A table that has closed here, or is playing on the slot this one
-      # is replacing: a request finds out which (`SlotRouting`), where this
-      # page's socket would only ever reach this slot.
-      TableCodes.known?(code) ->
-        redirect(socket, to: TableLink.path(code))
-
-      true ->
-        status = missed_code(socket, code)
-
-        socket
-        |> track_refused("code", status)
-        |> assign(code_input: code, code_error: code_error(status, code))
+      String.length(typed) <= @typed_max and not String.contains?(typed, "@") -> typed
+      TableCode.valid?(code) -> "link to #{code}"
+      true -> "#{String.length(typed)} characters"
     end
   end
 
@@ -2613,7 +2664,9 @@ defmodule Website45sV3Web.QueueLive do
           Join
         </button>
       </div>
-      <p :if={@code_error} id="code-error" class="code-error" role="alert">{@code_error}</p>
+      <p :if={@code_error} id="code-error" class="code-error" role="alert" phx-hook="CodeError">
+        {@code_error}
+      </p>
     </form>
     """
   end

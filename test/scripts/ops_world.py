@@ -280,7 +280,32 @@ def email_failed(w):
     w.app(T(DAY + "T12:00:01"), "Could not send confirmation email to user 7: {:error, :timeout}", "error", prio=3)
 
 
+def friends_apart(w):
+    """2026-12-22: two friends, each at their own table, typing codes that
+    lead nowhere, their own among them."""
+    a, b = w.people[1], w.people[3]
+    at = T(DAY + "T13:00:00")
+    for who, table in ((a, "WKCC"), (b, "FTVQ")):
+        w.event(who, "private_created", at, "/play", data={"lobby": table})
+        w.event(who, "queue_join", at, "/play/:id", data={"lobby": table, "queue": "private"})
+    typed = [(a, "WKCC", "wkc", "not_a_code"), (a, "WKCC", "WKCC", "own"), (b, "FTVQ", "", "blank"), (b, "FTVQ", "WKCC", "open")]
+    for i, (who, table, text, result) in enumerate(typed, 1):
+        w.event(who, "code_typed", at + timedelta(seconds=20 * i), "/play/:id",
+                data={"lobby": table, "typed": text, "result": result})
+    w.event(b, "queue_join", at + timedelta(seconds=81), "/play/:id", data={"lobby": "WKCC", "queue": "private"})
+
+
+def code_never_works(w):
+    for i, text in enumerate(("wk", "wkc", "wkc c1")):
+        w.event(w.people[1], "code_typed", T(DAY + "T13:00:00") + timedelta(seconds=20 * i), "/play",
+                data={"typed": text, "result": "not_a_code"})
+
+
 FAULTS = {
+    "friends_apart": (friends_apart, "LOOK", ('codes typed there: "wkc" not_a_code, "WKCC" own',),
+                      "two friends met at table WKCC and no game was played; one typed their own table's code"),
+    "code_never_works": (code_never_works, "LOOK", ("1 visitor never got in",),
+                         "one visitor typed a friend's code three times and it never opened a table"),
     "log_format_changed": (log_format_changed, "FIX", ("log lines were not understood",),
                            "the app log could not be read (its format changed), so error counts are unknown, not zero"),
     "app_clock_in_berlin": (app_clock_in_berlin, "FIX", ("print a wrong time: the clock in the line is 1 h ahead",),

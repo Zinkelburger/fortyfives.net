@@ -126,6 +126,7 @@ def brief(source, window, health=True):
         "abandoned_games": analysis.abandoned_games(games, window, se, games),
         "friend_table_summary": analysis.friend_tables(games, window, se),
         "trouble_events": analysis.trouble_events(se, app["key_lines"]),
+        "codes_typed": analysis.codes_typed(se),
     }
     report["newcomers"] = analysis.newcomers(se, games, first_seen, window)
     report["people"] = analysis.people(se, games, window, first_seen)

@@ -11,6 +11,7 @@ as harmless, and what could not be checked is said rather than left out.
     LOOK   someone should decide or read further
     OK     looks odd, has a known harmless cause: not a problem to report
 """
+import json
 import re
 
 from ff_lib import analysis, integrity, timeutil
@@ -64,6 +65,11 @@ GLOSSARY = {
     "refused": "a join, table or bot was refused by a limit (data.reason says which).",
     "client_error": "a JavaScript error in a visitor's browser. Real since v2.0.1.55.",
     "no_connect": "a page loaded but its live connection never came up.",
+    "code_typed": "a tap on Join under \"enter a friend's code\": data.typed is what was typed, data.lobby the table they "
+                  "were at, data.result what came of it: open or closed = went to that table (a closed one opens again); "
+                  "own = the code of the table they were already at; not_a_code = not 4 letters a code can have; "
+                  "blank = nothing typed; no_table = a code nobody has; rate_limited = too many wrong codes. "
+                  "Not recorded for untracked (European) visitors, nor before the release after v2.0.1.74.",
     "signup_error": "the sign-up form showed an error (data.field; at=typing or submit).",
     "dead tap": "a tap on something that does nothing.",
     "failed meet-up": "two or more people opened one friend table and no game was played there.",
@@ -344,6 +350,13 @@ def _seats(r, out):
                       "Their session had ended between visits. No game was lost."))
 
 
+def _codes_at(codes, lobby):
+    """What the people at one table typed into its code box."""
+    at = [i for i in codes.get("items") or [] if i["at_table"] == lobby]
+    return "; codes typed there: " + ", ".join("%s %s" % (json.dumps(i["typed"]), i["result"]) for i in at[:8]) + (
+        " (+%d more)" % (len(at) - 8) if len(at) > 8 else "") if at else ""
+
+
 def _people(r, out, known):
     a = r.get("anomalies") or {}
     items = (a.get("trouble_events") or {}).get("items") or []
@@ -381,11 +394,23 @@ def _people(r, out, known):
     if held:
         out.append(_f("OK", "%s to a friend table waited without a seat" % _n(len(held), "visit"), GLOSSARY["seat_held"]))
     failed = [f for f in (a.get("friend_table_summary") or {}).get("failed_meetups") or [] if f["lobby"] not in known]
+    codes = a.get("codes_typed") or {}
     if failed:
         out.append(_f("LOOK", "%s where people met and no game was played" % _n(len(failed), "friend table"),
                       "Friends tried to play together and could not, or changed their minds.",
-                      ["%s: visitors %s, untracked pages %s" % (f["lobby"], ", ".join(f["visitors"]) or "-", f.get("untracked_pages", 0))
+                      ["%s: visitors %s, untracked pages %s%s" % (
+                          f["lobby"], ", ".join(f["visitors"]) or "-", f.get("untracked_pages", 0), _codes_at(codes, f["lobby"]))
                        for f in failed[:6]], "scripts/ff lobby %s" % failed[0]["lobby"]))
+    if codes.get("count"):
+        stuck = codes.get("stuck") or []
+        missed = [i for i in codes["items"] if i["result"] not in analysis.OPENED]
+        opened = sum(n for k, n in codes["by_result"].items() if k in analysis.OPENED)
+        out.append(_f("LOOK" if stuck else "OK", "%s on a friend's code: %d opened a table, %d did not%s" % (
+            _n(codes["count"], "Join tap"), opened, codes["count"] - opened,
+            "; %s never got in" % _n(len(stuck), "visitor") if stuck else ""), GLOSSARY["code_typed"],
+            _some(["%s UTC visitor %s at %s typed %s: %s" % (
+                _hm(i["ts"]), i["visitor"], i["at_table"] or "/play", json.dumps(i["typed"]), i["result"]) for i in missed]),
+            "scripts/ff visitor %s" % stuck[0] if stuck else None))
     taps = (r.get("traffic") or {}).get("game_taps") or {}
     if taps.get("dead") and (taps.get("dead_pct") or 0) > 0.1:
         out.append(_f("LOOK", "%s on the game table did nothing (%s%% of taps)" % (_n(taps["dead"], "tap"), taps["dead_pct"]),

@@ -47,8 +47,7 @@ defmodule Website45sV3Web.TableTapsTest do
           winning_team: :team1,
           winning_bid: {15, hd(state.player_ids), :hearts},
           team_scores: %{team1: 125, team2: 40},
-          team_1_history: ["125 +25"],
-          team_2_history: ["40 -20"]
+          history: %{team1: ["125 +25"], team2: ["40 -20"]}
       }
     end)
   end

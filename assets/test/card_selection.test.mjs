@@ -54,6 +54,19 @@ test('discard confirmation distinguishes the kept cards from the discarded cards
   assert.equal(f.action.textContent, 'Keep all 5 cards')
 })
 
+test('with six players a keep needs two cards', t => {
+  const f = fixture(t)
+  f.hook.el.dataset.minKeep = '2'
+  f.click(0)
+  assert.equal(f.action.disabled, true)
+  assert.equal(f.action.textContent, 'Keep at least 2')
+  f.hook.submit(f.action)
+  assert.equal(f.events.length, 0)
+  f.click(1)
+  assert.equal(f.action.disabled, false)
+  assert.equal(f.action.textContent, 'Keep 2 · Discard 6')
+})
+
 test('playing selects exactly one card and toggling it off disables confirmation', t => {
   const f = fixture(t, 'Playing')
   f.click(0); f.click(1)

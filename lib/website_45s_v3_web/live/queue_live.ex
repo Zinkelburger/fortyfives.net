@@ -39,6 +39,7 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3.Game.QueueStarter
   alias Website45sV3.Game.TableCode
   alias Website45sV3.Game.TableCodes
+  alias Website45sV3.Game.Variant
   alias Website45sV3.LinkCheckers
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
@@ -49,10 +50,9 @@ defmodule Website45sV3Web.QueueLive do
   alias Website45sV3Web.SlotRouting
   alias Website45sV3Web.TableLink
 
-  # A player only ever needs 3 bots to fill their game, so that is the cap on
-  # bots one session can have waiting in a queue. The global process cap
-  # lives in BotSupervisor.
-  @max_bots_per_requester 3
+  # The seats a private table can have; the lobby turns down one its game
+  # does not (`Variant`).
+  @private_seats ~w(0 1 2 3 4 5)
 
   # Most of the time nobody else is on their way to the public queue, and a
   # player who does not know that waits and then leaves. After this long in
@@ -106,6 +106,7 @@ defmodule Website45sV3Web.QueueLive do
         network_limit: nil,
         private_id: nil,
         seating: [],
+        variant: Variant.default(),
         table: nil,
         table_lobby: nil,
         arriving: true,
@@ -262,7 +263,12 @@ defmodule Website45sV3Web.QueueLive do
     handoff = if handoff && handoff.lobby == private_id, do: handoff
 
     if reopen_lobby?(private_id, handoff, rematch),
-      do: PrivateQueueManager.reopen_queue(private_id, socket.assigns.user_id)
+      do:
+        PrivateQueueManager.reopen_queue(
+          private_id,
+          socket.assigns.user_id,
+          TableCodes.variant(private_id)
+        )
 
     if PrivateQueueManager.queue_exists?(private_id) do
       {:ok, show_lobby(socket, private_id, handoff)}
@@ -349,18 +355,19 @@ defmodule Website45sV3Web.QueueLive do
   # the live one, which opens it.
   defp reopen_closed(socket, private_id) do
     %{user_id: user_id, client_ip: client_ip} = socket.assigns
+    variant = TableCodes.variant(private_id)
 
     if connected?(socket) and not Slot.draining?() do
       with :ok <- RateLimiter.check_private_queue_create(client_ip),
-           :ok <- PrivateQueueManager.reopen_queue(private_id, user_id) do
-        TableCodes.remember(private_id)
+           :ok <- PrivateQueueManager.reopen_queue(private_id, user_id, variant) do
+        TableCodes.remember(private_id, variant)
         show_lobby(socket, private_id, nil)
       else
         {:error, :rate_limited} -> no_table(socket, private_id, :tables_limited)
         {:error, reason} -> no_table(socket, private_id, reason)
       end
     else
-      show_lobby(socket, private_id, nil)
+      socket |> assign(variant: variant) |> show_lobby(private_id, nil)
     end
   end
 
@@ -578,7 +585,7 @@ defmodule Website45sV3Web.QueueLive do
         %{name: name} -> %{id: nil, name: name}
       end)
 
-    assign(socket, table: table, seating: seating)
+    assign(socket, table: table, variant: table.variant, seating: seating)
   end
 
   defp claimed_seat?(%{assigns: %{seating: seating, user_id: user_id}}),
@@ -755,7 +762,7 @@ defmodule Website45sV3Web.QueueLive do
     %{in_queue: in_queue, queue_place: place, user_id: user_id} = socket.assigns
 
     if in_queue and place == nil and ActiveGames.find_game(user_id) == nil,
-      do: spawn_bots(socket, min(bots, @max_bots_per_requester) - my_queued_bots(socket)),
+      do: spawn_bots(socket, min(bots, max_bots(socket)) - my_queued_bots(socket)),
       else: socket
   end
 
@@ -771,7 +778,7 @@ defmodule Website45sV3Web.QueueLive do
     # with the same token, at the same moment after a deploy. The registry
     # lets one of them through for as long as it lives.
     if joining and socket.assigns.in_queue and brings_bots?(socket) do
-      bots = min(handoff.bots, @max_bots_per_requester) - my_queued_bots(socket)
+      bots = min(handoff.bots, max_bots(socket)) - my_queued_bots(socket)
       spawn_bots(socket, bots, handoff[:bot_seats] || [])
     else
       socket
@@ -836,7 +843,7 @@ defmodule Website45sV3Web.QueueLive do
 
     case ActiveGame.fetch(user_id) do
       %{private: false, left_behind: true} = game ->
-        if length(PrivateQueueManager.queue_players(id)) < 4 do
+        if nil in PrivateQueueManager.seating(id) do
           Logger.info(
             "Private lobby #{lobby_label(id)}: #{String.slice(user_id, 0, 8)} " <>
               "left game #{game.id}, which nobody was at, for this table"
@@ -1028,7 +1035,7 @@ defmodule Website45sV3Web.QueueLive do
   # An open seat at a table that is playing: the player takes it and goes
   # to the game, in the middle of a hand if need be.
   def handle_event("sit", %{"seat" => seat}, %{assigns: %{table: %{pid: pid}}} = socket)
-      when seat in ~w(0 1 2 3) do
+      when seat in @private_seats do
     %{user_id: user_id, display_name: display_name, client_ip: client_ip} = socket.assigns
 
     cond do
@@ -1072,11 +1079,11 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   # An open seat at a private table: a seated player moves to it, anyone
-  # else joins in it. Seats 0 and 2 are partners, as are 1 and 3. Joining
-  # from a tab that is not holding the seat moves a player seated from
-  # another tab. Taps past the per-player budget are ignored.
+  # else joins in it. Joining from a tab that is not holding the seat moves
+  # a player seated from another tab. Taps past the per-player budget are
+  # ignored.
   def handle_event("sit", %{"seat" => seat}, %{assigns: %{private_id: id}} = socket)
-      when is_binary(id) and seat in ~w(0 1 2 3) do
+      when is_binary(id) and seat in @private_seats do
     seat = String.to_integer(seat)
 
     cond do
@@ -1103,7 +1110,7 @@ defmodule Website45sV3Web.QueueLive do
         %{"seat" => seat},
         %{assigns: %{live_action: :new, tab: "private"}} = socket
       )
-      when seat in ~w(0 1 2 3),
+      when seat in @private_seats,
       do: create_private(socket, String.to_integer(seat))
 
   def handle_event(
@@ -1111,7 +1118,7 @@ defmodule Website45sV3Web.QueueLive do
         %{"seat" => seat},
         %{assigns: %{live_action: :private_game, private_id: nil}} = socket
       )
-      when seat in ~w(0 1 2 3),
+      when seat in @private_seats,
       do: create_private(socket, String.to_integer(seat))
 
   # An open seat in the public queue: a player in the queue moves to it,
@@ -1138,11 +1145,10 @@ defmodule Website45sV3Web.QueueLive do
     end
   end
 
-  # A seat outside 0-3, or a tap on a page with no seats.
+  # A seat no table has, or a tap on a page with no seats.
   def handle_event("sit", _params, socket), do: {:noreply, socket}
 
-  # Seats 1-3 go round one place, so seat 0's partner is the next of the
-  # other three. The queue takes one swap a second; a page that is not
+  # Seat 0's partner is the next of the others (`Partners.next/2`). The queue takes one swap a second; a page that is not
   # seated has no button.
   def handle_event("swap_partners", _params, %{assigns: %{in_queue: true}} = socket) do
     case socket.assigns do
@@ -1160,6 +1166,27 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   def handle_event("swap_partners", _params, socket), do: {:noreply, socket}
+
+  # The game the table plays, chosen on the Play a Friend tab before there is
+  # a table and by anyone seated in its lobby after. The table's code keeps
+  # it, for when it opens again. A choice the lobby does not take (someone
+  # sat down meanwhile) puts the menu back to the game it plays.
+  def handle_event("set_variant", %{"variant" => id}, %{assigns: %{table: nil}} = socket) do
+    %{private_id: private_id, in_queue: in_queue} = socket.assigns
+
+    case Variant.get(id) do
+      %Variant{} = variant when is_nil(private_id) ->
+        {:noreply, assign(socket, variant: variant)}
+
+      %Variant{} = variant when in_queue ->
+        {:noreply, socket |> choose_variant(variant) |> read_seating() |> show_variant()}
+
+      _ ->
+        {:noreply, show_variant(socket)}
+    end
+  end
+
+  def handle_event("set_variant", _params, socket), do: {:noreply, socket}
 
   def handle_event("leave", _params, socket) do
     {:noreply, leave(socket)}
@@ -1234,11 +1261,11 @@ defmodule Website45sV3Web.QueueLive do
          |> track_refused("bot", :already_in_game)
          |> put_flash(:error, @active_game_message)}
 
-      my_queued_bots(socket) >= @max_bots_per_requester ->
+      my_queued_bots(socket) >= max_bots(socket) ->
         {:noreply,
          socket
          |> track_refused("bot", :bot_cap)
-         |> put_flash(:error, "You already have #{@max_bots_per_requester} bots waiting.")}
+         |> put_flash(:error, "You already have #{max_bots(socket)} bots waiting.")}
 
       true ->
         {:noreply, add_bot(socket)}
@@ -1254,6 +1281,22 @@ defmodule Website45sV3Web.QueueLive do
         {:noreply, socket |> abandon("lobby") |> sit_after_abandon()}
     end
   end
+
+  defp choose_variant(socket, variant) do
+    %{private_id: id, user_id: user_id} = socket.assigns
+
+    with :ok <- RateLimiter.check_seat_move(user_id),
+         :ok <- PrivateQueueManager.set_variant(id, user_id, variant) do
+      TableCodes.remember(id, variant)
+    end
+
+    socket
+  end
+
+  # A menu that has the focus keeps what was last chosen in it, whatever the
+  # page is patched with: it is told (`VariantMenu` in app.js).
+  defp show_variant(socket),
+    do: push_event(socket, "variant", %{id: socket.assigns.variant.id})
 
   # Abandon on the page of a friend table that is filling: the game was all
   # that kept its link from seating them (`sit_on_arrival/1`), so they sit
@@ -1405,11 +1448,12 @@ defmodule Website45sV3Web.QueueLive do
 
   defp create_private_queue(socket, seat) do
     private_id = TableCodes.fresh()
-    %{user_id: user_id, client_ip: client_ip} = socket.assigns
+    %{user_id: user_id, client_ip: client_ip, variant: variant} = socket.assigns
+    opts = [seat: seat, variant: variant]
 
     with :ok <- NetworkSeats.claim(user_id, client_ip),
-         :ok <- PrivateQueueManager.create_queue(private_id, user_id, client_ip, seat: seat) do
-      TableCodes.remember(private_id)
+         :ok <- PrivateQueueManager.create_queue(private_id, user_id, client_ip, opts) do
+      TableCodes.remember(private_id, variant)
       create_private_queue_done(socket, private_id)
     else
       {:error, {:network_limit, limit}} ->
@@ -1426,7 +1470,10 @@ defmodule Website45sV3Web.QueueLive do
 
   defp create_private_queue_done(socket, private_id) do
     tag = PrivateQueueManager.lobby_tag(private_id)
-    SiteTracking.track(socket, "private_created", %{data: %{lobby: tag}})
+
+    SiteTracking.track(socket, "private_created", %{
+      data: %{lobby: tag, variant: socket.assigns.variant.id}
+    })
 
     # The lobby's page seats them when it opens (`sit_on_arrival/1`).
     {:noreply, push_navigate(socket, to: TableLink.path(private_id))}
@@ -1750,10 +1797,17 @@ defmodule Website45sV3Web.QueueLive do
   # A playing table's seats come from its game (`put_table/2`).
   defp read_seating(%{assigns: %{table: %{}}} = socket), do: socket
 
-  defp read_seating(%{assigns: %{private_id: id}} = socket) when is_binary(id),
-    do: assign(socket, seating: PrivateQueueManager.seating(id))
+  defp read_seating(%{assigns: %{private_id: id, variant: shown}} = socket) when is_binary(id) do
+    %{variant: variant, seating: seating} =
+      PrivateQueueManager.lobby(id) || %{variant: shown, seating: empty_seats(shown)}
+
+    socket = assign(socket, variant: variant, seating: seating)
+    if variant == shown, do: socket, else: show_variant(socket)
+  end
 
   defp read_seating(socket), do: socket
+
+  defp empty_seats(variant), do: Enum.map(Variant.seats(variant), fn _seat -> nil end)
 
   # The player tapped Leave on another page of theirs: this one is out too.
   defp left_on_another_page(socket) do
@@ -1998,6 +2052,14 @@ defmodule Website45sV3Web.QueueLive do
   # accurate immediately after each spawn.
   defp my_queued_bots(socket), do: length(my_bot_ids(socket))
 
+  # A player only ever needs enough bots to fill their game, so that is the
+  # cap on bots one session can have waiting in a queue. The global process
+  # cap lives in BotSupervisor.
+  defp max_bots(%{assigns: %{live_action: :private_game, variant: variant}}),
+    do: variant.players - 1
+
+  defp max_bots(_socket), do: Variant.default().players - 1
+
   defp my_bot_ids(socket) do
     user_id = socket.assigns.user_id
 
@@ -2113,24 +2175,30 @@ defmodule Website45sV3Web.QueueLive do
 
   # The public queue's four seats, taken in join order unless a player taps
   # one, and dealt in seat order, so seats 0 and 2 play 1 and 3 and are
-  # drawn as partners, as at a private table. The player's own seat reads
+  # drawn as partners, as at a private table; or the empty seats of the game
+  # (`variant`) a new private table would play. The player's own seat reads
   # "You" only while this page has them in the queue. An open seat is a
   # button (`sit`), except for a player who has a game to go back to first.
   attr :seats, :list, required: true
   attr :user_id, :string, required: true
   attr :in_queue, :boolean, required: true
+  attr :variant, Variant, default: nil
   attr :id, :string, default: "queue-seats"
   attr :seat_id, :string, default: "queue-seat"
   attr :locked, :boolean, default: false
 
   defp queue_seats(assigns) do
-    pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(assigns.seats, &1)})
     show_swap = assigns.in_queue and Enum.count(assigns.seats, & &1) >= 2
-    assigns = assign(assigns, pairs: pairs, show_swap: show_swap)
+
+    assigns =
+      assigns
+      |> assign(show_swap: show_swap)
+      |> update(:variant, &(&1 || Variant.default()))
+      |> then(&assign(&1, groups: seat_groups(&1.variant, &1.seats)))
 
     ~H"""
-    <div id={@id} class="queue-cards table-seats queue-seats">
-      <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
+    <div id={@id} class={["queue-cards table-seats queue-seats", seats_class(@variant)]}>
+      <div :for={pair <- @groups} class="seat-pair" role="group" aria-label={group_label(@variant)}>
         <%= for {seat, player} <- pair do %>
           <div
             :if={player}
@@ -2156,8 +2224,65 @@ defmodule Website45sV3Web.QueueLive do
           <div :if={!player and @locked} id={"#{@seat_id}-#{seat}"} class="seat-empty">Open</div>
         <% end %>
       </div>
-      <.seat_vs swap={@show_swap} />
+      <.seat_vs :if={Variant.partners?(@variant)} swap={@show_swap} />
     </div>
+    """
+  end
+
+  defp seat_groups(variant, seats) do
+    for group <- Variant.groups(variant), do: Enum.map(group, &{&1, Enum.at(seats, &1)})
+  end
+
+  @doc """
+  How a game's seats are laid out (`app.css`): two pairs side by side, three
+  pairs one under another, or everyone for themselves in one box.
+  """
+  def seats_class(variant) do
+    cond do
+      not Variant.partners?(variant) -> "table-seats-single"
+      variant.sides > 2 -> "table-seats-rows"
+      true -> nil
+    end
+  end
+
+  defp group_label(variant), do: if(Variant.partners?(variant), do: "Partners", else: "Seats")
+
+  # The game a private table plays, a menu. In a lobby only someone seated
+  # can choose, and only a game with a seat for everyone there.
+  attr :variant, Variant, required: true
+  attr :seated, :integer, default: 0
+  attr :disabled, :boolean, default: false
+  # On a page that lost its connection the tab's choice is made again; a
+  # lobby's is the server's to say.
+  attr :recover, :boolean, default: true
+
+  defp variant_menu(assigns) do
+    ~H"""
+    <form
+      id="variant-form"
+      class="variant-form"
+      phx-change="set_variant"
+      phx-auto-recover={!@recover && "ignore"}
+    >
+      <label for="variant-select" class="sr-only">Game</label>
+      <select
+        id="variant-select"
+        name="variant"
+        class="variant-select"
+        phx-hook="VariantMenu"
+        disabled={@disabled}
+        autocomplete="off"
+      >
+        <option
+          :for={variant <- Variant.all()}
+          value={variant.id}
+          selected={variant.id == @variant.id}
+          disabled={variant.players < @seated}
+        >
+          {Variant.label(variant)}
+        </option>
+      </select>
+    </form>
     """
   end
 
@@ -2201,7 +2326,8 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
-  # The top of a lobby page: a line about the table on the left and the name
+  # The top of a lobby page: a line about the table on the left (or, on the
+  # Play a Friend tab, the menu of games) and the name
   # a player without an account goes by on the right, above the seats, then
   # the page's title. Under the tabs the
   # tab names the page, so its title is for screen readers only.
@@ -2214,11 +2340,13 @@ defmodule Website45sV3Web.QueueLive do
   attr :typed, :string, default: nil
   attr :sign_in, :string, default: nil
   attr :editing, :boolean, default: false
+  slot :inner_block
 
   defp lobby_head(assigns) do
     ~H"""
-    <div :if={@guest or @info} class="lobby-name">
+    <div :if={(@guest or @info) || @inner_block != []} class="lobby-name">
       <p :if={@info} class="lobby-info">{@info}</p>
+      {render_slot(@inner_block)}
       <.name_form
         :if={@guest}
         guest_name={@guest_name}
@@ -2315,21 +2443,22 @@ defmodule Website45sV3Web.QueueLive do
     """
   end
 
-  # A private table's four seats as its two pairs of partners. An open seat
+  # A private table's seats, partners in a box together. An open seat
   # is a button: it seats a visitor and moves a player who is already seated.
   attr :seating, :list, required: true
+  attr :variant, Variant, required: true
   attr :user_id, :string, required: true
   attr :locked, :boolean, default: false
   attr :swap, :boolean, default: false
 
   defp table_seats(assigns) do
-    pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &{&1, Enum.at(assigns.seating, &1)})
     show_swap = assigns.swap and Enum.count(assigns.seating, & &1) >= 2
-    assigns = assign(assigns, pairs: pairs, show_swap: show_swap)
+    groups = seat_groups(assigns.variant, assigns.seating)
+    assigns = assign(assigns, groups: groups, show_swap: show_swap)
 
     ~H"""
-    <div class="queue-cards table-seats">
-      <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
+    <div class={["queue-cards table-seats", seats_class(@variant)]}>
+      <div :for={pair <- @groups} class="seat-pair" role="group" aria-label={group_label(@variant)}>
         <%= for {seat, player} <- pair do %>
           <div
             :if={player}
@@ -2352,7 +2481,7 @@ defmodule Website45sV3Web.QueueLive do
           </button>
         <% end %>
       </div>
-      <.seat_vs swap={@show_swap} />
+      <.seat_vs :if={Variant.partners?(@variant)} swap={@show_swap} />
     </div>
     """
   end
@@ -2473,13 +2602,14 @@ defmodule Website45sV3Web.QueueLive do
   end
 
   # Each click seats one bot; the count shows how full the table is, and the
-  # 4th seat starts the game. `hint` points at the button and says how many
+  # last seat (`of`) starts the game. `hint` points at the button and says how many
   # bots would start the game.
   attr :seats, :integer, required: true
+  attr :of, :integer, default: 4
   attr :hint, :boolean, default: false
 
   defp add_bot_button(assigns) do
-    assigns = assign(assigns, :needed, max(4 - assigns.seats, 1))
+    assigns = assign(assigns, :needed, max(assigns.of - assigns.seats, 1))
 
     ~H"""
     <span class={["bot-button-wrap", @hint && "bot-hint-on"]}>
@@ -2488,12 +2618,12 @@ defmodule Website45sV3Web.QueueLive do
         type="button"
         phx-click="request_bot"
         class="text-sm font-semibold leading-6 text-white rounded-lg py-2 px-3 request-bot-button"
-        aria-label={"Add a bot (#{@seats} of 4 seats filled)"}
+        aria-label={"Add a bot (#{@seats} of #{@of} seats filled)"}
         title="Add a bot"
       >
         <span aria-hidden="true">🤖</span>
         <span>Add a bot</span>
-        <span class="bot-seat-count" aria-hidden="true">{@seats}/4</span>
+        <span class="bot-seat-count" aria-hidden="true">{@seats}/{@of}</span>
       </button>
       <span :if={@hint} id="bot-hint" class="bot-hint" role="status">
         <svg
@@ -2591,6 +2721,7 @@ defmodule Website45sV3Web.QueueLive do
   # code is typed, Join is the filled button and Create Private Game an
   # outline (`app.css`).
   attr :active_game, :any, required: true
+  attr :variant, Variant, required: true
   attr :network_limit, :any, default: nil
   attr :code_input, :string, default: ""
   attr :code_error, :string, default: nil
@@ -2599,9 +2730,12 @@ defmodule Website45sV3Web.QueueLive do
   defp friend_panel(assigns) do
     ~H"""
     <div id="friend-panel" class="queue-page queue-page-private">
-      <.lobby_head title="Play a Friend" hide_title info="Invite a friend" {@name} />
+      <.lobby_head title="Play a Friend" hide_title {@name}>
+        <.variant_menu variant={@variant} disabled={blocked?(@active_game)} />
+      </.lobby_head>
       <.queue_seats
-        seats={[nil, nil, nil, nil]}
+        seats={empty_seats(@variant)}
+        variant={@variant}
         user_id=""
         in_queue={false}
         id="friend-seats"
@@ -2679,7 +2813,12 @@ defmodule Website45sV3Web.QueueLive do
         <.lobby_head title="Private Game" hide_title {name_assigns(assigns)} />
         <p class="queue-subtitle">{if @table.playing, do: "Game in progress", else: "Game over"}</p>
 
-        <.table_seats seating={@seating} user_id={@user_id} locked={blocked?(@active_game)} />
+        <.table_seats
+          seating={@seating}
+          variant={@variant}
+          user_id={@user_id}
+          locked={blocked?(@active_game)}
+        />
 
         <ActiveGame.card :if={@active_game} game={@active_game} />
         <p :if={!@active_game && !Enum.member?(@seating, nil)} class="queue-status">
@@ -2701,6 +2840,7 @@ defmodule Website45sV3Web.QueueLive do
       <.lobby_tabs tab="private" on_lobby />
       <.friend_panel
         active_game={@active_game}
+        variant={@variant}
         network_limit={@network_limit}
         code_input={@code_input}
         code_error={@code_error}
@@ -2725,8 +2865,15 @@ defmodule Website45sV3Web.QueueLive do
           <.share_link private_id={@private_id} />
         </div>
 
+        <.variant_menu
+          variant={@variant}
+          seated={Enum.count(@seating, & &1)}
+          disabled={!@in_queue}
+          recover={false}
+        />
         <.table_seats
           seating={@seating}
+          variant={@variant}
           user_id={@user_id}
           locked={@active_game != nil}
           swap={@in_queue}
@@ -2742,7 +2889,7 @@ defmodule Website45sV3Web.QueueLive do
         <ActiveGame.card :if={@active_game} game={@active_game} />
         <div :if={!@active_game} class="queue-actions">
           <.leave_table_button />
-          <.add_bot_button seats={map_size(@queue)} />
+          <.add_bot_button seats={map_size(@queue)} of={@variant.players} />
         </div>
         <.network_limit :if={@network_limit} limit={@network_limit} />
         <.code_form
@@ -2788,6 +2935,7 @@ defmodule Website45sV3Web.QueueLive do
       <.friend_panel
         :if={@tab == "private"}
         active_game={@active_game}
+        variant={@variant}
         network_limit={@network_limit}
         code_input={@code_input}
         code_error={@code_error}

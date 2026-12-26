@@ -27,11 +27,13 @@ defmodule Website45sV3Web.GameLive do
   alias Website45sV3.Game.QueueHolders
   alias Website45sV3.Game.Rules
   alias Website45sV3.Game.TableCodes
+  alias Website45sV3.Game.Variant
   alias Website45sV3.Security.RateLimiter
   alias Website45sV3.Slot
   alias Website45sV3.Turnstile
   alias Website45sV3Web.EventRate
   alias Website45sV3Web.Presence
+  alias Website45sV3Web.QueueLive
   alias Website45sV3Web.SiteTracking
   alias Website45sV3Web.TableHelp
   alias Website45sV3Web.TableLink
@@ -457,17 +459,17 @@ defmodule Website45sV3Web.GameLive do
   defp coach_delay(%{assigns: %{game_state: state}}) do
     delays = Application.get_env(:website_45s_v3, :coach_delays, @coach_delays)
     {first, later} = if state[:turn_ends] == :pause, do: delays.solo, else: delays.shared
-    if state.team_1_history == [], do: first, else: later
+    if state.history.team1 == [], do: first, else: later
   end
 
-  defp tutorial_on?(%{tutorial: true, game_state: %{team_1_history: []}}), do: true
+  defp tutorial_on?(%{tutorial: true, game_state: %{history: %{team1: []}}}), do: true
   defp tutorial_on?(_assigns), do: false
 
   # The first hand is scored: the browser has played one and been shown
   # every step, and the steps go back to waiting for a player who sits on a
   # move (`sync_coach/1` starts the move over).
   defp end_tutorial(
-         %{assigns: %{tutorial: true, game_state: %{team_1_history: [_ | _]}}} = socket
+         %{assigns: %{tutorial: true, game_state: %{history: %{team1: [_ | _]}}}} = socket
        ) do
     socket
     |> cancel_coach_timer()
@@ -496,7 +498,7 @@ defmodule Website45sV3Web.GameLive do
 
   # Whether this game's first hand is the tutorial (see "Steps"): asked for
   # by the rules page's Play vs bots, or a browser that is new here.
-  defp tutorial?(%{game_state: %{team_1_history: [_ | _]}}, _reported), do: false
+  defp tutorial?(%{game_state: %{history: %{team1: [_ | _]}}}, _reported), do: false
   defp tutorial?(%{tutorial_asked: true}, _reported), do: true
   defp tutorial?(assigns, reported), do: reported == [] and not assigns.played_before
 
@@ -750,7 +752,7 @@ defmodule Website45sV3Web.GameLive do
   # Trades places with whoever is at `position` in the next game's seats.
   # `overwrote`: another player had changed them in the last 3 seconds.
   def handle_event("swap_seat", %{"position" => position}, socket)
-      when position in ["0", "1", "2", "3"],
+      when position in ["0", "1", "2", "3", "4", "5"],
       do: {:noreply, once(socket, :swap, &swap_seat(&1, String.to_integer(position)))}
 
   def handle_event("swap_seat", _params, socket), do: {:noreply, socket}
@@ -995,7 +997,7 @@ defmodule Website45sV3Web.GameLive do
       Slot.draining?() ->
         TableLink.path(id, r: Slot.rematch_token(id))
 
-      PrivateQueueManager.reopen_queue(id, socket.assigns.user_id) == :ok ->
+      PrivateQueueManager.reopen_queue(id, socket.assigns.user_id, state.variant) == :ok ->
         TableLink.path(id)
 
       true ->
@@ -1295,6 +1297,10 @@ defmodule Website45sV3Web.GameLive do
   # is that hand's points so far (the high trump's 5 included), in the
   # accent, the bidders' out of their bid ("5/15"), and the high trump
   # itself once one has been played. Scores keeps the totals.
+  #
+  # There is room for two sides, yours and one more: with more than two, the
+  # bidders', or the one with most points when the bid is yours or it is
+  # between hands.
   defp header_score(%{game_state: %{phase: :playing} = state, teams: teams}) do
     points = state[:hand_points] || %{}
 
@@ -1306,21 +1312,56 @@ defmodule Website45sV3Web.GameLive do
 
     high =
       case state[:high_trump] do
-        %{card: %Card{} = card, player_id: id} -> %{card: card, ours: id in teams.you.players}
-        _ -> nil
+        %{card: %Card{} = card, player_id: id} ->
+          %{card: card, holder: if(id not in teams.you.players, do: side_of(teams, id).called)}
+
+        _ ->
+          nil
+      end
+
+    {them, name} =
+      if bid && not bid.ours do
+        bidder = elem(state.winning_bid, 1)
+        side = side_of(teams, bidder)
+        {side, side_name(side, state.player_map[bidder])}
+      else
+        side = Enum.max_by(teams.others, &Map.get(points, &1.team, 0))
+        {side, side_name(side, hd(side.each))}
       end
 
     %{
       hand: true,
+      us: teams.you.called,
       you: Map.get(points, teams.you.team, 0),
-      them: Map.get(points, teams.them.team, 0),
+      name: name,
+      called: them.called,
+      them: Map.get(points, them.team, 0),
       bid: bid,
       high: high
     }
   end
 
-  defp header_score(%{teams: teams}),
-    do: %{hand: false, you: teams.you.score, them: teams.them.score, bid: nil, high: nil}
+  defp header_score(%{teams: teams}) do
+    them = Enum.max_by(teams.others, & &1.score)
+
+    %{
+      hand: false,
+      us: teams.you.called,
+      you: teams.you.score,
+      name: side_name(them, hd(them.each)),
+      called: them.called,
+      them: them.score,
+      bid: nil,
+      high: nil
+    }
+  end
+
+  # One name is all the bar has room for: a team of three goes by its bidder.
+  defp side_name(%{called: "opponents", short: short}, _name), do: short
+  defp side_name(_side, name), do: name
+
+  defp side_of(teams, player_id),
+    do: Enum.find([teams.you | teams.others], &(player_id in &1.players))
 
   attr :score, :map, required: true
 
@@ -1338,7 +1379,8 @@ defmodule Website45sV3Web.GameLive do
       </span>
       <span class="score-divider" aria-hidden="true">/</span>
       <span class="score-side" aria-hidden="true">
-        Them
+        <span :if={@score.name != "Them"} class="score-name">{@score.name}</span>
+        {if @score.name == "Them", do: "Them"}
         <.score_figure points={@score.them} bid={@score.bid && !@score.bid.ours && @score.bid.amount} />
       </span>
       <span :if={@score.high} id="high-card" class="score-high" aria-hidden="true">
@@ -1363,23 +1405,28 @@ defmodule Website45sV3Web.GameLive do
   end
 
   defp score_label(%{hand: false} = score),
-    do: "Game: your team #{score.you}, opponents #{score.them}"
+    do: "Game: #{score.us} #{score.you}, #{score.called} #{score.them}"
 
   defp score_label(score) do
-    "This hand: your team #{score.you}, opponents #{score.them}" <>
-      bid_label(score.bid) <> high_label(score.high)
+    "This hand: #{score.us} #{score.you}, #{score.called} #{score.them}" <>
+      bid_label(score.bid, score) <> high_label(score.high)
   end
 
-  defp bid_label(nil), do: ""
-  defp bid_label(%{ours: true, amount: bid}), do: ". Your team bid #{bid}"
-  defp bid_label(%{amount: bid}), do: ". Opponents bid #{bid}"
+  defp bid_label(nil, _score), do: ""
+
+  defp bid_label(%{ours: ours, amount: bid}, score),
+    do: ". #{capitalize_first(if ours, do: score.us, else: score.called)} bid #{bid}"
 
   defp high_label(nil), do: ""
 
-  defp high_label(high) do
-    holder = if high.ours, do: "yours", else: "theirs"
-    ". High card #{Card.to_string(high.card)}, #{holder}"
-  end
+  defp high_label(%{holder: nil, card: card}),
+    do: ". High card #{Card.to_string(card)}, yours"
+
+  defp high_label(%{holder: "opponents", card: card}),
+    do: ". High card #{Card.to_string(card)}, theirs"
+
+  defp high_label(%{holder: holder, card: card}),
+    do: ". High card #{Card.to_string(card)}, #{holder}"
 
   # "5♠", "A♥", "10♦".
   defp card_text(%Card{value: value, suit: suit}),
@@ -1413,23 +1460,38 @@ defmodule Website45sV3Web.GameLive do
   attr :fixed, :boolean, default: false
   # Whether partners can be changed: at a private table, not a public game.
   attr :swap, :boolean, default: true
+  attr :variant, Variant, required: true
 
-  # The next game's two pairs of partners, the viewer's first, as every
+  # The next game's pairs of partners, the viewer's first, as every
   # player at the finished table sees them right now: who has tapped Next
-  # game, who is away, who is coming in. Between them the lobby's swap
-  # button, which moves to the next of the three pairings with each tap.
-  # As in the lobby, the names just change places.
+  # game, who is away, who is coming in. Beside them the lobby's swap
+  # button, which gives the viewer the next partner with each tap. As in the
+  # lobby, the names just change places. In cutthroat, all in one box.
   defp next_pairs(assigns) do
-    pairs = for pair <- [[0, 2], [1, 3]], do: Enum.map(pair, &Enum.at(assigns.seats, &1))
+    %{variant: variant, seats: seats} = assigns
+    partners = Variant.partners?(variant)
+    pairs = for pair <- Variant.groups(variant), do: Enum.map(pair, &Enum.at(seats, &1))
     pairs = Enum.sort_by(pairs, fn pair -> not Enum.any?(pair, & &1.you) end)
 
     assigns =
-      assign(assigns, pairs: pairs, swap_to: assigns.swap && next_pairing_seat(assigns.seats))
+      assign(assigns,
+        pairs: pairs,
+        partners: partners,
+        swap_to: partners && assigns.swap && next_pairing_seat(seats, variant)
+      )
 
     ~H"""
     <div class="next-pairs-wrap">
-      <div id="next-pairs" class="queue-cards table-seats next-pairs">
-        <div :for={pair <- @pairs} class="seat-pair" role="group" aria-label="Partners">
+      <div
+        id="next-pairs"
+        class={["queue-cards table-seats next-pairs", QueueLive.seats_class(@variant)]}
+      >
+        <div
+          :for={pair <- @pairs}
+          class="seat-pair"
+          role="group"
+          aria-label={if @partners, do: "Partners", else: "Players"}
+        >
           <div
             :for={seat <- pair}
             class={[
@@ -1443,7 +1505,7 @@ defmodule Website45sV3Web.GameLive do
             <p :if={pair_note(seat)} class="player-card-note">{pair_note(seat)}</p>
           </div>
         </div>
-        <div class="seat-vs">
+        <div :if={@partners} class="seat-vs">
           <button
             :if={@swap_to}
             id="swap-partners"
@@ -1478,11 +1540,11 @@ defmodule Website45sV3Web.GameLive do
   defp pair_note(%{away: true}), do: "away"
   defp pair_note(_seat), do: nil
 
-  # The seat that takes the viewer to the next of the three pairings: the
-  # seat across from the player after their partner, in this game's seat
-  # order, so that three taps come back round to the start. Only the
-  # viewer moves. nil for someone not seated at the table.
-  defp next_pairing_seat(seats) do
+  # The seat that takes the viewer to their next partner: the seat across
+  # from the player after the one they have, in this game's seat order, so
+  # that the taps come back round to the start. Only the viewer moves. nil
+  # for someone not seated at the table.
+  defp next_pairing_seat(seats, variant) do
     positions = Enum.with_index(seats)
 
     with {_me, mine} <- Enum.find(positions, fn {seat, _position} -> seat.you end) do
@@ -1492,9 +1554,9 @@ defmodule Website45sV3Web.GameLive do
         |> Enum.sort_by(fn {seat, _position} -> seat.seat end)
         |> Enum.map(&elem(&1, 1))
 
-      partner = Enum.find_index(others, &(&1 == rem(mine + 2, 4))) || -1
+      partner = Enum.find_index(others, &(&1 == Variant.across(variant, mine))) || -1
       next = Enum.at(others, rem(partner + 1, length(others)))
-      rem(next + 2, 4)
+      Variant.across(variant, next)
     end
   end
 
@@ -1503,7 +1565,7 @@ defmodule Website45sV3Web.GameLive do
   defp render_facts(%{game_state: %{phase: :scoring, winning_bid: {bid, bidder, suit}}} = assigns)
        when bid > 0 do
     state = assigns.game_state
-    team = Rules.team_for(state.player_ids, bidder)
+    team = Rules.team_for(state.player_ids, bidder, state.variant.sides)
     made = (state[:hand_points] || %{}) |> Map.get(team)
 
     assigns = assign(assigns, bid: bid, bidder: who(assigns, bidder), suit: suit, made: made)
@@ -1555,7 +1617,7 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
-  # A bagged dealer did not win the bid: the other three passed.
+  # A bagged dealer did not win the bid: the others passed.
   defp won_bid(%{game_state: %{bagged: true}} = assigns) do
     {_, bidder, _} = assigns.game_state.winning_bid
     if bidder == assigns.user_id, do: "were bagged", else: "was bagged"
@@ -1584,7 +1646,7 @@ defmodule Website45sV3Web.GameLive do
 
   defp turn_message(%{game_state: %{phase: :discard}}), do: "Your turn"
 
-  # All four have bid: the bids stay up a moment before the keep.
+  # Everyone has bid: the bids stay up a moment before the keep.
   defp turn_message(
          %{
            game_state: %{
@@ -1614,7 +1676,16 @@ defmodule Website45sV3Web.GameLive do
   defp turn_message(%{game_state: %{phase: :scoring}}), do: ""
 
   defp turn_message(%{game_state: %{phase: :final_scoring}} = assigns) do
-    if won_game?(assigns, team_summary(assigns)), do: "Your team wins!", else: "Opponents win"
+    teams = team_summary(assigns)
+
+    case winning_side(assigns, teams) do
+      %{you: true, players: [_you]} -> "You win!"
+      %{you: true} -> "Your team wins!"
+      %{called: "opponents"} -> "Opponents win"
+      %{players: [_one]} = side -> "#{side.names} wins"
+      %{} = side -> "#{names(side.each)} win"
+      nil -> "Game over"
+    end
   end
 
   defp turn_message(%{game_state: %{phase: :playing, deal: %{}}} = assigns) do
@@ -1712,20 +1783,23 @@ defmodule Website45sV3Web.GameLive do
 
   defp your_turn?(_assigns), do: false
 
-  defp won_game?(assigns, teams) do
-    {_, bidder, _} = assigns.game_state.winning_bid
-    teams.you.score >= 120 and (teams.them.score < 120 or bidder in teams.you.players)
+  defp winning_side(%{game_state: state}, teams) do
+    {_, bidder, _} = state.winning_bid
+    bidders = bidder && side_of(teams, bidder)
+    winner = Rules.winning_team(state.team_scores, bidders && bidders.team)
+    Enum.find([teams.you | teams.others], &(&1.team == winner))
   end
 
-  # How the hand just scored went for the viewer's team: won if it made its
-  # bid or set the other team's, read from the bidders' last history entry.
+  defp won_game?(assigns, teams), do: match?(%{you: true}, winning_side(assigns, teams))
+
+  # How the hand just scored went for the viewer's side: won if it made its
+  # bid or the bidders were set, read from the bidders' last history entry.
   defp hand_result(%{game_state: %{winning_bid: {bid, bidder, _}}}, teams) when bid > 0 do
-    ours = bidder in teams.you.players
-    bidders = if ours, do: teams.you, else: teams.them
+    bidders = side_of(teams, bidder)
 
     case last_change_value(bidders.history) do
       nil -> nil
-      change -> if change >= 0 == ours, do: "won", else: "lost"
+      change -> if change >= 0 == bidders.you, do: "won", else: "lost"
     end
   end
 
@@ -1755,18 +1829,23 @@ defmodule Website45sV3Web.GameLive do
   defp celebrate(%{game_result: nil, hand_result: "won"}), do: "hand"
   defp celebrate(_assigns), do: nil
 
-  # The four seats by where they sit from here: you (0), the next to play
-  # on your left, your partner across the table, then the player before you.
+  # The seats by where they sit from here: you (0), the next to play on your
+  # left, and round the table (your partner, if you have one, is across) to
+  # the player before you.
   defp seats(assigns) do
     state = assigns.game_state
+    %{players: count, sides: sides} = state.variant
     me = Enum.find_index(state.player_ids, &(&1 == assigns.user_id))
 
     state.player_ids
     |> Enum.with_index()
     |> Enum.map(fn {id, index} ->
+      position = rem(index - me + count, count)
+
       %{
         id: id,
-        position: relative_position(me, index),
+        position: position,
+        partner: position == sides,
         name: state.player_map[id],
         bot: id in state.bot_ids,
         on_turn: on_turn?(state, id),
@@ -1782,7 +1861,7 @@ defmodule Website45sV3Web.GameLive do
   defp on_turn?(state, id), do: id == state.current_player_id
 
   # What sits under a player's name. While bidding: their bid or pass, or
-  # that they deal (the dealer bids last), or once the other three have
+  # that they deal (the dealer bids last), or once the others have
   # passed, that they are bagged. After it, Bidder in place of
   # Dealer on whoever won the bid (the other seats put it on the name line,
   # as they do partner), and through the keep and the deal, how many cards
@@ -1858,13 +1937,17 @@ defmodule Website45sV3Web.GameLive do
     """
   end
 
-  # The other three players in one row that holds its place for the whole
-  # hand: bidding, keeping and every trick, left, partner, right as they sit.
+  # The other players in one row that holds its place for the whole hand:
+  # bidding, keeping and every trick, from the left round as they sit.
   defp render_seats(assigns) do
     assigns = assign(assigns, :seats, assigns |> seats() |> Enum.reject(&(&1.position == 0)))
 
     ~H"""
-    <div id="seat-row" class="seat-row" aria-label="Players">
+    <div
+      id="seat-row"
+      class={["seat-row", "seats-#{@game_state.variant.players}"]}
+      aria-label="Players"
+    >
       <div
         :for={seat <- @seats}
         id={"seat-chip-#{seat.position}"}
@@ -1877,9 +1960,9 @@ defmodule Website45sV3Web.GameLive do
       >
         <p class="seat-name">
           <span class="seat-name-text" title={seat.name}>{seat.name}</span>
-          <span :if={seat.position == 2 and !seat.bidder} class="seat-tag">· partner</span>
-          <span :if={seat.bot} class="seat-tag">· bot</span>
-          <span :if={seat.bidder} class="seat-tag">· bidder</span>
+          <span :if={seat.partner and !seat.bidder} class="seat-tag seat-tag-partner"><span class="seat-dot">· </span>partner</span>
+          <span :if={seat.bot} class="seat-tag seat-tag-bot"><span class="seat-dot">· </span>bot</span>
+          <span :if={seat.bidder} class="seat-tag seat-tag-bidder"><span class="seat-dot">· </span>bidder</span>
         </p>
         <p class="seat-line"><.seat_status_line status={seat.status -- [:bidder]} /></p>
       </div>
@@ -1889,7 +1972,8 @@ defmodule Website45sV3Web.GameLive do
 
   # Where the trick is played, as the seats sit: your partner's card at the
   # top, yours at the bottom, left and right between them. Trump keeps the
-  # top-left corner. The places are set out from the keep on, so the first
+  # top-left corner. With another number of players the cards lie under the
+  # names, yours below them. The places are set out from the keep on, so the first
   # card lands on a table that is already there.
   #
   # Before the first lead the dealer deals (`Website45sV3.Game.Deal`): the
@@ -1916,7 +2000,12 @@ defmodule Website45sV3Web.GameLive do
     ~H"""
     <div
       id="table"
-      class={["trick", @game_state.trick_winner_id && "trick-done", @deal && "trick-deal"]}
+      class={[
+        "trick",
+        "seats-#{@game_state.variant.players}",
+        @game_state.trick_winner_id && "trick-done",
+        @deal && "trick-deal"
+      ]}
       aria-label="Current trick"
     >
       <div
@@ -2222,6 +2311,7 @@ defmodule Website45sV3Web.GameLive do
       data-auto-playing={to_string(@auto_playing)}
       data-confirmed={to_string(@confirm_discard_clicked)}
       data-selection-version={@selection_version}
+      data-min-keep={@game_state.variant.min_keep}
     >
       <p class="hand-seat">
         <span class="hand-seat-me">
@@ -2367,37 +2457,65 @@ defmodule Website45sV3Web.GameLive do
     }
   end
 
+  # The game's sides, the viewer's and the others in seat order. A side is
+  # written by its players' names, except the other two of a game between
+  # two teams, who are the opponents ("Them" in the top bar).
   defp team_summary(assigns) do
-    state = assigns.game_state
+    %{variant: variant} = state = assigns.game_state
 
-    teams =
-      [{[0, 2], :team1, state.team_1_history}, {[1, 3], :team2, state.team_2_history}]
-      |> Enum.map(fn {seats, key, history} ->
-        players = Enum.map(seats, &Enum.at(state.player_ids, &1))
+    {[you], others} =
+      variant
+      |> Variant.teams()
+      |> Enum.with_index()
+      |> Enum.map(fn {key, side} ->
+        players = side_players(state, side)
+        each = Enum.map(players, &state.player_map[&1])
+        names = Enum.join(each, ", ")
 
         %{
           team: key,
+          you: assigns.user_id in players,
           players: players,
-          names: Enum.map_join(players, ", ", &state.player_map[&1]),
+          each: each,
+          names: names,
+          partner: partner_of(state, players, assigns.user_id),
+          short: names,
+          called: names,
           score: state.team_scores[key],
-          history: history
+          history: state.history[key]
         }
       end)
+      |> Enum.split_with(& &1.you)
 
-    {you, [them]} = List.pop_at(teams, Enum.find_index(teams, &(assigns.user_id in &1.players)))
-    %{you: you, them: them}
+    others =
+      if two_teams?(variant),
+        do: Enum.map(others, &%{&1 | short: "Them", called: "opponents"}),
+        else: others
+
+    called = if Variant.partners?(variant), do: "your team", else: "you"
+    %{you: %{you | short: "You", called: called}, others: others}
   end
+
+  defp partner_of(state, players, user_id),
+    do: Enum.find_value(players, &(&1 != user_id && state.player_map[&1]))
+
+  defp side_players(%{variant: variant, player_ids: ids}, side) do
+    for {id, seat} <- Enum.with_index(ids), Variant.side(variant, seat) == side, do: id
+  end
+
+  defp two_teams?(variant), do: Variant.partners?(variant) and variant.sides == 2
 
   defp render_scoring(assigns) do
     teams = team_summary(assigns)
 
-    rows =
-      zip_longest(teams.you.history, teams.them.history)
-      |> Enum.reverse()
+    sides = [teams.you | teams.others]
+    rows = sides |> Enum.map(& &1.history) |> Enum.zip_with(& &1) |> Enum.reverse()
+    variant = assigns.game_state.variant
 
     assigns =
       assigns
-      |> assign(:teams, teams)
+      |> assign(:sides, Enum.map(sides, &side_heading(&1, variant)))
+      |> assign(:stacked, length(sides) > 3)
       |> assign(:rows, rows)
       |> assign(:in_dialog, Map.get(assigns, :in_dialog, false))
       |> assign(:rematch, assigns.game_state[:rematch_id] != nil)
@@ -2430,36 +2548,43 @@ defmodule Website45sV3Web.GameLive do
     >
       <%!-- The latest hand's row is the game score; no separate totals. --%>
       <div
-        class="score-history score-sheet"
+        class={["score-history score-sheet", "sides-#{length(@sides)}"]}
         tabindex="0"
         aria-label="Score history, latest hand first"
       >
         <table>
           <thead>
             <tr>
-              <th scope="colgroup" colspan="2" class="score-you">
-                <span class="score-side-name">You</span>
-                <small>{@teams.you.names}</small>
-              </th>
-              <th scope="colgroup" colspan="2" class="score-split">
-                <span class="score-side-name">Opponents</span>
-                <small>{@teams.them.names}</small>
+              <th
+                :for={side <- @sides}
+                scope="colgroup"
+                colspan={if @stacked, do: 1, else: 2}
+                class={if side.you, do: "score-you", else: "score-split"}
+              >
+                <span class="score-side-name" title={side.head}>{side.head}</span>
+                <small :if={side.small} title={side.small}>{side.small}</small>
               </th>
             </tr>
-            <tr class="score-cols">
-              <th scope="col"><span class="sr-only">Score</span></th>
-              <th scope="col"><span class="sr-only">This hand</span></th>
-              <th scope="col" class="score-split"><span class="sr-only">Score</span></th>
-              <th scope="col"><span class="sr-only">This hand</span></th>
+            <tr :if={!@stacked} class="score-cols">
+              <%= for side <- @sides do %>
+                <th scope="col" class={!side.you && "score-split"}>
+                  <span class="sr-only">Score</span>
+                </th>
+                <th scope="col"><span class="sr-only">This hand</span></th>
+              <% end %>
             </tr>
           </thead>
           <tbody>
-            <tr :for={{you, them} <- @rows}>
-              <.score_cells entry={you} you />
-              <.score_cells entry={them} />
+            <tr :for={row <- @rows}>
+              <.score_cells
+                :for={{entry, at} <- Enum.with_index(row)}
+                entry={entry}
+                you={at == 0}
+                stacked={@stacked}
+              />
             </tr>
             <tr :if={@rows == []}>
-              <td colspan="4">No hands scored yet.</td>
+              <td colspan={length(@sides) * 2}>No hands scored yet.</td>
             </tr>
           </tbody>
         </table>
@@ -2468,6 +2593,7 @@ defmodule Website45sV3Web.GameLive do
       <.next_pairs
         :if={@pairs && not @in_dialog}
         seats={@pairs}
+        variant={@game_state.variant}
         swap={@table_open}
         fixed={@started_without}
       />
@@ -2475,7 +2601,10 @@ defmodule Website45sV3Web.GameLive do
         :if={@games && (@in_dialog or @game_state.phase == :final_scoring)}
         class="table-tally"
       >
-        Games: You <strong>{elem(@games, 0)}</strong> · Them <strong>{elem(@games, 1)}</strong>
+        Games:
+        <%= for {{name, won}, at} <- Enum.with_index(@games) do %>
+          {if at > 0, do: "· "}{name} <strong>{won}</strong>
+        <% end %>
       </p>
       <p :if={@seconds} class="game-hint">
         {if @game_state.phase == :final_scoring, do: "Leaving in", else: "Next hand in"}
@@ -2571,25 +2700,48 @@ defmodule Website45sV3Web.GameLive do
   defp start_label(seats) do
     case for seat <- seats, not seat.bot and not seat.ready, do: seat.name do
       [name] -> "Start with bot for #{name} →"
+      names when length(names) > 3 -> "Start with #{length(names)} bots →"
       names -> "Start with bots for #{Enum.join(names, ", ")} →"
     end
   end
 
-  # Games won at a private table, `{yours, theirs}`, once one is decided.
-  defp games_won(assigns, teams) do
-    with %{team1: one, team2: two} when one + two > 0 <- assigns.game_state[:tally],
-         true <- assigns.game_state[:rematch_id] != nil do
-      mine = if teams.you.team == :team1, do: one, else: two
-      {mine, one + two - mine}
-    else
-      _ -> nil
+  # Games won at a private table, as `{name, count}`, yours first, once one
+  # is decided. With more than two sides, only the others who have won one.
+  defp games_won(%{game_state: state}, teams) do
+    tally = state[:tally] || %{}
+
+    if state[:rematch_id] != nil and Enum.any?(tally, &won_any?/1) do
+      others = for side <- teams.others, do: {side.short, Map.get(tally, side.team, 0)}
+      others = if match?([_], others), do: others, else: Enum.filter(others, &won_any?/1)
+      [{"You", Map.get(tally, teams.you.team, 0)} | others]
     end
   end
+
+  defp won_any?({_side, won}), do: won > 0
+
+  # What stands over a side's scores: whose they are, and in smaller type
+  # the players of a team that is not called by its names.
+  defp side_heading(side, variant) do
+    {head, small} =
+      cond do
+        two_teams?(variant) -> {if(side.you, do: "You", else: "Opponents"), side.names}
+        side.you -> {"You", partner_name(side)}
+        true -> {hd(side.each), side.each |> tl() |> List.first()}
+      end
+
+    %{you: side.you, head: head, small: small}
+  end
+
+  # On your own side of three, the other one: "You" is already there.
+  defp partner_name(%{each: [_you]}), do: nil
+  defp partner_name(%{partner: name}), do: name
 
   # A history entry is "<total> <change>", e.g. "35 +15" or "-20 -20":
   # one side's total and that hand's points, side by side.
   attr :entry, :string, default: nil
   attr :you, :boolean, default: false
+  # Four sides or more: the hand's points under the total, not beside it.
+  attr :stacked, :boolean, default: false
 
   defp score_cells(assigns) do
     {total, change} =
@@ -2601,10 +2753,14 @@ defmodule Website45sV3Web.GameLive do
     assigns = assign(assigns, total: total, change: change)
 
     ~H"""
-    <td class={if @you, do: "score-you score-total", else: "score-split score-total"}>
+    <td :if={@stacked} class={if @you, do: "score-you", else: "score-split"}>
+      <span class={["score-total", @you && "score-you"]}>{if @total, do: minus(@total), else: "—"}</span>
+      <span class={["score-change", @you && "score-you"]}>{if @change, do: minus(@change), else: "—"}</span>
+    </td>
+    <td :if={!@stacked} class={if @you, do: "score-you score-total", else: "score-split score-total"}>
       {if @total, do: minus(@total), else: "—"}
     </td>
-    <td class={["score-change", @you && "score-you"]}>
+    <td :if={!@stacked} class={["score-change", @you && "score-you"]}>
       {if @change, do: minus(@change), else: "—"}
     </td>
     """
@@ -2620,26 +2776,6 @@ defmodule Website45sV3Web.GameLive do
     do: div(GameController.timing(:final_scoring_timeout), 1000)
 
   defp countdown_seconds(_phase), do: nil
-
-  defp zip_longest(list1, list2, default \\ nil) do
-    max_length = max(length(list1), length(list2))
-
-    list1_padded = pad_trailing(list1, max_length, default)
-    list2_padded = pad_trailing(list2, max_length, default)
-
-    Enum.zip(list1_padded, list2_padded)
-  end
-
-  defp pad_trailing(list, target_length, _value) when length(list) >= target_length, do: list
-
-  defp pad_trailing(list, target_length, value) do
-    count = target_length - length(list)
-    list ++ List.duplicate(value, count)
-  end
-
-  defp relative_position(current_player_position, player_position) do
-    rem(player_position - current_player_position + 4, 4)
-  end
 
   defp hand_selection_version(assigns) do
     hand_signature = Enum.map_join(assigns.game_state.hand, ",", &card_dom_value/1)

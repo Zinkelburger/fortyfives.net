@@ -598,6 +598,18 @@ class EventsTests(unittest.TestCase):
         self.assertEqual([(p["kind"], p["end"]) for p in events.pauses(d)],
                          [("away", "back"), ("idle", "resume"), ("empty", "end")])
 
+    def test_a_game_of_more_than_two_teams(self):
+        score = {"t": 9000, "e": "score", "hand": 1, "d1": 5, "t1": 5, "d2": 0, "t2": 0, "d3": -20, "t3": -20, "win": None}
+        self.assertEqual(events.totals(score), [5, 0, -20])
+        self.assertIn("team 1 +5 -> 5, team 2 +0 -> 0, team 3 -20 -> -20", events.describe(score, {}, set()))
+        self.assertEqual(events.totals({"t1": 40, "t2": 35}), [40, 35])
+        doc = {"variant": "ct3", "players": [], "events": [score]}
+        blob = gzip.compress(json.dumps(doc).encode()).hex()
+        row = {"game_name": "G", "team1_score": 5, "team2_score": 0, "events_hex": blob}
+        game = analysis.load_games([row])[0]
+        self.assertEqual((game["variant"], game["score"]), ("ct3", [5, 0, -20]))
+        self.assertEqual(analysis.load_games([dict(row, events_hex=None)])[0]["variant"], "team4")
+
 
 class DBTests(unittest.TestCase):
     def setUp(self):

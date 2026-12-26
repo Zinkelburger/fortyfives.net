@@ -68,6 +68,12 @@ def _top(d, n=15):
 # --------------------------------------------------------------------------
 # games
 
+def _other_scores(doc):
+    """The totals of teams 3 to 6, which the row has no columns for."""
+    scored = [e for e in ev.events_of(doc) if e.get("e") == "score"]
+    return ev.totals(scored[-1])[2:] if scored else []
+
+
 def load_games(rows):
     """Game dicts from game_logs rows (with `events_hex`)."""
     out = []
@@ -84,7 +90,8 @@ def load_games(rows):
             "id": r.get("id"), "name": r.get("game_name"), "ended": r.get("ended"),
             "duration_ms": dur, "hands": r.get("hands"), "human_count": r.get("human_count"),
             "queue": r.get("queue"), "lobby": r.get("lobby"), "winner": r.get("winner"),
-            "score": [r.get("team1_score"), r.get("team2_score")],
+            "score": [r.get("team1_score"), r.get("team2_score")] + _other_scores(doc),
+            "variant": (doc or {}).get("variant") or "team4",
             "start": start, "end": end, "doc": doc, "players": players,
             "human_ids": [p.get("id") for p in players if not p.get("bot")],
             "win_at": start + timedelta(milliseconds=win) if (start and win is not None) else None,

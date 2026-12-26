@@ -248,9 +248,9 @@ def game_records(games, window):
         scores = [e for e in evs if e.get("e") == "score"]
         hands = len(scores)
         last = [scores[-1].get("t1"), scores[-1].get("t2")] if scores else [0, 0]
-        if g["score"][0] is not None and list(g["score"]) != last:
+        if g["score"][0] is not None and list(g["score"])[:2] != last:
             bad["score"].append("%s ends at %s to %s in its row, %s to %s in its last scored hand" % (
-                (g["name"],) + tuple(g["score"]) + tuple(last)))
+                (g["name"],) + tuple(g["score"][:2]) + tuple(last)))
         if g["hands"] is not None and hands != g["hands"]:
             bad["hands"].append("%s has %d scored hands, its row says %s" % (g["name"], hands, g["hands"]))
         won = ev.win_ms(g["doc"]) is not None

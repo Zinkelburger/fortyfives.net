@@ -62,7 +62,8 @@ defmodule Website45sV3.Game.Matchmaking do
 
   A private table passes `rematch_id:`, the lobby its players can gather in
   again once the game is over, and `lobby:`, the tag of the lobby it started
-  from. `queue:` names the queue in the log line. `table:` is what the game
+  from. `variant:` is the id of the game played (`Website45sV3.Game.Variant`).
+  `queue:` names the queue in the log line. `table:` is what the game
   is told about its table: the `id` its link opens and, for a table's next
   game, what the game before it hands over (see `GameController`).
   `replacing:` names the game that a next game takes over from (a public
@@ -76,7 +77,11 @@ defmodule Website45sV3.Game.Matchmaking do
     game_name = create_unique_game_name()
 
     with {:ok, game_pid} <-
-           GameController.start_game(game_name, players, Keyword.take(opts, [:replacing])),
+           GameController.start_game(
+             game_name,
+             players,
+             Keyword.take(opts, [:replacing, :variant])
+           ),
          :ok <- set_table(game_pid, opts) do
       {bots, humans} = Enum.split_with(players, fn {_name, id} -> bot_id?(id) end)
       human_ids = Enum.map_join(humans, ", ", fn {_name, id} -> QueueHolders.short_id(id) end)

@@ -253,6 +253,13 @@ Hooks.PageSignals = createPageSignals().hook
 // (seat_when_shown.mjs): `_vis` below says whether this one is.
 Hooks.SeatWhenShown = createSeatWhenShown()
 
+// A private table's menu of games. While it has the focus LiveView leaves its
+// value alone, so the server says which game the table plays now: another
+// player chose, or this choice was not taken.
+Hooks.VariantMenu = {
+  mounted() { this.handleEvent("variant", ({id}) => { this.el.value = id }) }
+}
+
 // Why a typed table code opened nothing. The code box is the last thing on
 // the page, so on a short window the line under it starts below the edge.
 Hooks.CodeError = {

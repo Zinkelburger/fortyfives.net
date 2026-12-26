@@ -30,20 +30,21 @@ defmodule Website45sV3.Game.BotPlayer do
   discard phase.
 
   The bot keeps any trump cards (including the ace of hearts, which is always
-  trump) or kings (value == 13). If none are present, it keeps exactly the
-  first card from its hand. In all cases no more than five cards are returned.
+  trump) or kings (value == 13). Short of the `min_keep` a player has to keep
+  (one, or two in a game of six), it adds the first other cards of its hand.
+  In all cases no more than five cards are returned.
   Each card is encoded as "value_suit".
   """
-  def pick_discard(state, player_id) do
+  def pick_discard(state, player_id, min_keep \\ 1) do
     hand = Map.get(state.hands, player_id, [])
     trump = state.trump
 
-    hand
-    |> Enum.filter(fn %Card{value: value} = card -> Card.trump?(card, trump) or value == 13 end)
-    |> case do
-      [] -> Enum.take(hand, 1)
-      kept -> kept
-    end
+    {kept, others} =
+      Enum.split_with(hand, fn %Card{value: value} = card ->
+        Card.trump?(card, trump) or value == 13
+      end)
+
+    (kept ++ Enum.take(others, max(min_keep - length(kept), 0)))
     |> Enum.take(5)
     |> Enum.map(&Card.encode/1)
   end

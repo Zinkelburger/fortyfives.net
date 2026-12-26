@@ -19,11 +19,12 @@ defmodule Website45sV3.Game.State do
   alias Website45sV3.Game.Deck
   alias Website45sV3.Game.Phase
   alias Website45sV3.Game.Suit
+  alias Website45sV3.Game.Variant
 
   @typedoc "A seat's id: the visitor's anonymous id, or `\"bot_...\"` for a bot seat."
   @type player_id :: String.t()
 
-  @type team :: :team1 | :team2
+  @type team :: Variant.team()
 
   @typedoc "A card on the table, with the seat that played it."
   @type played_card :: %{player_id: player_id(), card: Card.t()}
@@ -85,7 +86,7 @@ defmodule Website45sV3.Game.State do
           actions: [String.t()],
           winning_bid: {non_neg_integer(), player_id() | nil, Suit.t() | nil},
           bids: %{player_id() => {non_neg_integer(), Suit.t() | :pass}},
-          bids_placed: 0..4,
+          bids_placed: 0..6,
           received_discards_from: [player_id()],
           kept: %{player_id() => non_neg_integer()},
           deal: deal() | nil,
@@ -112,16 +113,16 @@ defmodule Website45sV3.Game.State do
           transitions: [{reference(), term()}],
           # The game as a whole.
           game_name: String.t(),
+          variant: Variant.t(),
           team_scores: %{team() => integer()},
-          team_1_history: [String.t()],
-          team_2_history: [String.t()],
+          history: %{team() => [String.t()]},
           winning_team: team() | nil,
           rematch_id: String.t() | nil,
           tally: %{team() => non_neg_integer()},
           continued: boolean(),
           follows: String.t() | nil,
           table_id: String.t() | nil,
-          next_order: [0..3],
+          next_order: [0..5],
           ready: MapSet.t(player_id()),
           held: MapSet.t(player_id()),
           redealt_at: integer() | nil,
@@ -177,9 +178,9 @@ defmodule Website45sV3.Game.State do
     :pause,
     :transitions,
     :game_name,
+    :variant,
     :team_scores,
-    :team_1_history,
-    :team_2_history,
+    :history,
     :winning_team,
     :rematch_id,
     :tally,

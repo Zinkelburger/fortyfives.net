@@ -156,6 +156,7 @@ defmodule Website45sV3.Analytics.Ops do
       id: log.id,
       name: log.game_name,
       queue: log.queue,
+      variant: log.variant || "team4",
       lobby: log.lobby,
       ended: log.ended,
       human_count: log.human_count,

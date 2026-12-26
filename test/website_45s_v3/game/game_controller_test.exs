@@ -213,9 +213,9 @@ defmodule Website45sV3.Game.GameControllerTest do
     assert final_state.team_scores.team1 >= 120 or
              final_state.team_scores.team2 >= 120
 
-    rounds = length(final_state.team_1_history)
+    rounds = length(final_state.history.team1)
     assert rounds >= 1
-    assert length(final_state.team_2_history) == rounds
+    assert length(final_state.history.team2) == rounds
 
     assert Enum.any?(final_state.actions, &String.contains?(&1, "won the game!"))
     assert Process.alive?(pid)
@@ -2974,7 +2974,7 @@ defmodule Website45sV3.Game.GameControllerTest do
         assert Enum.sort(Map.keys(saved)) == Enum.sort(Map.keys(live))
 
         same = [:game_name, :phase, :player_ids, :player_map, :team_scores]
-        same = same ++ [:team_1_history, :team_2_history, :table_open, :rematch_id]
+        same = same ++ [:history, :table_open, :rematch_id]
         assert Map.take(saved, same) == Map.take(live, same)
         assert Tuple.delete_at(saved.winning_bid, 2) == Tuple.delete_at(live.winning_bid, 2)
       end

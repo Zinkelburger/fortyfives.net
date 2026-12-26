@@ -3874,6 +3874,16 @@ input[type='checkbox'], input[type='radio'] {
         margin: 0 auto 16px;
 }
 
+/* Three pairs, one under another, the swap button beside them. */
+.table-seats-rows { grid-template-columns: minmax(0, 1fr) auto; }
+.table-seats-rows .seat-pair:nth-child(n) { grid-column: 1; grid-row: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.table-seats-rows .seat-vs { grid-row: 1 / span 3; }
+
+/* Everyone for themselves: one box, two seats to a row. */
+.table-seats-single { grid-template-columns: minmax(0, 1fr); }
+.table-seats-single .seat-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.table-seats-single .seat-pair > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+
 /* The lobby's seats at reading size, not the page's large body text. */
 .queue-page .table-seats {
         font-size: 1rem;
@@ -4293,6 +4303,42 @@ input[type='checkbox'], input[type='radio'] {
 .lobby-name:has(.name-form) .lobby-info { line-height: 44px; }
 
 .lobby-name .guest-name:not(:has(.name-form)) { margin-right: -8px; }
+
+/* The game a private table plays: a menu in the look of the code's field,
+   over the site's own form fields (`select`). */
+.variant-form { min-width: 0; margin: 0; }
+
+.queue-page > .variant-form {
+        width: min(100%, 26rem);
+        margin: 0 auto 12px;
+}
+
+.variant-form .variant-select {
+        display: block;
+        width: 100%;
+        height: 44px;
+        min-height: 44px;
+        margin: 0;
+        padding: 0 32px 0 12px;
+        border: 1px solid #2a4a63;
+        border-radius: 10px;
+        background-color: #071f31;
+        background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12"><path fill="none" stroke="%239fc3dc" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M2 4.25 6 8.25l4-4"/></svg>');
+        background-position: right 11px center;
+        background-size: 12px;
+        color: #d2e8f9;
+        font: inherit;
+        font-size: 1rem;
+        line-height: 1.4;
+        text-overflow: ellipsis;
+        cursor: pointer;
+}
+
+.variant-form .variant-select:hover:not(:disabled) { border-color: #3f6680; }
+.variant-form .variant-select:focus-visible { border-color: #81cbf8; }
+.variant-form .variant-select:disabled { cursor: default; opacity: 0.6; }
+.variant-select option { background: #071f31; color: #d2e8f9; }
+.variant-select option:disabled { color: #5f7f95; }
 
 /* The name and a pencil; tapped, a field about as wide in its place, with
    Save under it. */
@@ -5464,30 +5510,86 @@ button.seat-chip:focus-visible { outline: 3px solid var(--accent); outline-offse
 .game .bid-hinted { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 56px; padding: 2px; }
 .bid-hinted .pill { margin-left: 0; padding-inline: 5px; }
 
-/* Cutthroat: the other seats in one row, the trick's cards under their
-   names, yours below the middle, trump in the bottom-left corner. */
-.board-game .seats-2 { --seat-cols: minmax(0, 1fr); }
-.board-game .seats-3 { --seat-cols: repeat(2, minmax(0, 1fr)); }
-.board-game .seats-5 { --seat-cols: repeat(4, minmax(0, 1fr)); }
-.board-game .seats-6 { --seat-cols: repeat(5, minmax(0, 1fr)); }
-.board-game .trick:not(.seats-4) { grid-template-columns: var(--seat-cols); column-gap: 4px; }
-.board-game .trick:not(.seats-4) .trick-slot { justify-self: center; margin: 0; }
-.board-game .trick:not(.seats-4) .slot-0 { grid-area: 2 / 1 / 3 / -1; }
-.board-game .trick:not(.seats-4) .trump-chip { grid-area: 2 / 1; align-self: end; }
-.board-game .trick.seats-5 { --trick-card: clamp(28px, min(21cqw, calc((100cqh - 6px) / 3.0625)), 90px); }
-.board-game .trick.seats-6 { --trick-card: clamp(28px, min(17cqw, calc((100cqh - 6px) / 3.0625)), 90px); }
-.board-game .trick.seats-2 .slot-1 { grid-area: 1 / 1; }
-.board-game .trick.seats-3 .slot-1 { grid-area: 1 / 1; }
-.board-game .trick.seats-3 .slot-2 { grid-area: 1 / 2; }
-.board-game .trick.seats-5 .slot-1 { grid-area: 1 / 1; }
-.board-game .trick.seats-5 .slot-2 { grid-area: 1 / 2; }
-.board-game .trick.seats-5 .slot-3 { grid-area: 1 / 3; }
-.board-game .trick.seats-5 .slot-4 { grid-area: 1 / 4; }
-.board-game .trick.seats-6 .slot-1 { grid-area: 1 / 1; }
-.board-game .trick.seats-6 .slot-2 { grid-area: 1 / 2; }
-.board-game .trick.seats-6 .slot-3 { grid-area: 1 / 3; }
-.board-game .trick.seats-6 .slot-4 { grid-area: 1 / 4; }
-.board-game .trick.seats-6 .slot-5 { grid-area: 1 / 5; }
+/* Another number of players than four: the other seats in one row, the
+   trick's cards under their names, yours below the middle, trump in the
+   bottom-left corner. */
+.game-live .seats-2 { --seat-cols: minmax(0, 1fr); }
+.game-live .seats-3 { --seat-cols: repeat(2, minmax(0, 1fr)); }
+.game-live .seats-5 { --seat-cols: repeat(4, minmax(0, 1fr)); }
+.game-live .seats-6 { --seat-cols: repeat(5, minmax(0, 1fr)); }
+.game-live .trick:not(.seats-4) { grid-template-columns: var(--seat-cols); column-gap: 4px; }
+.game-live .trick:not(.seats-4) .trick-slot { justify-self: center; margin: 0; }
+.game-live .trick:not(.seats-4) .slot-0 { grid-area: 2 / 1 / 3 / -1; }
+.game-live .trick:not(.seats-4) .trump-chip { grid-area: 2 / 1; align-self: end; }
+.game-live .trick.seats-5 { --trick-card: clamp(28px, min(21cqw, calc((100cqh - 6px) / 3.0625)), 90px); }
+.game-live .trick.seats-6 { --trick-card: clamp(28px, min(17cqw, calc((100cqh - 6px) / 3.0625)), 90px); }
+.game-live .trick.seats-2 .slot-1 { grid-area: 1 / 1; }
+.game-live .trick.seats-3 .slot-1 { grid-area: 1 / 1; }
+.game-live .trick.seats-3 .slot-2 { grid-area: 1 / 2; }
+.game-live .trick.seats-5 .slot-1 { grid-area: 1 / 1; }
+.game-live .trick.seats-5 .slot-2 { grid-area: 1 / 2; }
+.game-live .trick.seats-5 .slot-3 { grid-area: 1 / 3; }
+.game-live .trick.seats-5 .slot-4 { grid-area: 1 / 4; }
+.game-live .trick.seats-6 .slot-1 { grid-area: 1 / 1; }
+.game-live .trick.seats-6 .slot-2 { grid-area: 1 / 2; }
+.game-live .trick.seats-6 .slot-3 { grid-area: 1 / 3; }
+.game-live .trick.seats-6 .slot-4 { grid-area: 1 / 4; }
+.game-live .trick.seats-6 .slot-5 { grid-area: 1 / 5; }
+/* Their deal: a hand of five as wide as its column, at most the size it is
+   with four players. */
+.game-live .trick.trick-deal:not(.seats-4) { --deal-col: 100cqw; --trick-card: clamp(16px, min(var(--deal-col) / 4, (100cqh - 6px) / 6.125), 45px); }
+.game-live .trick.trick-deal.seats-3 { --deal-col: (100cqw - 4px) / 2; }
+.game-live .trick.trick-deal.seats-5 { --deal-col: (100cqw - 12px) / 4; }
+.game-live .trick.trick-deal.seats-6 { --deal-col: (100cqw - 16px) / 5; }
+.trick-deal:not(.seats-4) .deal-hand { --deal-step: min(.6 * var(--trick-card), (var(--deal-col) - var(--trick-card)) / 4); }
+/* Four or five names in a row: where the columns are narrow, what is said
+   of a player (one thing) goes on a line of its own under the name, kept
+   for all of them so the row never changes height. */
+.game:not(.board-game) .seat-row:is(.seats-5, .seats-6) { container: seats / inline-size; }
+@container seats (max-width: 620px) {
+  .seat-row.seats-6 .seat-chip, .seat-row.seats-5 .seat-chip { padding-inline: 2px; }
+  .seats-6 .seat-name, .seats-5 .seat-name { display: grid; grid-template-rows: auto 1.4em; justify-items: center; gap: 0; font-size: .8125rem; }
+  .seats-6 .seat-name-text, .seats-5 .seat-name-text { max-width: 100%; }
+  .seats-6 .seat-tag, .seats-5 .seat-tag { grid-row: 2; font-size: .75rem; line-height: 1.5; }
+  .seats-6 .seat-dot, .seats-5 .seat-dot, .seats-6 .seat-high-word, .seats-5 .seat-high-word { display: none; }
+  .seats-6 .seat-tag:has(~ .seat-tag-bidder), .seats-5 .seat-tag:has(~ .seat-tag-bidder), .seat-tag-partner ~ .seat-tag-bot { display: none; }
+}
+/* The other side by name in the top bar: cut short, never the buttons. */
+.game-score .score-name { display: block; max-width: min(7em, 36cqw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The sheet of three teams, and of four sides or more: a name to a line,
+   the hand's points under the total. */
+.score-sheet:not(.sides-2) thead th { padding-inline: 4px; }
+.score-sheet:not(.sides-2) .score-side-name, .score-sheet:not(.sides-2) thead small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.score-sheet:is(.sides-4, .sides-5, .sides-6) thead th { border-bottom: 1px solid #335067; }
+.score-sheet:is(.sides-4, .sides-5, .sides-6) td { padding: 7px 2px; }
+.score-sheet:is(.sides-4, .sides-5, .sides-6) td > span { display: block; }
+.score-sheet td > .score-change { margin-top: 3px; }
+/* Three rows of seats on the final scores: on a small phone each a little
+   lower, so the sheet above keeps its latest hand in view. */
+@media (max-height: 700px) {
+  .game-live .next-pairs:is(.table-seats-rows, .table-seats-single) .player-card { min-height: 2.5rem; padding-block: 0; }
+  .game-live .next-pairs:is(.table-seats-rows, .table-seats-single) .player-card p { line-height: 1.25; }
+  .game-live .next-pairs.table-seats-rows { gap: 6px; }
+  .game-live .next-pairs.table-seats-rows .seat-pair { padding: 4px; }
+}
+@media (max-height: 600px) and (orientation: portrait) {
+  .game-live[data-phase="Final Scoring"] .scoring-panel:has(.table-seats-rows, .table-seats-single) > .score-history { min-height: 90px; }
+  .game-live[data-phase="Final Scoring"] .scoring-panel:has(.table-seats-rows) > .score-history { min-height: 102px; }
+}
+/* On a phone on its side the button goes under the sheet, as it does with
+   four players on the shortest screens, and the tally stays under the
+   seats (--seats-h: their one, two or three rows and the gap). */
+@media (orientation: landscape) and (max-height: 460px) and (min-width: 500px) {
+  .game-live .scoring-panel:has(#next-game-button):has(.table-seats-rows, .table-seats-single) { --seats-h: 62px; grid-template-rows: auto auto; }
+  .game-live .scoring-panel:has(#next-game-button):has(.table-seats-rows, .table-seats-single):has(.next-pairs .player-card:nth-child(3)) { --seats-h: 108px; }
+  .game-live .scoring-panel:has(#next-game-button):has(.table-seats-rows, .table-seats-single):has(.next-pairs .player-card:nth-child(5)) { --seats-h: 154px; }
+  .game-live .scoring-panel:has(#next-game-button):has(.table-seats-rows, .table-seats-single):has(.table-seats-rows) { --seats-h: 170px; }
+  .game-live .scoring-panel:has(#next-game-button):has(.table-seats-rows, .table-seats-single) > .next-pairs-wrap { grid-row: 1 / 3; align-self: start; margin-top: 0; }
+  .game-live .scoring-panel:has(#next-game-button):has(.table-seats-rows, .table-seats-single) > .table-tally { grid-column: 1; grid-row: 1 / 3; align-self: start; margin-top: var(--seats-h); }
+  .game-live .scoring-panel:has(#next-game-button):has(.table-seats-rows, .table-seats-single) > .score-history { grid-row: 1; height: calc(100svh - 226px); max-height: none; }
+  .game-live .scoring-panel:has(#next-game-button):has(.table-seats-rows, .table-seats-single) > .final-actions { grid-column: 2; grid-row: 2; }
+  .score-sheet.sides-3 thead th { padding-block: 6px 4px; }
+}
 
 .score-totals-3, .score-totals-4, .score-totals-5, .score-totals-6 { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
 .score-totals small.negative { color: var(--red-suit); }
@@ -5731,8 +5833,8 @@ button.seat-chip:focus-visible { outline: 3px solid var(--accent); outline-offse
 /* The hand's figures keep their width as they change. A total counting up
    is drawn over its cell, whose own text stays the total. */
 .game-live .score-history td { font-variant-numeric: tabular-nums; }
-.game-live .score-history td[data-count] { position: relative; color: transparent; }
-.game-live .score-history td[data-count]::after { content: attr(data-count); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #f0f7fc; }
+.game-live .score-history tbody tr [data-count] { position: relative; color: transparent; }
+.game-live .score-history [data-count]::after { content: attr(data-count); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #f0f7fc; }
 
 
 /* Without confetti, the hand or game you won is picked out in gold. */

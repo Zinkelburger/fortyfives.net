@@ -3,18 +3,20 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   Private lobbies: invite-only queues identified by a four-letter code
   (`TableCode`) in a share link, `/play/KWPX`. Lobbies made before codes
   were named by a UUID, which is still accepted.
-  A lobby starts its game when four players are seated and is swept when it
+  A lobby starts its game when its seats are full and is swept when it
   expires or sits empty for too long. Its code is remembered (`TableCodes`),
   and opening the link again opens a new lobby under it.
 
-  A lobby has four seats, 0 to 3, dealt into the game in that order: seats 0
-  and 2 are partners against seats 1 and 3. Two friends are put on the same
-  team: a player takes the seat across from someone who has nobody there,
-  and a bot leaves that seat to the last (`seat_for/2`). Anyone can ask for
-  another seat, or move to an open one while the table fills
-  (`move_player/3`), which is how a group picks its partners.
+  A lobby plays one game (`Website45sV3.Game.Variant`): four players in two
+  teams, until anyone seated chooses another (`set_variant/3`). It has that
+  game's seats, 0 up, dealt into the game in that order, which says who is
+  whose partner. Two friends are put on the same team: a player takes the
+  seat across from someone who has nobody there, and a bot leaves that seat
+  to the last (`seat_for/3`). Anyone can ask for another seat, or move to an
+  open one while the table fills (`move_player/3`), which is how a group
+  picks its partners.
   `swap_partners/2` changes the pairing of whoever is seated
-  (`Partners.next/1`), so pressing it again and again goes through them all.
+  (`Partners.next/2`), so pressing it again and again goes through them all.
 
   As in the public queue, the process that adds a player holds their seat
   (see `QueueHolders`): once every tab holding it has released it, the player
@@ -38,6 +40,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   alias Website45sV3.Game.Partners
   alias Website45sV3.Game.QueueHolders
   alias Website45sV3.Game.TableCode
+  alias Website45sV3.Game.Variant
   alias Website45sV3.Security.RateLimiter
 
   # How long an unfilled private lobby lives before it is cleaned up.
@@ -60,7 +63,6 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   @retry_start_ms 1_000
 
   @lobbies_topic "private_lobbies"
-  @seats [0, 1, 2, 3]
   @uuid_regex ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i
 
   # Client API
@@ -74,30 +76,31 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   @doc """
   Creates a lobby, with nobody seated: its owner's page takes a seat when it
-  opens, as everyone's does. `seat:` is the seat (0-3) the owner sits in
-  then, when they made the table by tapping one.
+  opens, as everyone's does. `seat:` is the seat the owner sits in then, when
+  they made the table by tapping one; `variant:` the game it plays.
   """
   def create_queue(id, owner_id, remote_ip \\ nil, opts \\ []) do
-    GenServer.call(__MODULE__, {:create_queue, id, owner_id, remote_ip, opts[:seat]})
+    GenServer.call(__MODULE__, {:create_queue, id, owner_id, remote_ip, opts})
   end
 
   @doc """
-  Opens a lobby that existed before, unless it is open already: the one a
-  finished private game offers its players for another game, or a closed
-  table's, by its remembered code (`TableCodes`). The creation cooldown
+  Opens a lobby that existed before, for the game it played, unless it is
+  open already: the one a finished private game offers its players for
+  another game, or a closed table's, by its remembered code (`TableCodes`).
+  The creation cooldown
   does not apply; a page that opens a closed table is held to the network's
   budget for new tables by `QueueLive`.
   """
-  def reopen_queue(id, owner_id) do
-    GenServer.call(__MODULE__, {:reopen_queue, id, owner_id})
+  def reopen_queue(id, owner_id, variant \\ Variant.default()) do
+    GenServer.call(__MODULE__, {:reopen_queue, id, owner_id, variant})
   end
 
   @doc """
   Seats a player in a lobby, held by the calling process. Options:
   `on_drop:` — run if the player is dropped because every process holding
-  them exited (see `QueueHolders`); `seat:` — the seat (0-3) they asked for,
-  taken if it is open, by a player already seated too. A lobby with four
-  seated refuses anyone else (`{:error, :table_full}`).
+  them exited (see `QueueHolders`); `seat:` — the seat they asked for,
+  taken if it is open, by a player already seated too. A full lobby
+  refuses anyone else (`{:error, :table_full}`).
   """
   def add_player(id, {name, user_id}, remote_ip \\ nil, opts \\ []) do
     GenServer.call(__MODULE__, {:add_player, id, {name, user_id}, remote_ip, opts})
@@ -126,18 +129,30 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @doc """
-  Moves a seated player to an open seat (0-3).
+  Moves a seated player to an open seat.
   """
   def move_player(id, user_id, seat) do
     GenServer.call(__MODULE__, {:move_player, id, user_id, seat})
   end
 
   @doc """
-  Changes the pairing of the seated players (`Partners.next/1`). Only a
+  Changes the pairing of the seated players (`Partners.next/2`). Only a
   seated player can.
   """
   def swap_partners(id, user_id) do
     GenServer.call(__MODULE__, {:swap_partners, id, user_id})
+  end
+
+  @doc """
+  The lobby plays `variant` from now on. Only a seated player can choose, and
+  only a game with a seat for everyone who is seated (`{:error,
+  :not_changed}`). In cutthroat players keep their seats while the game has
+  them; in a game with partners they are seated anew, a pair together and
+  friends on the same team first. A game that is full with those seated
+  starts.
+  """
+  def set_variant(id, user_id, %Variant{} = variant) do
+    GenServer.call(__MODULE__, {:set_variant, id, user_id, variant})
   end
 
   def queue_players(id) do
@@ -153,12 +168,21 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @doc """
-  The lobby's four seats in order, each `nil` or `%{id:, name:}`.
+  What a lobby's page shows: `%{variant:, seating:}`, its game and its seats
+  in order, each `nil` or `%{id:, name:}`; `nil` when there is no such lobby.
   Lobby pages are told to read it again by `:lobby_changed` on the lobby's
   topic.
   """
+  def lobby(id) do
+    GenServer.call(__MODULE__, {:lobby, id})
+  end
+
+  @doc "The lobby's seats (`lobby/1`), none taken when there is no such lobby."
   def seating(id) do
-    GenServer.call(__MODULE__, {:seating, id})
+    case lobby(id) do
+      %{seating: seating} -> seating
+      nil -> Enum.map(Variant.seats(Variant.default()), fn _seat -> nil end)
+    end
   end
 
   def queue_exists?(id) do
@@ -227,11 +251,11 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   @impl true
-  def handle_call({:create_queue, id, owner_id, remote_ip, seat}, _from, state) do
-    handle_create_queue(id, owner_id, remote_ip, seat, state)
+  def handle_call({:create_queue, id, owner_id, remote_ip, opts}, _from, state) do
+    handle_create_queue(id, owner_id, remote_ip, opts, state)
   end
 
-  def handle_call({:reopen_queue, id, owner_id}, _from, state) do
+  def handle_call({:reopen_queue, id, owner_id, variant}, _from, state) do
     cond do
       not valid_queue_id?(id) ->
         {:reply, {:error, :invalid_id}, state}
@@ -249,7 +273,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
           log_ids(id, owner_id)
         )
 
-        {:reply, :ok, put_in(state.queues[id], new_queue(owner_id))}
+        {:reply, :ok, put_in(state.queues[id], new_queue(owner_id, variant))}
     end
   end
 
@@ -296,13 +320,28 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   def handle_call({:swap_partners, id, user_id}, _from, state) do
-    with %{seats: seats} = queue <- state.queues[id],
+    with %{seats: seats, variant: variant} = queue <- state.queues[id],
          true <- Map.has_key?(seats, user_id),
-         new_seats when new_seats != seats <- Partners.next(seats) do
+         new_seats when new_seats != seats <- Partners.next(seats, variant) do
       announce(id)
       {:reply, :ok, put_in(state.queues[id], %{queue | seats: new_seats})}
     else
       _ -> {:reply, {:error, :not_swapped}, state}
+    end
+  end
+
+  def handle_call({:set_variant, id, user_id, variant}, _from, state) do
+    with %{seats: seats, players: players} = queue <- state.queues[id],
+         true <- Map.has_key?(seats, user_id),
+         true <- variant != queue.variant and length(players) <= variant.players do
+      Logger.info("Private lobby #{lobby_tag(id)}: plays #{variant.id}", log_ids(id, user_id))
+
+      queue = Map.drop(%{queue | variant: variant, seats: reseat(queue, variant)}, [:owner_seat])
+      state = seat_players(id, queue, players, state)
+      announce(id)
+      {:reply, :ok, prune_holders(state)}
+    else
+      _ -> {:reply, {:error, :not_changed}, state}
     end
   end
 
@@ -311,8 +350,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     {:reply, players, state}
   end
 
-  def handle_call({:seating, id}, _from, state) do
-    {:reply, seating(state, id), state}
+  def handle_call({:lobby, id}, _from, state) do
+    {:reply, view(state.queues[id]), state}
   end
 
   def handle_call(:new_code, _from, state), do: {:reply, unused_code(state), state}
@@ -340,7 +379,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     {:reply, :ok, %{state | tables: Map.delete(state.tables, user_id)}}
   end
 
-  defp handle_create_queue(id, owner_id, remote_ip, seat, state) do
+  defp handle_create_queue(id, owner_id, remote_ip, opts, state) do
     now = System.system_time(:second)
     last = Map.get(state.last_created, owner_id, 0)
 
@@ -366,7 +405,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
           log_ids(id, owner_id)
         )
 
-        queue = Map.put(new_queue(owner_id), :owner_seat, seat)
+        variant = opts[:variant] || Variant.default()
+        queue = Map.put(new_queue(owner_id, variant), :owner_seat, opts[:seat])
         queues = Map.put(state.queues, id, queue)
         last_created = Map.put(state.last_created, owner_id, now)
         state = %{state | queues: queues, last_created: last_created}
@@ -396,7 +436,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
         {:reply, :ok, state}
 
-      length(players) >= 4 ->
+      full?(queue, players) ->
         # Full, and its game could not start yet: a retry is pending.
         {:reply, {:error, :table_full}, state}
 
@@ -439,9 +479,15 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # be dealt into two games at once.
   #
   # `retry: true` is the start tried again (see `Matchmaking.start_game/2`).
-  defp seat_players(id, queue, players, state, opts \\ [])
+  defp seat_players(id, queue, players, state, opts \\ []) do
+    if full?(queue, players),
+      do: start_or_drop(id, queue, players, state, opts),
+      else: put_in(state.queues[id], mark_empty(queue, players))
+  end
 
-  defp seat_players(id, queue, players, state, opts) when length(players) >= 4 do
+  defp full?(queue, players), do: length(players) >= queue.variant.players
+
+  defp start_or_drop(id, queue, players, state, opts) do
     case Enum.filter(players, fn {_name, user_id} -> ActiveGames.find_game(user_id) end) do
       [] ->
         start_lobby_game(id, queue, players, state, opts)
@@ -459,10 +505,6 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     end
   end
 
-  defp seat_players(id, queue, players, state, _opts) do
-    put_in(state.queues[id], mark_empty(queue, players))
-  end
-
   # The seats are dealt in order, so who sat where decides the partners.
   defp start_lobby_game(id, queue, players, state, opts) do
     %{seats: seats} = queue = mark_empty(queue, players)
@@ -471,6 +513,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     case Matchmaking.start_game(
            in_seat_order,
            [
+             variant: queue.variant.id,
              rematch_id: Ecto.UUID.generate(),
              queue: "private",
              lobby: lobby_tag(id),
@@ -493,7 +536,7 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # Moves a seated player to `seat` if it is open.
   defp move(state, id, user_id, seat) do
     with %{seats: seats} = queue <- state.queues[id],
-         true <- seat in @seats and Map.has_key?(seats, user_id),
+         true <- seat in Variant.seats(queue.variant) and Map.has_key?(seats, user_id),
          false <- seat in Map.values(seats) do
       announce(id)
       {:ok, put_in(state.queues[id], %{queue | seats: Map.put(seats, user_id, seat)})}
@@ -524,10 +567,9 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   # A full lobby tries its game again until it starts or someone leaves.
   def handle_info({:retry_start, id, ref}, state) do
     case state.queues[id] do
-      %{retry: ^ref, players: players} = queue when length(players) >= 4 ->
-        state = seat_players(id, Map.put(queue, :retry, nil), players, state, retry: true)
-        announce(id)
-        {:noreply, prune_holders(state)}
+      %{retry: ^ref, players: players} = queue ->
+        queue = Map.put(queue, :retry, nil)
+        retry_start(id, queue, full?(queue, players), state)
 
       _ ->
         {:noreply, state}
@@ -571,6 +613,14 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
+
+  defp retry_start(id, queue, true = _full, state) do
+    state = seat_players(id, queue, queue.players, state, retry: true)
+    announce(id)
+    {:noreply, prune_holders(state)}
+  end
+
+  defp retry_start(id, queue, false, state), do: {:noreply, put_in(state.queues[id], queue)}
 
   # An empty lobby is *not* destroyed here. Every unmount of the lobby
   # LiveView ends up here, including a plain page refresh by the owner, who
@@ -617,31 +667,26 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     end
   end
 
-  defp seating(state, id) do
-    case state.queues[id] do
-      %{players: players, seats: seats} = queue ->
-        # Two players who would show the same name (signed out, both are
-        # "Anonymous") show the names the game deals them in as.
-        shown =
-          Map.new(players, fn {seated_as, user_id} ->
-            {user_id, shown_name(queue, user_id, seated_as)}
-          end)
+  defp view(nil), do: nil
 
-        repeated = shown |> Map.values() |> Enum.frequencies()
+  defp view(%{players: players, seats: seats, variant: variant} = queue) do
+    # Two players who would show the same name (signed out, both are
+    # "Anonymous") show the names the game deals them in as.
+    shown =
+      Map.new(players, fn {seated_as, user_id} ->
+        {user_id, shown_name(queue, user_id, seated_as)}
+      end)
 
-        by_seat =
-          Map.new(players, fn {seated_as, user_id} ->
-            name = shown[user_id]
+    repeated = shown |> Map.values() |> Enum.frequencies()
 
-            {seats[user_id],
-             %{id: user_id, name: if(repeated[name] > 1, do: seated_as, else: name)}}
-          end)
+    by_seat =
+      Map.new(players, fn {seated_as, user_id} ->
+        name = shown[user_id]
 
-        Enum.map(@seats, &by_seat[&1])
+        {seats[user_id], %{id: user_id, name: if(repeated[name] > 1, do: seated_as, else: name)}}
+      end)
 
-      nil ->
-        Enum.map(@seats, fn _seat -> nil end)
-    end
+    %{variant: variant, seating: Enum.map(Variant.seats(variant), &by_seat[&1])}
   end
 
   # Tells the lobby's pages its seating changed. They read it back with a
@@ -667,9 +712,17 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   defp topic(id), do: "private_queue:#{id}"
 
-  defp new_queue(owner_id) do
+  defp new_queue(owner_id, variant) do
     now = System.monotonic_time(:millisecond)
-    %{players: [], seats: %{}, owner: owner_id, created_at: now, empty_since: now}
+
+    %{
+      players: [],
+      seats: %{},
+      variant: variant,
+      owner: owner_id,
+      created_at: now,
+      empty_since: now
+    }
   end
 
   # Stores who is seated, and stamps when a lobby became empty so the sweeper
@@ -684,18 +737,18 @@ defmodule Website45sV3.Game.PrivateQueueManager do
     %{
       Map.put(queue, :empty_since, nil)
       | players: players,
-        seats: seats_for(queue.seats, players)
+        seats: seats_for(queue, players)
     }
   end
 
   # Everyone still seated keeps their seat; anyone new takes an open one
-  # (`seat_for/2`).
-  defp seats_for(seats, players) do
+  # (`seat_for/3`).
+  defp seats_for(%{seats: seats, variant: variant}, players) do
     ids = Enum.map(players, fn {_name, user_id} -> user_id end)
 
     Enum.reduce(ids, Map.take(seats, ids), fn user_id, seats ->
-      case not is_map_key(seats, user_id) and seat_for(user_id, seats) do
-        seat when seat in @seats -> Map.put(seats, user_id, seat)
+      case not is_map_key(seats, user_id) and seat_for(user_id, seats, variant) do
+        seat when is_integer(seat) -> Map.put(seats, user_id, seat)
         _ -> seats
       end
     end)
@@ -703,13 +756,36 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   # The seat someone new takes, nil when there is none: a player one across
   # from another player, a bot any other, so that a friend who comes after
-  # the bots is still a partner. Failing that, the first open one.
-  defp seat_for(user_id, seats) do
-    open = @seats -- Map.values(seats)
+  # the bots is still a partner. Failing that, or without partners, the first
+  # open one.
+  defp seat_for(user_id, seats, variant) do
+    open = Variant.seats(variant) -- Map.values(seats)
     players = for {id, seat} <- seats, not bot?(id), do: seat
-    {across, beside} = Enum.split_with(open, &(rem(&1 + 2, 4) in players))
+    partners = Variant.partners?(variant)
+
+    {across, beside} =
+      Enum.split_with(open, &(partners and Variant.across(variant, &1) in players))
 
     List.first(if bot?(user_id), do: beside ++ across, else: across ++ beside)
+  end
+
+  # Where those seated sit when the lobby changes to `variant`.
+  defp reseat(%{players: players, seats: seats, variant: before}, variant) do
+    if Variant.partners?(variant) do
+      {bots, people} = players |> Enum.map(&elem(&1, 1)) |> Enum.split_with(&bot?/1)
+      together = if Variant.partners?(before), do: before.sides, else: before.players
+
+      # Whole pairs before those sitting alone, who fill in beside them.
+      people
+      |> Enum.sort_by(&seats[&1])
+      |> Enum.group_by(&rem(seats[&1], together))
+      |> Enum.sort_by(fn {_side, ids} -> -length(ids) end)
+      |> Enum.flat_map(&elem(&1, 1))
+      |> Kernel.++(bots)
+      |> Enum.reduce(%{}, &Map.put(&2, &1, seat_for(&1, &2, variant)))
+    else
+      Map.filter(seats, fn {_id, seat} -> seat < variant.players end)
+    end
   end
 
   defp bot?(user_id), do: String.starts_with?(user_id, "bot_")
@@ -723,8 +799,8 @@ defmodule Website45sV3.Game.PrivateQueueManager do
 
   defp asked_seat(queue, _user_id, seat), do: {seat, queue}
 
-  defp ask_seat(%{seats: seats} = queue, user_id, seat) do
-    if seat in @seats and seat not in Map.values(seats),
+  defp ask_seat(%{seats: seats, variant: variant} = queue, user_id, seat) do
+    if seat in Variant.seats(variant) and seat not in Map.values(seats),
       do: %{queue | seats: Map.put(seats, user_id, seat)},
       else: queue
   end

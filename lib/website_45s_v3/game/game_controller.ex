@@ -32,6 +32,7 @@ defmodule Website45sV3.Game.GameController do
   alias Website45sV3.Game.Rules
   alias Website45sV3.Game.State
   alias Website45sV3.Game.TableCode
+  alias Website45sV3.Game.Variant
   alias Website45sV3.Load
   alias Website45sV3.Repo
   alias Website45sV3.Slot
@@ -46,7 +47,7 @@ defmodule Website45sV3.Game.GameController do
     # waiting, and when it runs out the game pauses (see `idle_pause/2`).
     solo_turn_timeout: 120_000,
     bot_move_delay: 1_000,
-    # How long the four bids stay on the table after the last one, before
+    # How long the bids stay on the table after the last one, before
     # the keep.
     bid_display: 1_500,
     trick_transition: 2_000,
@@ -117,7 +118,8 @@ defmodule Website45sV3.Game.GameController do
   end
 
   # `opts`: `replacing:`, the game this one takes over from, with the same
-  # players (see `ActiveGames.claim/4`).
+  # players (see `ActiveGames.claim/4`), and `variant:`, the id of the game
+  # played (`Website45sV3.Game.Variant`), four players in two teams without it.
   def start_link({game_name, player_tuples}), do: start_link({game_name, player_tuples, []})
 
   def start_link({_game_name, _player_tuples, _opts} = arg) do
@@ -237,8 +239,8 @@ defmodule Website45sV3.Game.GameController do
   def table_moving?(id), do: Registry.lookup(Website45sV3.Registry, {:table_moving, id}) != []
 
   @doc """
-  A private table as someone opening its link sees it: the four seats in
-  order, each `%{name:, open:}`. An `open` seat is played by a bot, or by
+  A private table as someone opening its link sees it: its `variant` and
+  the seats in order, each `%{name:, open:}`. An `open` seat is played by a bot, or by
   nobody whose page is there, and can be taken (`take_seat/3`). Changes
   are announced as `:table_changed`, and the table closing as
   `:table_closed`, on `table_topic/1`.
@@ -246,7 +248,7 @@ defmodule Website45sV3.Game.GameController do
   def table(pid), do: GenServer.call(pid, :table)
 
   @doc """
-  Sits a player from the table's link in an open seat (0-3) at once, in
+  Sits a player from the table's link in an open seat (0 up) at once, in
   the middle of a hand if need be. A player who left the table gets their
   own seat back, whichever open seat they tapped. `{:ok, game_name}`.
   """
@@ -258,9 +260,9 @@ defmodule Website45sV3.Game.GameController do
 
   @doc """
   At a finished private table, `player_id` trades places with whoever is
-  at `position` (0-3) in the seat order of the table's next game, which
+  at `position` (0 up) in the seat order of the table's next game, which
   is how its players change partners. Ignored from anyone not seated at
-  the table and while a game is being played.
+  the table, while a game is being played, and in a game without partners.
   """
   def swap_seat(game_name, player_id, position),
     do: dispatch(game_name, {:swap_seat, player_id, position})
@@ -363,6 +365,7 @@ defmodule Website45sV3.Game.GameController do
   def player_view(state, player_id) do
     %{
       game_name: state.game_name,
+      variant: state.variant,
       phase: state.phase,
       current_player_id: state.current_player_id,
       dealing_player_id: state.dealing_player_id,
@@ -380,8 +383,7 @@ defmodule Website45sV3.Game.GameController do
       played_cards: state.played_cards,
       received_discards_from: state.received_discards_from,
       team_scores: state.team_scores,
-      team_1_history: state.team_1_history,
-      team_2_history: state.team_2_history,
+      history: state.history,
       tricks_won: Enum.frequencies_by(state.trick_winning_cards, & &1.player_id),
       trick_winner_id: trick_winner_id(state),
       bot_ids: MapSet.to_list(state.auto_play_players),
@@ -434,18 +436,24 @@ defmodule Website45sV3.Game.GameController do
     do: state.round_scores
 
   defp hand_points(state) do
-    points = %{team1: 0, team2: 0}
+    points = Variant.for_teams(state.variant, 0)
 
     if state.phase == :playing do
       [high_trump(state) | state.trick_winning_cards]
       |> Enum.reject(&is_nil/1)
       |> Enum.reduce(points, fn %{player_id: player_id}, points ->
-        Map.update!(points, Rules.team_for(state.player_ids, player_id), &(&1 + 5))
+        Map.update!(points, team_for(state, player_id), &(&1 + 5))
       end)
     else
       points
     end
   end
+
+  defp team_for(state, player_id),
+    do: Rules.team_for(state.player_ids, player_id, state.variant.sides)
+
+  # Hands scored so far: every team's history has one entry for each.
+  defp hands_scored(state), do: length(state.history.team1)
 
   # Set while a finished trick is still on the table.
   defp trick_winner_id(%{
@@ -521,9 +529,13 @@ defmodule Website45sV3.Game.GameController do
   def init({game_name, player_tuples, opts}) do
     player_ids = Enum.map(player_tuples, fn {_name, id} -> id end)
     player_map = Map.new(player_tuples, fn {name, id} -> {id, name} end)
+    variant = if opts[:variant], do: Variant.get(opts[:variant]), else: Variant.default()
 
     cond do
-      length(player_ids) != 4 or length(Enum.uniq(player_ids)) != 4 ->
+      variant == nil ->
+        {:stop, {:unknown_variant, opts[:variant]}}
+
+      length(player_ids) != variant.players or player_ids != Enum.uniq(player_ids) ->
         {:stop, {:invalid_players, player_ids}}
 
       match?({:error, _}, Registry.register(Website45sV3.Registry, game_name, [])) ->
@@ -537,13 +549,13 @@ defmodule Website45sV3.Game.GameController do
         # keeps that game: this one does not start, and the queue or lobby
         # drops them on its retry.
         case ActiveGames.claim(self(), game_name, player_ids, opts[:replacing]) do
-          :ok -> start(game_name, player_ids, player_map, opts[:replacing])
+          :ok -> start(game_name, variant, player_ids, player_map, opts[:replacing])
           {:error, reason} -> {:stop, reason}
         end
     end
   end
 
-  defp start(game_name, player_ids, player_map, replacing) do
+  defp start(game_name, variant, player_ids, player_map, replacing) do
     # A supervisor shutdown (deploy, restart) must still reach
     # terminate/2, so the game's log is written instead of lost.
     Process.flag(:trap_exit, true)
@@ -551,29 +563,30 @@ defmodule Website45sV3.Game.GameController do
     Logger.metadata(game: game_name)
 
     state =
-      player_ids
-      |> setup_game(player_map, Enum.random(player_ids))
+      variant
+      |> setup_game(player_ids, player_map, Enum.random(player_ids))
       |> Map.merge(%{
-        team_scores: %{team1: 0, team2: 0},
-        team_1_history: [],
-        team_2_history: [],
-        # :team1 | :team2 once the game is decided (see score_hand/1).
+        variant: variant,
+        team_scores: Variant.for_teams(variant, 0),
+        # What each team scored, hand by hand (FinishedGame.history_entry/2).
+        history: Variant.for_teams(variant, []),
+        # The team that won, once the game is decided (see score_hand/1).
         winning_team: nil,
         # The lobby a private table's players are offered for another
         # game (see Matchmaking.start_game/2); nil for public games.
         rematch_id: nil,
         # Games each team has won at this table, this one included once
         # it is decided. A private table carries it into its next game.
-        tally: %{team1: 0, team2: 0},
+        tally: Variant.for_teams(variant, 0),
         # Set once the players have been moved to the table's next game,
         # and in that game the name of the one it took over from.
         continued: false,
         follows: replacing,
         # The lobby id a private table's link opens.
         table_id: nil,
-        # The next game's seat order, as this game's seats (0-3): its
-        # players change partners by trading places in it.
-        next_order: [0, 1, 2, 3],
+        # The next game's seat order, as this game's seats: its players
+        # change partners by trading places in it.
+        next_order: Variant.seats(variant),
         # The players at a finished private table who have tapped Next
         # game (`everyone_ready?/1`), and the last change of partners,
         # which every player sees: who made it, when, and a count.
@@ -631,9 +644,8 @@ defmodule Website45sV3.Game.GameController do
   end
 
   # The fields of `State` that every new hand starts over. `player_ids` keeps
-  # the queue join order: players seated 1st and 3rd play against players
-  # seated 2nd and 4th.
-  defp setup_game(player_ids, player_map, previous_dealer_id) do
+  # the seat order, which says who plays with whom (`Variant.side/2`).
+  defp setup_game(variant, player_ids, player_map, previous_dealer_id) do
     deck = Deck.new() |> Deck.shuffle()
     {hands, deck} = deal_cards(player_ids, deck, 5)
 
@@ -668,7 +680,7 @@ defmodule Website45sV3.Game.GameController do
       trump: nil,
       played_cards: [],
       trick_winning_cards: [],
-      round_scores: %{team1: 0, team2: 0},
+      round_scores: Variant.for_teams(variant, 0),
       turn_timer: nil,
       discard_timers: %{},
       termination_timer_ref: nil,
@@ -1128,7 +1140,7 @@ defmodule Website45sV3.Game.GameController do
   defp redeal_cooling?(%{redealt_at: nil}), do: false
   defp redeal_cooling?(state), do: now_ms() - state.redealt_at < @redeal_cooldown_ms
 
-  # The same dealer deals again: `setup_game/3` deals for the player after
+  # The same dealer deals again: `setup_game/4` deals for the player after
   # the one it is given. Clocks and seats carry on as they were.
   defp redeal_hand(state) do
     {before, _} = Enum.split_while(state.player_ids, &(&1 != state.dealing_player_id))
@@ -1137,7 +1149,7 @@ defmodule Website45sV3.Game.GameController do
     state = state |> cancel_turn_timer() |> cancel_discard_timers()
 
     state
-    |> Map.merge(setup_game(state.player_ids, state.player_map, previous))
+    |> Map.merge(setup_game(state.variant, state.player_ids, state.player_map, previous))
     |> Map.merge(
       Map.take(state, [
         :active_players,
@@ -1536,6 +1548,7 @@ defmodule Website45sV3.Game.GameController do
     %{
       game: state.game_name,
       rematch: state.rematch_id,
+      variant: state.variant,
       playing: state.phase != :final_scoring,
       seats:
         for {id, seat} <- Enum.with_index(state.player_ids) do
@@ -1548,10 +1561,10 @@ defmodule Website45sV3.Game.GameController do
   # player left, or one whose player's page is not at the table (it dropped,
   # or never came to this game). Its player can take it back if it is still
   # open when they return.
-  defp open_seat?(state, seat) when seat in 0..3 do
+  defp open_seat?(state, seat) when is_integer(seat) and seat >= 0 do
     id = Enum.at(state.player_ids, seat)
 
-    seats_open?(state) and not MapSet.member?(state.arriving, id) and
+    id != nil and seats_open?(state) and not MapSet.member?(state.arriving, id) and
       (seat_bot?(state, id) or abandoned?(state, id) or dropped?(state, id) or
          no_show?(state, id))
   end
@@ -1621,7 +1634,7 @@ defmodule Website45sV3.Game.GameController do
         |> Map.update!(:active_players, &List.delete(&1, user_id))
         |> Map.update!(:seen_players, &MapSet.delete(&1, user_id))
         |> Map.update!(:excused, &MapSet.delete(&1, user_id))
-        |> Map.put(:tally, %{team1: 0, team2: 0})
+        |> Map.put(:tally, Variant.for_teams(state.variant, 0))
       end
 
     state =
@@ -1687,7 +1700,7 @@ defmodule Website45sV3.Game.GameController do
     state
   end
 
-  # The next game's four seats in order while the table waits for it, each
+  # The next game's seats in order while the table waits for it, each
   # `%{seat:, name:, you:, bot:}`: `seat` is the seat it is in this game,
   # `name` who plays it now (or the bot that will).
   defp next_seats(state, player_id) do
@@ -1805,12 +1818,12 @@ defmodule Website45sV3.Game.GameController do
     Logger.info(
       "Game #{state.game_name} (#{GameEvents.queue(state)}#{lobby}) ended: " <>
         "#{GameEvents.ended(state, termination_reason)} after " <>
-        "#{length(state.team_1_history)} hand(s), #{div(GameEvents.elapsed_ms(state), 1000)}s, " <>
+        "#{hands_scored(state)} hand(s), #{div(GameEvents.elapsed_ms(state), 1000)}s, " <>
         "#{humans} human(s)#{no_shows}, reason=#{end_reason(state, termination_reason)}"
     )
   end
 
-  # Seats (0-3) of humans who have not connected to the table yet and have
+  # Seats of humans who have not connected to the table yet and have
   # not deliberately left it.
   defp no_show_seats(state) do
     for {id, seat} <- Enum.with_index(state.player_ids),
@@ -1870,7 +1883,7 @@ defmodule Website45sV3.Game.GameController do
 
   defp log_deal(state) do
     log(state, "deal", %{
-      hand: length(state.team_1_history) + 1,
+      hand: hands_scored(state) + 1,
       dealer: GameEvents.seat(state, state.dealing_player_id),
       hands: GameEvents.hands(state)
     })
@@ -2261,7 +2274,8 @@ defmodule Website45sV3.Game.GameController do
     from = Enum.find_index(state.next_order, &(&1 == seat))
 
     if awaiting_next_game?(state) and table_open?(state) and seated?(state, player_id) and
-         position in 0..3 and position != from do
+         Variant.partners?(state.variant) and position in Variant.seats(state.variant) and
+         position != from do
       order =
         state.next_order
         |> List.replace_at(from, Enum.at(state.next_order, position))
@@ -2392,7 +2406,7 @@ defmodule Website45sV3.Game.GameController do
       new_state =
         log(new_state, "redeal", %{
           p: GameEvents.seat(state, player_id),
-          hand: length(state.team_1_history) + 1,
+          hand: hands_scored(state) + 1,
           dealer: GameEvents.seat(state, state.dealing_player_id),
           hands: GameEvents.hands(new_state)
         })
@@ -2442,7 +2456,7 @@ defmodule Website45sV3.Game.GameController do
 
     if (expired? or bot_controlled?(state, player_id)) and
          player_id not in state.received_discards_from do
-      cards = BotPlayer.pick_discard(state, player_id)
+      cards = BotPlayer.pick_discard(state, player_id, state.variant.min_keep)
       maybe_confirm_discard(player_id, cards, state, true)
     else
       {:noreply, state}
@@ -2460,8 +2474,8 @@ defmodule Website45sV3.Game.GameController do
     end
   end
 
-  defp transition(:end_bidding, %{phase: :bidding, bids_placed: 4} = state) do
-    new_state = maybe_start_discard(state)
+  defp transition(:end_bidding, %{phase: :bidding, current_player_id: nil} = state) do
+    new_state = start_discard(state)
     broadcast_state(new_state)
     {:noreply, new_state}
   end
@@ -2539,7 +2553,9 @@ defmodule Website45sV3.Game.GameController do
 
     new_state =
       state
-      |> Map.merge(setup_game(state.player_ids, state.player_map, state.dealing_player_id))
+      |> Map.merge(
+        setup_game(state.variant, state.player_ids, state.player_map, state.dealing_player_id)
+      )
       |> Map.put(:active_players, state.active_players)
       |> Map.put(:seat_bots, state.seat_bots)
       |> Map.put(:auto_play_players, state.auto_play_players)
@@ -2587,6 +2603,7 @@ defmodule Website45sV3.Game.GameController do
     )
 
     case Matchmaking.start_game(players,
+           variant: state.variant.id,
            rematch_id: state.rematch_id,
            queue: state.queue,
            lobby: state.lobby,
@@ -2703,17 +2720,30 @@ defmodule Website45sV3.Game.GameController do
   defp closed_public_game?(state, id),
     do: state.queue != "private" and id in human_seats(state) and id not in state.active_players
 
-  # The Games tally belongs to a partnership: it goes with a pair that
-  # trades sides, and starts over once the partners change, a newcomer or
-  # a new bot included.
-  defp next_tally(%{next_order: order, tally: tally}, occupants) do
-    same_players? = Enum.all?(occupants, &match?({:stays, _}, &1))
+  # The Games tally belongs to the players of a side: it goes with a pair
+  # that trades sides, and starts over once the partners change, a newcomer
+  # or a new bot included.
+  defp next_tally(%{next_order: order, tally: tally, variant: variant}, occupants) do
+    before =
+      Map.new(variant |> Variant.seats() |> by_team(variant), fn {t, seats} -> {seats, t} end)
 
-    case {same_players?, Enum.sort([Enum.at(order, 0), Enum.at(order, 2)])} do
-      {true, [0, 2]} -> tally
-      {true, [1, 3]} -> %{team1: tally.team2, team2: tally.team1}
-      _ -> %{team1: 0, team2: 0}
-    end
+    after_swaps = by_team(order, variant)
+
+    if Enum.all?(occupants, &match?({:stays, _}, &1)) and
+         Enum.all?(after_swaps, fn {_team, seats} -> is_map_key(before, seats) end),
+       do: Map.new(after_swaps, fn {team, seats} -> {team, tally[before[seats]]} end),
+       else: Variant.for_teams(variant, 0)
+  end
+
+  # The seats of each team when they sit in this order.
+  defp by_team(order, variant) do
+    order
+    |> Enum.with_index()
+    |> Enum.group_by(
+      fn {_seat, position} -> Variant.team(variant.sides, position) end,
+      fn {seat, _position} -> seat end
+    )
+    |> Map.new(fn {team, seats} -> {team, Enum.sort(seats)} end)
   end
 
   defp unused_bot_name(number, names) do
@@ -2781,7 +2811,9 @@ defmodule Website45sV3.Game.GameController do
     }
   end
 
-  defp maybe_complete_trick(%{played_cards: played} = state) when length(played) < 4, do: state
+  defp maybe_complete_trick(%{played_cards: played, player_ids: ids} = state)
+       when length(played) < length(ids),
+       do: state
 
   defp maybe_complete_trick(state) do
     winner = Rules.trick_winner(state.played_cards, state.suit_led, state.trump)
@@ -2821,7 +2853,7 @@ defmodule Website45sV3.Game.GameController do
   defp maybe_complete_hand(state), do: score_hand(state)
 
   defp add_round_points(state, player_id, points) do
-    team = Rules.team_for(state.player_ids, player_id)
+    team = team_for(state, player_id)
     update_in(state.round_scores[team], &(&1 + points))
   end
 
@@ -2886,21 +2918,23 @@ defmodule Website45sV3.Game.GameController do
     }
   end
 
-  # Three passes leave the dealer bagged: they must bid.
-  defp maybe_bag_dealer(%{bids_placed: 3, winning_bid: {0, _, _}} = state),
-    do: %{state | bagged: true}
+  # When everyone else has passed the dealer is bagged: they must bid.
+  defp maybe_bag_dealer(%{bids_placed: placed, player_ids: ids, winning_bid: {0, _, _}} = state)
+       when placed == length(ids) - 1,
+       do: %{state | bagged: true}
 
   defp maybe_bag_dealer(state), do: state
 
-  # Once all four have bid, the bids stay on the table a moment, nobody's
+  # Once everyone has bid, the bids stay on the table a moment, nobody's
   # turn, so the last one is seen before the keep.
-  defp maybe_hold_bids(%{bids_placed: 4} = state),
-    do: schedule_transition(%{state | current_player_id: nil}, :end_bidding)
+  defp maybe_hold_bids(%{bids_placed: placed, player_ids: ids} = state)
+       when placed == length(ids),
+       do: schedule_transition(%{state | current_player_id: nil}, :end_bidding)
 
   defp maybe_hold_bids(state), do: state
 
   # Then the winner takes the kitty and names trump.
-  defp maybe_start_discard(%{bids_placed: 4} = state) do
+  defp start_discard(state) do
     {bid, winner, suit} = state.winning_bid
     {kitty, deck} = draw_cards(state.deck, 3)
 
@@ -2922,8 +2956,6 @@ defmodule Website45sV3.Game.GameController do
     }
   end
 
-  defp maybe_start_discard(state), do: state
-
   ## Discarding
 
   # One discard a seat: a player's Confirm can cross with their bot's.
@@ -2931,7 +2963,8 @@ defmodule Website45sV3.Game.GameController do
     hand = Map.get(state.hands, player, [])
 
     with false <- player in state.received_discards_from,
-         {:ok, kept_cards} <- Rules.validate_discard(selected_cards, hand) do
+         {:ok, kept_cards} <-
+           Rules.validate_discard(selected_cards, hand, state.variant.min_keep) do
       do_confirm_discard(player, kept_cards, state, from_bot)
     else
       _ -> {:noreply, state}
@@ -3048,9 +3081,6 @@ defmodule Website45sV3.Game.GameController do
 
   ## Scoring
 
-  defp history_string(current_score, score_change),
-    do: FinishedGame.history_entry(current_score + score_change, score_change)
-
   # The highest trump played in the hand earns its team a 5 point bonus.
   # Only trumps qualify, whatever suit was led in the trick that won it.
   defp award_best_trump(state) do
@@ -3079,14 +3109,7 @@ defmodule Website45sV3.Game.GameController do
     state =
       state
       |> schedule_transition(transition)
-      |> log("score", %{
-        hand: length(state.team_1_history) + 1,
-        d1: result.changes.team1,
-        d2: result.changes.team2,
-        t1: result.team_scores.team1,
-        t2: result.team_scores.team2,
-        win: result.winning_team
-      })
+      |> log("score", score_log(state, result))
 
     %{
       state
@@ -3094,16 +3117,27 @@ defmodule Website45sV3.Game.GameController do
         team_scores: result.team_scores,
         # round_scores keeps the hand's final points, the high trump's 5
         # included, for the results; the next deal zeroes them.
-        team_1_history:
-          state.team_1_history ++
-            [history_string(state.team_scores.team1, result.changes.team1)],
-        team_2_history:
-          state.team_2_history ++
-            [history_string(state.team_scores.team2, result.changes.team2)],
+        history:
+          Map.new(state.history, fn {team, entries} ->
+            entry = FinishedGame.history_entry(result.team_scores[team], result.changes[team])
+            {team, entries ++ [entry]}
+          end),
         winning_team: result.winning_team,
         tally: count_win(state.tally, result.winning_team),
         actions: game_over_actions(state, result.winning_team)
     }
+  end
+
+  # Each team's change and total: `d1` and `t1` for team 1, and so on.
+  defp score_log(state, result) do
+    state.variant
+    |> Variant.teams()
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn {team, n} ->
+      [{"d#{n}", result.changes[team]}, {"t#{n}", result.team_scores[team]}]
+    end)
+    |> Map.new()
+    |> Map.merge(%{"hand" => hands_scored(state) + 1, "win" => result.winning_team})
   end
 
   defp count_win(tally, nil), do: tally
@@ -3112,10 +3146,10 @@ defmodule Website45sV3.Game.GameController do
   defp game_over_actions(_state, nil), do: []
 
   defp game_over_actions(state, winning_team) do
-    seats = if winning_team == :team1, do: [0, 2], else: [1, 3]
-
     names =
-      Enum.map_join(seats, ", ", fn i -> state.player_map[Enum.at(state.player_ids, i)] end)
+      state.player_ids
+      |> Enum.filter(&(team_for(state, &1) == winning_team))
+      |> Enum.map_join(", ", &state.player_map[&1])
 
     ["#{names} won the game!"]
   end

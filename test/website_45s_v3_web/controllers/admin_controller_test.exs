@@ -4,6 +4,7 @@ defmodule Website45sV3Web.AdminControllerTest do
   alias Website45sV3.Analytics
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
+  alias Website45sV3.Game.Variant
   alias Website45sV3.Repo
 
   setup :register_and_log_in_user
@@ -23,7 +24,8 @@ defmodule Website45sV3Web.AdminControllerTest do
         phase: :final_scoring,
         team_scores: %{team1: 120, team2: 30},
         winning_team: :team1,
-        team_1_history: ["x"]
+        variant: Variant.default(),
+        history: %{team1: ["x"]}
       })
       |> GameEvents.log("bid", %{p: 0, v: 20, s: :hearts, b: false})
 

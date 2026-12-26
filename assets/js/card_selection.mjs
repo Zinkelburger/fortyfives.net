@@ -54,8 +54,12 @@ export const CardSelection = {
   locked() {
     return !this.connected || this.pending || this.el.dataset.locked === 'true'
   },
+  // How many cards the button needs: one, or with six players two to keep.
+  needed() {
+    return this.el.dataset.phase === 'Discard' ? Number(this.el.dataset.minKeep) || 1 : 1
+  },
   submit(button) {
-    if (button.disabled || this.locked() || !this.selectedCards.size) return
+    if (button.disabled || this.locked() || this.selectedCards.size < this.needed()) return
     const cards = [...this.selectedCards]
     this.pending = true
     this.notice = ''
@@ -90,10 +94,11 @@ export const CardSelection = {
     const confirmed = this.el.dataset.confirmed === 'true'
     const count = this.selectedCards.size
     const total = this.el.querySelectorAll('button[data-card]').length
-    action.disabled = this.locked() || !this.selectedCards.size
+    const short = count < this.needed()
+    action.disabled = this.locked() || short
     action.textContent = this.pending ? 'Sending…' : confirmed ? 'Cards kept' :
       this.el.dataset.phase === 'Discard' ?
-        (count ? (count === total ? `Keep all ${count} cards` : `Keep ${count} · Discard ${total - count}`) : 'Choose cards to keep') : 'Play Card'
+        (count && short ? `Keep at least ${this.needed()}` : count ? (count === total ? `Keep all ${count} cards` : `Keep ${count} · Discard ${total - count}`) : 'Choose cards to keep') : 'Play Card'
     const summary = this.el.querySelector('#selection-summary')
     if (!summary) return
     // The status line already says whose turn it is and when the table is

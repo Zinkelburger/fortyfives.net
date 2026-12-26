@@ -2,7 +2,7 @@ defmodule Website45sV3.Game.QueueStarter do
   @moduledoc """
   The public matchmaking queue. The first four have seats, 0 to 3, taken
   in join order and dealt in seat order: seats 0 and 2 are partners against
-  1 and 3. `swap_partners/1` changes the pairing (`Partners.next/1`), as in
+  1 and 3. `swap_partners/1` changes the pairing (`Partners.next/2`), as in
   a private lobby. The game starts as soon as all four seats are taken.
 
   The process that adds a player (their lobby LiveView, or a bot) holds the
@@ -111,7 +111,7 @@ defmodule Website45sV3.Game.QueueStarter do
   def lineup(player_id \\ nil), do: GenServer.call(__MODULE__, {:lineup, player_id})
 
   @doc """
-  Changes the pairing of the seated players (`Partners.next/1`). Only a
+  Changes the pairing of the seated players (`Partners.next/2`). Only a
   seated player can.
   """
   def swap_partners(player_id), do: GenServer.call(__MODULE__, {:swap_partners, player_id})

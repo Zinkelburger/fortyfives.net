@@ -4,7 +4,7 @@
   <p class="admin-muted">
     {when_at(@log.inserted_at)} &middot; {Enum.join(@log.player_usernames, ", ")} &middot; {@log.ended ||
       "unknown"}
-    <span :if={@log.team1_score}>&middot; {@log.team1_score} : {@log.team2_score}</span>
+    <span :if={@log.team1_score}>&middot; {score(@log)}</span>
     &middot; {duration(@log.duration_ms)}
     <span :if={@log.events}>
       &middot; <a href={~p"/admin/games/#{@log.id}/events.json"}>raw JSON</a>

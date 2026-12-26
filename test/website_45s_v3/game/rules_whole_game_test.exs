@@ -116,7 +116,7 @@ defmodule Website45sV3.Game.RulesWholeGameTest do
   # The game is over, or has reached the hand cap.
   defp finished?(state) do
     state.phase == :final_scoring or
-      (length(state.team_1_history) >= @hand_cap and state.phase == :bidding)
+      (length(state.history.team1) >= @hand_cap and state.phase == :bidding)
   end
 
   # A third of games start near 120 so that games end (and both teams

@@ -10,6 +10,7 @@ defmodule Website45sV3Web.TableHelp do
 
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.GameController
+  alias Website45sV3.Game.Variant
   alias Website45sV3Web.RulesGuide
 
   @tabs [bid: "Bid", keep: "Keep", play: "Play", score: "Score", cards: "Cards", table: "Table"]
@@ -109,7 +110,7 @@ defmodule Website45sV3Web.TableHelp do
       assign(assigns,
         tabs: @tabs,
         title: Keyword.fetch!(@tabs, assigns.tab),
-        rule: rule(Keyword.fetch!(@tabs, assigns.tab))
+        rule: rule(Keyword.fetch!(@tabs, assigns.tab), assigns.game[:variant])
       )
 
     ~H"""
@@ -154,7 +155,14 @@ defmodule Website45sV3Web.TableHelp do
     """
   end
 
-  defp rule(title), do: Enum.find(RulesGuide.quick_rules(), &(&1.title == title))
+  # The rule as it is in the game being played (`Website45sV3.Game.Variant`).
+  defp rule(title, variant) do
+    variant = variant || Variant.default()
+
+    [teams: Variant.partners?(variant) && variant.sides, min_keep: variant.min_keep]
+    |> RulesGuide.quick_rules()
+    |> Enum.find(&(&1.title == title))
+  end
 
   attr :tab, :atom, required: true
   attr :game, :map, required: true

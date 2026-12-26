@@ -13,13 +13,20 @@ defmodule Website45sV3.Game.GameEvents do
 
       %{"t" => 4210, "e" => "bid", "p" => 2, "v" => 20, "s" => "hearts", "b" => false}
 
-  Players are referred to by seat index (0..3, queue join order) and cards by
+  Players are referred to by seat index (0 up, queue join order) and cards by
   `Card.encode/1` strings such as `"10_hearts"`. The whole log is gzipped
   JSON; `decode/1` reverses `finalize/2`.
+
+  `"variant"` names the game played (`Website45sV3.Game.Variant`; absent
+  before v2.0.1.76, when every game was four players in two teams). A `score`
+  event has each team's change and total: `d1` and `t1`, `d2` and `t2`, and
+  so on, a team being the seats whose number modulo the variant's sides is
+  the same.
   """
 
   alias Website45sV3.Game.Card
   alias Website45sV3.Game.PrivateQueueManager
+  alias Website45sV3.Game.Variant
 
   @format_version 1
 
@@ -71,6 +78,7 @@ defmodule Website45sV3.Game.GameEvents do
     document = %{
       "v" => @format_version,
       "game" => state.game_name,
+      "variant" => state.variant.id,
       "started_at" => DateTime.to_iso8601(state.started_at_utc),
       "players" =>
         Enum.with_index(state.player_ids, fn id, seat ->
@@ -98,9 +106,10 @@ defmodule Website45sV3.Game.GameEvents do
       game_name: state.game_name,
       ended: ended(state, reason),
       duration_ms: elapsed_ms(state),
-      hands: length(state.team_1_history),
+      hands: length(state.history.team1),
       human_count: length(state.player_ids) - MapSet.size(state.seat_bots),
       queue: queue(state),
+      variant: state.variant.id,
       lobby: Map.get(state, :lobby),
       winner: winner,
       team1_score: state.team_scores.team1,
@@ -122,13 +131,18 @@ defmodule Website45sV3.Game.GameEvents do
   end
 
   @doc """
+  The game a decoded log is of (`Website45sV3.Game.Variant`).
+  """
+  def variant(document), do: Variant.get(document["variant"]) || Variant.default()
+
+  @doc """
   How the game ended, as stored in `game_logs.ended`: "finished", "abandoned"
   or "crash".
   """
   def ended(_state, {:error, _}), do: "crash"
   def ended(%{phase: :final_scoring}, _reason), do: "finished"
   # Won, and everyone left before the final scores came up.
-  def ended(%{winning_team: team}, _reason) when team in [:team1, :team2], do: "finished"
+  def ended(%{winning_team: team}, _reason) when team != nil, do: "finished"
   def ended(_state, _reason), do: "abandoned"
 
   @doc """
@@ -149,8 +163,8 @@ defmodule Website45sV3.Game.GameEvents do
   # so the log reports what it decided rather than re-deriving it.
   defp winner(state) do
     case Map.get(state, :winning_team) do
-      team when team in [:team1, :team2] -> Atom.to_string(team)
-      _ -> nil
+      nil -> nil
+      team -> Atom.to_string(team)
     end
   end
 end

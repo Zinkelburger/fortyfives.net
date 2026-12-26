@@ -26,7 +26,7 @@
           <td>{Enum.join(g.player_usernames, ", ")}</td>
           <td>{g.ended || "-"}</td>
           <td>{g.hands || "-"}</td>
-          <td :if={g.team1_score}>{g.team1_score} : {g.team2_score}</td>
+          <td :if={g.team1_score}>{score(g)}</td>
           <td :if={!g.team1_score}>-</td>
           <td>{duration(g.duration_ms)}</td>
           <td>{g.human_count || "-"}</td>

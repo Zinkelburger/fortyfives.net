@@ -6,6 +6,7 @@ defmodule Website45sV3.Game.FinishedGame do
 
   alias Website45sV3.Analytics
   alias Website45sV3.Game.GameEvents
+  alias Website45sV3.Game.Variant
 
   require Logger
 
@@ -28,7 +29,6 @@ defmodule Website45sV3.Game.FinishedGame do
     trick_winner_id: nil,
     deadline: nil,
     rematch_id: nil,
-    tally: %{team1: 0, team2: 0},
     table_open: false,
     seats_open: false,
     table_id: nil,
@@ -61,10 +61,11 @@ defmodule Website45sV3.Game.FinishedGame do
   @spec view(String.t(), String.t()) :: {:ok, map()} | :error
   def view(game_name, player_id) do
     with %{ended: "finished", events: log} <- saved(game_name),
-         {:ok, %{"players" => players, "events" => events}} <- GameEvents.decode(log),
+         {:ok, %{"players" => players, "events" => events} = document} <- GameEvents.decode(log),
          true <- Enum.any?(players, &(&1["id"] == player_id and not &1["bot"])),
          [_ | _] = scores <- Enum.filter(events, &(&1["e"] == "score")) do
-      {:ok, build(game_name, Enum.sort_by(players, & &1["seat"]), events, scores)}
+      variant = GameEvents.variant(document)
+      {:ok, build(game_name, variant, Enum.sort_by(players, & &1["seat"]), events, scores)}
     else
       _ -> :error
     end
@@ -80,19 +81,24 @@ defmodule Website45sV3.Game.FinishedGame do
       nil
   end
 
-  defp build(game_name, players, events, scores) do
+  defp build(game_name, variant, players, events, scores) do
     ids = Enum.map(players, & &1["id"])
     last = List.last(scores)
+    teams = Enum.with_index(Variant.teams(variant), 1)
 
     Map.merge(@view, %{
       game_name: game_name,
+      variant: variant,
+      tally: Variant.for_teams(variant, 0),
       player_ids: ids,
       player_map: Map.new(players, &{&1["id"], &1["name"]}),
       bot_ids: for(%{"bot" => true, "id" => id} <- players, do: id),
       winning_bid: winning_bid(events, ids),
-      team_scores: %{team1: last["t1"], team2: last["t2"]},
-      team_1_history: Enum.map(scores, &history_entry(&1["t1"], &1["d1"])),
-      team_2_history: Enum.map(scores, &history_entry(&1["t2"], &1["d2"]))
+      team_scores: Map.new(teams, fn {team, n} -> {team, last["t#{n}"]} end),
+      history:
+        Map.new(teams, fn {team, n} ->
+          {team, Enum.map(scores, &history_entry(&1["t#{n}"], &1["d#{n}"]))}
+        end)
     })
   end
 

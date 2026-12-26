@@ -23,6 +23,7 @@ defmodule Website45sV3.Analytics.Insights do
   alias Website45sV3.Analytics.SiteEvent
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
+  alias Website45sV3.Game.Variant
   alias Website45sV3.Repo
 
   @actions ~w(bid discard play)
@@ -170,8 +171,9 @@ defmodule Website45sV3.Analytics.Insights do
     # presence and abandon events after the winning score, in event order.
     events =
       (doc["events"] || [])
-      |> Enum.take_while(&(not (&1["e"] == "score" and &1["win"] in ["team1", "team2"])))
+      |> Enum.take_while(&(not (&1["e"] == "score" and is_binary(&1["win"]))))
 
+    variant = GameEvents.variant(doc)
     players = doc["players"] || []
     humans = Enum.reject(players, & &1["bot"])
 
@@ -197,7 +199,8 @@ defmodule Website45sV3.Analytics.Insights do
         left_hand: left && hand_at(events, left["t"]),
         left_before: left && left["e"],
         stayed: is_nil(left),
-        won: winner_team(doc["winner"]) == team(seat),
+        variant: variant.id,
+        won: doc["winner"] == Atom.to_string(Variant.team(variant.sides, seat)),
         think_times: think_times(events, seat)
       }
     end
@@ -237,13 +240,6 @@ defmodule Website45sV3.Analytics.Insights do
     %{"t" => last} = List.last(own_moves)
     Enum.find(bot_moves, &(&1["t"] > last))
   end
-
-  defp team(seat) when rem(seat, 2) == 0, do: :team1
-  defp team(_seat), do: :team2
-
-  defp winner_team("team1"), do: :team1
-  defp winner_team("team2"), do: :team2
-  defp winner_team(_), do: nil
 
   defp hand_at(events, t), do: Enum.count(events, &(&1["e"] == "deal" and &1["t"] <= t))
 
@@ -679,8 +675,15 @@ defmodule Website45sV3.Analytics.Insights do
 
   ## Bots
 
+  # In the usual game only: with more than two sides an even match is won
+  # less than half the time.
+
   defp bots(seats) do
-    finished = Enum.filter(seats, &(&1.stayed and &1.ended == "finished" and &1.human_count == 1))
+    finished =
+      Enum.filter(
+        seats,
+        &(&1.stayed and &1.ended == "finished" and &1.human_count == 1 and &1.variant == "team4")
+      )
 
     by_week =
       finished

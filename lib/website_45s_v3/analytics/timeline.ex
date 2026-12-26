@@ -108,12 +108,14 @@ defmodule Website45sV3.Analytics.Timeline do
   what each player played on. `opts` as for `lines/4`.
   """
   def text(document, clicks \\ [], notes \\ [], screens \\ [], opts \\ []) do
+    sides = GameEvents.variant(document).sides
+
     header = [
       "Game #{document["game"]} started #{document["started_at"]}, ended: #{document["ended"]}" <>
         if(document["winner"], do: ", winner: #{document["winner"]}", else: ""),
       "Seats: " <>
         Enum.map_join(document["players"] || [], "; ", fn p ->
-          "#{p["seat"]} = #{player_label(p)} (team #{rem(p["seat"], 2) + 1})"
+          "#{p["seat"]} = #{player_label(p)} (team #{rem(p["seat"], sides) + 1})"
         end)
     ]
 
@@ -218,8 +220,10 @@ defmodule Website45sV3.Analytics.Timeline do
     do: "Trick #{e["n"]} won by #{name(names, e["w"])} with #{e["c"]}"
 
   defp describe(%{"e" => "score"} = e, _names) do
-    "Hand #{e["hand"]} scored: team 1 #{signed(e["d1"])} -> #{e["t1"]}, " <>
-      "team 2 #{signed(e["d2"])} -> #{e["t2"]}" <>
+    teams =
+      for n <- 1..6, total = e["t#{n}"], do: "team #{n} #{signed(e["d#{n}"])} -> #{total}"
+
+    "Hand #{e["hand"]} scored: #{Enum.join(teams, ", ")}" <>
       if(e["win"], do: ". #{e["win"]} wins the game", else: "")
   end
 

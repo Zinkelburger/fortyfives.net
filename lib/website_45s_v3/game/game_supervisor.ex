@@ -53,7 +53,7 @@ defmodule Website45sV3.Game.GameSupervisor do
         DynamicSupervisor.start_child(
           __MODULE__,
           {Website45sV3.Game.GameController,
-           {game_name, player_tuples, Keyword.take(opts, [:replacing])}}
+           {game_name, player_tuples, Keyword.take(opts, [:replacing, :variant])}}
         )
     end
   end

@@ -80,8 +80,7 @@ defmodule Website45sV3Web.GameLiveTest do
           winning_team: :team2,
           tally: %{team1: 1, team2: 2},
           team_scores: %{team1: 40, team2: 125},
-          team_1_history: ["40 -20"],
-          team_2_history: ["125 +25"]
+          history: %{team1: ["40 -20"], team2: ["125 +25"]}
       }
     end)
   end
@@ -102,8 +101,7 @@ defmodule Website45sV3Web.GameLiveTest do
         | phase: :final_scoring,
           winning_team: :team1,
           team_scores: %{team1: 125, team2: 40},
-          team_1_history: ["125 +25"],
-          team_2_history: ["40 -20"]
+          history: %{team1: ["125 +25"], team2: ["40 -20"]}
       }
     end)
   end
@@ -787,8 +785,10 @@ defmodule Website45sV3Web.GameLiveTest do
           | phase: :final_scoring,
             team_scores: %{team1: 130, team2: 120},
             winning_bid: {15, Enum.at(state.player_ids, 1), :hearts},
-            team_1_history: List.duplicate("10 (+5)", 30),
-            team_2_history: List.duplicate("15 (+10)", 30)
+            history: %{
+              team1: List.duplicate("10 (+5)", 30),
+              team2: List.duplicate("15 (+10)", 30)
+            }
         }
       end)
 
@@ -876,7 +876,7 @@ defmodule Website45sV3Web.GameLiveTest do
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       assert html =~ ~s(data-phase="Discard")
-      assert html =~ ~r/id="seat-chip-1".*Ann.*· bidder.*id="seat-chip-2"/s
+      assert html =~ ~r/id="seat-chip-1".*Ann.*· <\/span>bidder.*id="seat-chip-2"/s
       # Passes, bids and Dealer are not kept once the bidding is over.
       refute html =~ "Pass"
       refute html =~ ~r/seat-note">\s*Dealer/
@@ -896,7 +896,7 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert html =~ ~r/id="seat-chip-1".*Ann.*· bidder.*id="seat-chip-2"/s
+      assert html =~ ~r/id="seat-chip-1".*Ann.*· <\/span>bidder.*id="seat-chip-2"/s
       refute html =~ "Kept"
     end
 
@@ -910,7 +910,7 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_discard(pid)
 
       {:ok, _view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
-      assert seat_chip(html, 2) =~ ~r/Ben.*· bidder/s
+      assert seat_chip(html, 2) =~ ~r/Ben.*· <\/span>bidder/s
       refute seat_chip(html, 2) =~ "partner"
     end
 
@@ -1075,8 +1075,7 @@ defmodule Website45sV3Web.GameLiveTest do
           state
           | phase: :final_scoring,
             team_scores: %{team1: 125, team2: 40},
-            team_1_history: ["125 +25"],
-            team_2_history: ["40 -20"]
+            history: %{team1: ["125 +25"], team2: ["40 -20"]}
         }
       end)
 
@@ -1154,8 +1153,7 @@ defmodule Website45sV3Web.GameLiveTest do
           winning_team: :team1,
           winning_bid: {20, bidder, :hearts},
           team_scores: %{team1: 120, team2: -20},
-          team_1_history: ["25 +25", "120 +95"],
-          team_2_history: ["-20 -20", "-20 0"]
+          history: %{team1: ["25 +25", "120 +95"], team2: ["-20 -20", "-20 0"]}
         })
       end)
 
@@ -1210,8 +1208,7 @@ defmodule Website45sV3Web.GameLiveTest do
             winning_team: :team2,
             tally: %{team1: 1, team2: 2},
             team_scores: %{team1: 40, team2: 125},
-            team_1_history: ["40 -20"],
-            team_2_history: ["125 +25"]
+            history: %{team1: ["40 -20"], team2: ["125 +25"]}
         }
       end)
 
@@ -1462,7 +1459,7 @@ defmodule Website45sV3Web.GameLiveTest do
       {:ok, view, _html} = conn |> anon_conn(ann) |> live(~p"/game/#{game_name}")
 
       assert view |> element(".table-tally") |> render() =~
-               "Games: You <strong>2</strong> · Them <strong>1</strong>"
+               ~r/Games:\s+You <strong>2<\/strong>\s+· Them <strong>1<\/strong>/
     end
 
     test "Play again after a game against bots deals the same seats at once", %{conn: conn} do
@@ -1771,8 +1768,7 @@ defmodule Website45sV3Web.GameLiveTest do
           | phase: phase,
             current_player_id: nil,
             winning_bid: {bid, Enum.at(state.player_ids, bidder), :hearts},
-            team_1_history: mine,
-            team_2_history: theirs,
+            history: %{team1: mine, team2: theirs},
             team_scores: scores
         }
       end)
@@ -2029,8 +2025,7 @@ defmodule Website45sV3Web.GameLiveTest do
         %{
           state
           | team_scores: %{team1: 35, team2: 40},
-            team_1_history: ["35 +35"],
-            team_2_history: ["40 +40"]
+            history: %{team1: ["35 +35"], team2: ["40 +40"]}
         }
       end)
 
@@ -2137,7 +2132,7 @@ defmodule Website45sV3Web.GameLiveTest do
 
       {:ok, view, html} = conn |> anon_conn(user) |> live(~p"/game/#{game_name}")
       # Before the keep: bidder on the bidder's name, a dash for the others.
-      assert seat_chip(html, 1) =~ "· bidder"
+      assert seat_chip(html, 1) =~ "· </span>bidder"
       assert seat_chip(html, 2) =~ ~s(aria-label="Not yet")
       refute html =~ "Kept"
 
@@ -2146,7 +2141,9 @@ defmodule Website45sV3Web.GameLiveTest do
       wait_until(fn -> ann in GameController.get_game_state(pid).received_discards_from end)
       html = render(view)
       # bidder with the name, the count alone under it.
-      assert seat_chip(html, 1) =~ ~r/class="seat-name">.*· bidder.*class="seat-line">.*Kept 2/s
+      assert seat_chip(html, 1) =~
+               ~r/class="seat-name">.*· <\/span>bidder.*class="seat-line">.*Kept 2/s
+
       refute seat_chip(html, 1) =~ "Bidder"
       assert seat_chip(html, 2) =~ ~s(aria-label="Not yet")
 
@@ -2159,7 +2156,7 @@ defmodule Website45sV3Web.GameLiveTest do
       drive_to_playing(pid)
       html = render(view)
       assert html =~ ~s(data-phase="Playing")
-      assert seat_chip(html, 1) =~ "· bidder"
+      assert seat_chip(html, 1) =~ "· </span>bidder"
       refute html =~ "Kept"
     end
 
@@ -2588,7 +2585,7 @@ defmodule Website45sV3Web.GameLiveTest do
 
       # The hand is scored: the browser has played one and seen every step,
       # and the steps wait for a player who sits on a move, as before.
-      :sys.replace_state(pid, &%{&1 | team_1_history: ["5 (+5)"], team_2_history: ["20 (+20)"]})
+      :sys.replace_state(pid, &%{&1 | history: %{team1: ["5 (+5)"], team2: ["20 (+20)"]}})
       html = push_state(view, pid, user)
       assert_push_event(view, "coach_done", %{kinds: ["bid", "keep", "play", "hand"]})
       assert marks(html) == []
@@ -2641,7 +2638,7 @@ defmodule Website45sV3Web.GameLiveTest do
       render_hook(view, "coach_seen", %{"seen" => ["bid", "keep", "play", "hand"]})
       assert marks(render(view)) == [["step-bid"]]
 
-      :sys.replace_state(pid, &%{&1 | team_1_history: ["5 (+5)"], team_2_history: ["20 (+20)"]})
+      :sys.replace_state(pid, &%{&1 | history: %{team1: ["5 (+5)"], team2: ["20 (+20)"]}})
       assert marks(push_state(view, pid, user)) == []
     end
 
@@ -2657,7 +2654,7 @@ defmodule Website45sV3Web.GameLiveTest do
     test "a new browser joining after the first hand gets no tutorial, and is remembered",
          %{conn: conn} do
       {view, _html, pid} = my_bid(conn, user = unique("help_user_"))
-      :sys.replace_state(pid, &%{&1 | team_1_history: ["5 (+5)"], team_2_history: ["20 (+20)"]})
+      :sys.replace_state(pid, &%{&1 | history: %{team1: ["5 (+5)"], team2: ["20 (+20)"]}})
       push_state(view, pid, user)
       render_hook(view, "coach_seen", %{"seen" => []})
       assert_push_event(view, "coach_done", %{kind: "hand"})

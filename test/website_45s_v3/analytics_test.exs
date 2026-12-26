@@ -8,6 +8,7 @@ defmodule Website45sV3.AnalyticsTest do
   alias Website45sV3.Analytics.Timeline
   alias Website45sV3.Game.GameEvents
   alias Website45sV3.Game.GameLog
+  alias Website45sV3.Game.Variant
   alias Website45sV3.Load
 
   # One tap, as `Analytics.clicks_from_client/3` hands it on.
@@ -505,7 +506,8 @@ defmodule Website45sV3.AnalyticsTest do
           phase: :final_scoring,
           team_scores: %{team1: 125, team2: 40},
           winning_team: :team1,
-          team_1_history: ["a", "b", "c"]
+          variant: Variant.default(),
+          history: %{team1: ["a", "b", "c"]}
         })
 
       state = GameEvents.log(state, "bid", %{p: 0, v: 20, s: :hearts, b: false})
@@ -532,7 +534,8 @@ defmodule Website45sV3.AnalyticsTest do
           seat_bots: MapSet.new(),
           phase: :playing,
           team_scores: %{team1: 0, team2: 0},
-          team_1_history: []
+          variant: Variant.default(),
+          history: %{team1: []}
         })
 
       assert %{ended: "abandoned", winner: nil} = GameEvents.finalize(base, :normal)
@@ -551,7 +554,8 @@ defmodule Website45sV3.AnalyticsTest do
           phase: :final_scoring,
           team_scores: %{team1: 125, team2: 120},
           winning_team: :team2,
-          team_1_history: ["x"]
+          variant: Variant.default(),
+          history: %{team1: ["x"]}
         })
 
       attrs = GameEvents.finalize(state, :normal)

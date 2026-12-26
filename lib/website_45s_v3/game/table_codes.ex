@@ -4,7 +4,8 @@ defmodule Website45sV3.Game.TableCodes do
 
   A table closes a minute after its last page is gone, and a lobby nobody
   sits in is swept, but the code stays the table's: opening its link again
-  opens the table again, empty, for `@keep_days` after it was last made or
+  opens the table again, empty and for the game it played (`variant`), for
+  `@keep_days` after it was last made or
   reopened (`QueueLive`). In that time the code is not given to another
   table. They are kept in the database, which both deploy slots share, so
   a deploy forgets none.
@@ -18,6 +19,7 @@ defmodule Website45sV3.Game.TableCodes do
 
   alias Website45sV3.Game.PrivateQueueManager
   alias Website45sV3.Game.TableCode
+  alias Website45sV3.Game.Variant
   alias Website45sV3.Repo
 
   @keep_days 30
@@ -26,6 +28,7 @@ defmodule Website45sV3.Game.TableCodes do
   @primary_key {:code, :string, autogenerate: false}
   schema "table_codes" do
     field :last_used_at, :utc_datetime
+    field :variant, :string
   end
 
   @doc "A code for a new table: no table's now, and nobody's remembered one."
@@ -35,15 +38,16 @@ defmodule Website45sV3.Game.TableCodes do
   end
 
   @doc """
-  The code's table was made or opened again just now. Anything that is not
-  a code (an older table's UUID) is not kept.
+  The code's table was made or opened again just now, or its players chose
+  another game. Anything that is not a code (an older table's UUID) is not
+  kept.
   """
-  def remember(code) do
+  def remember(code, variant \\ Variant.default()) do
     if TableCode.valid?(code) do
       now = DateTime.truncate(DateTime.utc_now(), :second)
 
-      Repo.insert_all(__MODULE__, [%{code: code, last_used_at: now}],
-        on_conflict: {:replace, [:last_used_at]},
+      Repo.insert_all(__MODULE__, [%{code: code, last_used_at: now, variant: variant.id}],
+        on_conflict: {:replace, [:last_used_at, :variant]},
         conflict_target: :code
       )
 
@@ -65,6 +69,19 @@ defmodule Website45sV3.Game.TableCodes do
     error ->
       Logger.warning("Table code #{inspect(code)} not looked up: #{Exception.message(error)}")
       false
+  end
+
+  @doc "The game the table of this code plays, the default for one not remembered."
+  def variant(code) do
+    id =
+      if TableCode.valid?(code),
+        do: Repo.one(from c in __MODULE__, where: c.code == ^code, select: c.variant)
+
+    Variant.get(id) || Variant.default()
+  rescue
+    error ->
+      Logger.warning("Table code #{inspect(code)} not looked up: #{Exception.message(error)}")
+      Variant.default()
   end
 
   @doc """

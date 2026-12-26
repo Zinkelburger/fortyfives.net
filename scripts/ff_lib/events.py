@@ -2,9 +2,14 @@
 
     {"v": 1, "game": "4A542221E093", "started_at": "2026-12-17T19:40:01.123456Z",
      "players": [{"seat": 0, "id": "<uuid>", "name": "Alice", "bot": false}, ...],
-     "queue": "public", "lobby": null, "rematch_lobby": null,
+     "variant": "team4", "queue": "public", "lobby": null, "rematch_lobby": null,
      "ended": "finished", "winner": "team1",
      "events": [{"t": 4210, "e": "bid", "p": 2, "v": 20, "s": "hearts", "b": false}, ...]}
+
+`variant` is the game a private table chose (`Website45sV3.Game.Variant`):
+ct2 to ct6 is everyone for themselves, team4 two teams of two (every public
+game, and any without a variant), team6 three teams of two. A seat's team is
+its number modulo the count of teams, plus 1.
 
 `t` is milliseconds since the game started; `p` a seat; `b` true when bot
 logic chose the move (for a human seat: they had idled out or left).
@@ -40,6 +45,12 @@ def decode(blob):
     except (ValueError, OSError, EOFError, zlib.error, UnicodeDecodeError):
         return None
     return doc if isinstance(doc, dict) else None
+
+
+def totals(score):
+    """Every team's total after a `score` event: two teams in the usual
+    game, up to six in a private table's (`variant`)."""
+    return [score.get("t%d" % i) for i in range(1, 7) if i < 3 or score.get("t%d" % i) is not None]
 
 
 def events_of(doc):
@@ -247,8 +258,8 @@ def describe(e, names, bot_seats):
     elif k == "trick":
         text = "Trick %s won by %s with %s" % (e.get("n"), n(e.get("w")), e.get("c"))
     elif k == "score":
-        text = "Hand %s scored: team 1 %+d -> %s, team 2 %+d -> %s" % (
-            e.get("hand"), e.get("d1") or 0, e.get("t1"), e.get("d2") or 0, e.get("t2"))
+        text = "Hand %s scored: %s" % (e.get("hand"), ", ".join(
+            "team %d %+d -> %s" % (i, e.get("d%d" % i) or 0, total) for i, total in enumerate(totals(e), 1)))
         if e.get("win"):
             text += ". %s WINS" % e.get("win")
     elif k == "idle":

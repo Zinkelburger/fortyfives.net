@@ -8,6 +8,7 @@ defmodule Website45sV3.Game.Rules do
   """
 
   alias Website45sV3.Game.Card
+  alias Website45sV3.Game.Variant
 
   @suits [:hearts, :diamonds, :clubs, :spades]
   @bid_values [15, 20, 25, 30]
@@ -131,58 +132,55 @@ defmodule Website45sV3.Game.Rules do
   end
 
   @doc """
-  The team a player belongs to. Players seated 1st and 3rd form team 1,
-  players seated 2nd and 4th form team 2.
+  The team a player belongs to in a game of `sides` sides: with two, players
+  seated 1st and 3rd form team 1, players seated 2nd and 4th form team 2
+  (see `Website45sV3.Game.Variant`).
   """
-  def team_for(player_ids, player_id) do
-    case Enum.find_index(player_ids, &(&1 == player_id)) do
-      index when index in [0, 2] -> :team1
-      _ -> :team2
-    end
-  end
-
-  def other_team(:team1), do: :team2
-  def other_team(:team2), do: :team1
+  def team_for(player_ids, player_id, sides \\ 2),
+    do: Variant.team(sides, Enum.find_index(player_ids, &(&1 == player_id)))
 
   @doc """
-  Scores a completed round.
+  Scores a completed round, for as many teams as `team_scores` has.
 
   The bidding team keeps its round points if it made the bid, otherwise it is
-  set back by the bid amount. The other team always keeps its round points.
-  Returns the score changes, the new totals, and the winning team if a team
-  reached #{@winning_score}. If both teams reach it in the same hand the
-  bidding team wins.
+  set back by the bid amount. The other teams always keep their round points.
+  Returns the score changes, the new totals, and the winning team
+  (`winning_team/2`).
   """
   def score_round(round_scores, team_scores, {bid_amount, bid_player, _suit}, player_ids) do
-    bid_team = team_for(player_ids, bid_player)
-    other_team = other_team(bid_team)
+    bid_team = team_for(player_ids, bid_player, map_size(team_scores))
 
-    bid_team_points = Map.fetch!(round_scores, bid_team)
+    changes =
+      Map.new(round_scores, fn
+        {^bid_team, points} when points < bid_amount -> {bid_team, -bid_amount}
+        {team, points} -> {team, points}
+      end)
 
-    bid_team_change =
-      if bid_team_points >= bid_amount, do: bid_team_points, else: -bid_amount
-
-    other_team_change = Map.fetch!(round_scores, other_team)
-
-    new_team_scores =
-      team_scores
-      |> Map.update!(bid_team, &(&1 + bid_team_change))
-      |> Map.update!(other_team, &(&1 + other_team_change))
+    new_team_scores = Map.new(team_scores, fn {team, score} -> {team, score + changes[team]} end)
 
     %{
       bid_team: bid_team,
-      changes: %{bid_team => bid_team_change, other_team => other_team_change},
+      changes: changes,
       team_scores: new_team_scores,
       winning_team: winning_team(new_team_scores, bid_team)
     }
   end
 
-  defp winning_team(%{team1: team1, team2: team2}, bid_team) do
-    cond do
-      team1 >= @winning_score and team2 >= @winning_score -> bid_team
-      team1 >= @winning_score -> :team1
-      team2 >= @winning_score -> :team2
-      true -> nil
+  @doc """
+  The team that has won the game, or `nil`. If several reach
+  #{@winning_score} in the same hand the bidding team wins, and without it
+  the highest; two level at the top play another hand.
+  """
+  def winning_team(team_scores, bid_team) do
+    over = Enum.filter(team_scores, fn {_team, score} -> score >= @winning_score end)
+    if List.keymember?(over, bid_team, 0), do: bid_team, else: highest(over)
+  end
+
+  defp highest(scores) do
+    case Enum.sort_by(scores, &elem(&1, 1), :desc) do
+      [{_one, top}, {_other, top} | _] -> nil
+      [{team, _top} | _] -> team
+      [] -> nil
     end
   end
 
@@ -211,12 +209,12 @@ defmodule Website45sV3.Game.Rules do
   @doc """
   Validates a discard-phase "cards to keep" selection against a hand.
 
-  Returns `{:ok, kept_cards}` or `:error`. A player must keep between 1 and
-  5 cards, all of which must be in their hand.
+  Returns `{:ok, kept_cards}` or `:error`. A player must keep between
+  `min_keep` and 5 cards, all of which must be in their hand.
   """
-  def validate_discard(card_strings, hand) do
+  def validate_discard(card_strings, hand, min_keep \\ 1) do
     with {:ok, cards} <- parse_cards(card_strings),
-         true <- length(cards) in 1..5,
+         true <- length(cards) in min_keep..5,
          true <- Enum.all?(cards, &(&1 in hand)) do
       {:ok, cards}
     else

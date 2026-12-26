@@ -115,13 +115,14 @@ defmodule Website45sV3Web.RulesGuide do
         brief: "Each trick is worth 5 points. #{high_trump_bonus} The first to 120 wins.",
         detail:
           "If the bidder takes less than the bid, they lose that many points. " <>
-            if(teams,
-              do: "If both teams get to 120, the bidders win.",
-              else: "If several get to 120, the bidder wins."
-            )
+            several_reach_120(teams)
       }
     ]
   end
+
+  defp several_reach_120(false), do: "If several get to 120, the bidder wins."
+  defp several_reach_120(3), do: "If more than one team gets to 120, the bidders win."
+  defp several_reach_120(_two), do: "If both teams get to 120, the bidders win."
 
   @doc """
   The page's parts in order, as `{anchor, title, sections}`; each of a

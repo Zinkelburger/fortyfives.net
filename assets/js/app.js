@@ -32,6 +32,7 @@ import {createArrival} from "./arrival.mjs"
 import {createPageSignals} from "./page_signals.mjs"
 import {onScreen, createSeatWhenShown} from "./seat_when_shown.mjs"
 import {keepTyped} from "./keep_typed.mjs"
+import {VariantMenu} from "./variant_menu.mjs"
 import {AutoDismissFlash} from "./flash_notice.mjs"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
@@ -252,6 +253,8 @@ Hooks.PageSignals = createPageSignals().hook
 // A friend table's seat waits for a page somebody is looking at
 // (seat_when_shown.mjs): `_vis` below says whether this one is.
 Hooks.SeatWhenShown = createSeatWhenShown()
+
+Hooks.VariantMenu = VariantMenu
 
 // Why a typed table code opened nothing. The code box is the last thing on
 // the page, so on a short window the line under it starts below the edge.

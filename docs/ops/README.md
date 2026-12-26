@@ -77,9 +77,9 @@ makes the same days into an exam for a weak language model. Found a fault that
 | Table | Columns that matter | Notes |
 |---|---|---|
 | `site_events` | `name`, `visitor_id`, `player_id`, `game_name`, `path`, `data` (JSON), `device`, `browser`, `os`, `referrer`, `viewport_w/h`, `inserted_at` | Since 2026-09-23. `path` is the route pattern, never an id. `visitor_id` = 1-year `ff_vid` cookie; `a-…` = untracked. |
-| `game_logs` | `game_name`, `player_usernames`, `human_count`, `queue` (public/private), `lobby` (8 chars), `ended`, `winner`, `team1_score`, `team2_score`, `hands`, `duration_ms`, `events` (gzip JSON), `inserted_at` | One row per game, written at its end (`inserted_at` = end, which includes the wait on the final scores). `ended = 'abandoned'` is every game nobody won. `player_usernames` includes Bot1-3, AnonymousN. |
+| `game_logs` | `game_name`, `player_usernames`, `human_count`, `queue` (public/private), `lobby` (8 chars), `variant`, `ended`, `winner`, `team1_score`, `team2_score`, `hands`, `duration_ms`, `events` (gzip JSON), `inserted_at` | One row per game, written at its end (`inserted_at` = end, which includes the wait on the final scores). `ended = 'abandoned'` is every game nobody won. `player_usernames` includes Bot1-5, AnonymousN. `variant` is the game played (`ct2`, `ct3`, `team4`, `ct4`, `ct5`, `team6`, `ct6`; NULL before it was recorded = `team4`); with more than two sides the two score columns are teams 1 and 2 only, the timeline has all. |
 | `replays` / `replay_clicks` | `replays.player_id`, `game_name`, `device`; `replay_clicks.replay_id`, `at_ms`, `data` | One replay per seat; clicks = game-page taps with screen positions (since v2.0.1.64). Kept 60 days. |
-| `table_codes` | `code` (PK), `last_used_at` | 4-letter friend-table codes; reopen for 30 days. |
+| `table_codes` | `code` (PK), `last_used_at`, `variant` | 4-letter friend-table codes; reopen for 30 days, with the game they played (NULL = `team4`). |
 | `users` | `username`, `google_uid`, `confirmed_at`, `inserted_at` | `google_uid` set = Google sign-up. Never select `email`. |
 | `users_tokens` | `user_id`, `context`, `inserted_at` | Confirm tokens kept for confirmed accounts since v2.0.1.63. Never select `token`/`sent_to`. |
 

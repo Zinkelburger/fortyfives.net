@@ -193,7 +193,7 @@ def _game_summary(g, stats, win_end):
     out = ["%s UTC to %s UTC, %s long. %s with %d bot(s)." % (
         timeutil.iso(g["start"] or g["end"]), timeutil.iso(g["end"]), ev.fmt_clock(g["duration_ms"] or 0),
         " and ".join(p.get("name") or "?" for p in people) or "Nobody", len(g["players"]) - len(people))]
-    score = "%s to %s after %s hand(s)" % (g["score"][0], g["score"][1], g["hands"])
+    score = "%s after %s hand(s)" % (" to ".join(str(points) for points in g["score"]), g["hands"])
     if g["win_at"]:
         out.append("Won by %s, %s, at %s UTC; the table then showed the final scores until %s." % (
             (g["winner"] or "?").replace("team", "team "), score, timeutil.iso(g["win_at"])[11:], timeutil.iso(g["end"])[11:]))

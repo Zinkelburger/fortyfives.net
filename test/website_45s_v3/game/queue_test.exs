@@ -650,11 +650,13 @@ defmodule Website45sV3.Game.QueueTest do
       wait_until(fn -> PrivateQueueManager.queue_players(private_id) == [] end)
     end
 
-    test "creating lobbies is rate limited per owner" do
+    test "a double tap makes one lobby, and another can be made two seconds later" do
       owner = unique("owner_")
 
       assert :ok = PrivateQueueManager.create_queue(Ecto.UUID.generate(), owner)
       assert {:error, :too_soon} = PrivateQueueManager.create_queue(Ecto.UUID.generate(), owner)
+      Process.sleep(2_000)
+      assert :ok = PrivateQueueManager.create_queue(Ecto.UUID.generate(), owner)
     end
 
     test "a lobby id cannot be created twice" do

@@ -1467,6 +1467,11 @@ defmodule Website45sV3Web.QueueLive do
         {:noreply,
          socket |> track_refused("create", :network_limit) |> assign(network_limit: limit)}
 
+      # The second half of a double tap: the first is already on its way to
+      # its table.
+      {:error, :too_soon} ->
+        {:noreply, socket}
+
       {:error, reason} ->
         NetworkSeats.refused(user_id)
 
@@ -1486,7 +1491,6 @@ defmodule Website45sV3Web.QueueLive do
     {:noreply, push_navigate(socket, to: TableLink.path(private_id))}
   end
 
-  defp create_error(:too_soon), do: "Please wait before creating another link"
   defp create_error(:too_many_lobbies), do: "Private games are temporarily at capacity"
   defp create_error(:rate_limited), do: "Too many private games created from your network"
 

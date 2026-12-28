@@ -51,9 +51,10 @@ defmodule Website45sV3.Game.PrivateQueueManager do
   @empty_queue_ttl_ms 15 * 60 * 1000
   @sweep_interval_ms 5 * 60 * 1000
   # Minimum seconds between two lobby creations by the same user. Only there
-  # to absorb a double tap: a group whose game fell apart makes a new table
-  # straight away, and the network limit bounds everything else.
-  @create_cooldown_s 15
+  # to absorb a double tap, which the page ignores without a word: a group
+  # whose game fell apart makes a new table straight away, and the network
+  # limit bounds everything else.
+  @create_cooldown_s 2
   # Lobbies still filling. A lobby is only an entry in this process's
   # state, so this is sized with the game caps (see `GameSupervisor`), not
   # by what it costs.

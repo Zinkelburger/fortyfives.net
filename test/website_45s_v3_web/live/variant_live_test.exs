@@ -89,6 +89,16 @@ defmodule Website45sV3Web.VariantLiveTest do
   end
 
   describe "the Play a Friend tab" do
+    test "the second half of a double tap on Create says nothing", %{conn: conn} do
+      user = unique("vlt_")
+      {:ok, view, _html} = live(anon_conn(conn, user), ~p"/play?tab=private")
+      :ok = PrivateQueueManager.create_queue(TableCodes.fresh(), user)
+
+      render_click(view, "create_private")
+      refute_redirected(view)
+      refute has_element?(view, "#flash-error")
+    end
+
     test "offers the seven games, four players in two teams first", %{conn: conn} do
       {:ok, view, html} = live(anon_conn(conn, unique("vlt_")), ~p"/play?tab=private")
 

@@ -89,7 +89,10 @@ config :phoenix, :json_library, Jason
 
 config :ueberauth, Ueberauth,
   providers: [
-    google: {Ueberauth.Strategy.Google, [default_scope: "email profile"]}
+    # An address Google has not verified is ours to refuse, with its own
+    # message (`Accounts.get_or_create_google_user/1`).
+    google:
+      {Ueberauth.Strategy.Google, [default_scope: "email profile", allow_unverified_email: true]}
   ]
 
 # Cloudflare Turnstile. The site key is public; the secret comes from the

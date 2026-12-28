@@ -5,6 +5,8 @@ defmodule Website45sV3Web.AuthController do
 
   @ueberauth Ueberauth.init([])
 
+  @visitor_errors ~w(missing_code invalid_code invalid_grant csrf_attack access_denied)
+
   plug :ueberauth
 
   alias Website45sV3.Accounts
@@ -38,7 +40,13 @@ defmodule Website45sV3Web.AuthController do
   end
 
   def callback(%{assigns: %{ueberauth_failure: failure}} = conn, _params) do
-    Logger.info("Google sign-in failed: #{inspect(failure.errors)}")
+    errors = Enum.map(failure.errors, &{&1.message_key, &1.message})
+
+    # A visitor who cancelled, or came back late or twice, is no fault of
+    # Google's or ours; anything else is (`scripts/ff check` looks for it).
+    if Enum.all?(failure.errors, &(&1.message_key in @visitor_errors)),
+      do: Logger.info("Google sign-in not finished: #{inspect(errors)}"),
+      else: Logger.warning("Google sign-in broke: #{inspect(errors)}")
 
     authentication_failed(conn)
   end

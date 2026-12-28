@@ -74,7 +74,21 @@ defmodule Website45sV3Web.AuthControllerTest do
           assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Authentication failed"
         end)
 
-      assert log =~ "Google sign-in raised"
+      assert log =~ "Google sign-in broke"
+    end
+
+    test "a visitor who cancels at Google is no warning", %{conn: conn} do
+      conn = get(conn, ~p"/auth/google")
+      query = conn |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+      params = [error: "access_denied", state: query["state"]]
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          conn = conn |> recycle() |> get(~p"/auth/google/callback?#{params}")
+          assert redirected_to(conn) == ~p"/users/log_in"
+        end)
+
+      refute log =~ "Google sign-in"
     end
   end
 

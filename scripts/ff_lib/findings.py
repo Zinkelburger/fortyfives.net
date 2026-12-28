@@ -97,7 +97,7 @@ KNOWN_LINES = [
     (re.compile(r"(Tap log|Site event) budget|Tap log for game|site event not recorded"), "LOOK",
      "Some taps or visits were not recorded: usage figures are a little low.",
      "scripts/ff logs --since 24h --grep 'budget|Tap log|not recorded'"),
-    (re.compile(r"Google sign-in raised|sign-in could not be completed"), "FIX", "Someone could not sign in with Google.",
+    (re.compile(r"Google sign-in (raised|broke)|sign-in could not be completed"), "FIX", "Someone could not sign in with Google.",
      "scripts/ff logs --since 24h --grep 'Google sign-in'"),
     (re.compile(r"Failed to start game"), "FIX", "Players were matched but their game did not start.",
      "scripts/ff logs --since 24h --grep 'Failed to start game'"),

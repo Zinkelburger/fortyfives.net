@@ -3,8 +3,8 @@ defmodule Website45sV3.Repo.Migrations.CreateUsersAuthTables do
 
   def change do
     create table(:users) do
-      add :username, :string, null: false, collate: :nocase
-      add :email, :string, null: false, collate: :nocase
+      add :username, :string, null: false, collation: :nocase
+      add :email, :string, null: false, collation: :nocase
       add :hashed_password, :string, null: false
       add :confirmed_at, :naive_datetime
       timestamps()

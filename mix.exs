@@ -44,10 +44,10 @@ defmodule Website45sV3.MixProject do
       {:bcrypt_elixir, "~> 4.0"},
       {:phoenix, "~> 1.8.15"},
       {:phoenix_ecto, "~> 4.7.0"},
-      # ecto_sql 3.15 goes in together with ecto 3.15 and ecto_sqlite3 0.27:
-      # with 0.26 it breaks every page of someone signed in.
-      {:ecto_sql, "~> 3.14.0"},
-      {:ecto_sqlite3, "~> 0.26.0"},
+      # ecto_sql and ecto_sqlite3 go up together: 3.15 with ecto_sqlite3 0.26
+      # breaks every page of someone signed in.
+      {:ecto_sql, "~> 3.15.0"},
+      {:ecto_sqlite3, "~> 0.27.0"},
       # Only the one-off PostgreSQL importer needs this driver.
       {:postgrex, "~> 0.23.0", only: :dev, runtime: false},
       {:phoenix_html, "~> 4.4"},
@@ -56,13 +56,11 @@ defmodule Website45sV3.MixProject do
       {:lazy_html, ">= 0.1.0", only: :test},
       {:phoenix_live_dashboard, "~> 0.9"},
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
-      {:tailwind, "~> 0.5", runtime: Mix.env() == :dev},
+      {:tailwind, "~> 0.5 and >= 0.5.3", runtime: Mix.env() == :dev},
       {:bamboo, "~> 2.3"},
       {:bamboo_ses, "~> 0.5.0"},
-      # ueberauth_google 0.12.1 still declares ~> 0.10.0; 0.11 signs the OAuth
-      # state cookie (CSRF hardening) and the strategy works unchanged.
-      {:ueberauth, "~> 0.11", override: true},
-      {:ueberauth_google, "~> 0.11"},
+      {:ueberauth, "~> 0.12"},
+      {:ueberauth_google, "~> 0.14"},
       {:finch, "~> 0.24"},
       {:telemetry_metrics, "~> 1.2"},
       {:telemetry_poller, "~> 1.3"},
